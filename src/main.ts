@@ -27,50 +27,54 @@ import {
 } from "./sandbox-image.ts";
 import { runEntryPoint } from "./runner.ts";
 
-// Comments may arrive later or exceed a pipe buffer, and exiting drops
-// unwritten pipe output, so read all input and flush the observation first.
-if (process.argv[2] === "results") {
+const command = process.argv[2];
+if (command === "results" || command === "status" || command === "resume") {
+  const args = process.argv.slice(3);
   let output = "";
-  const code = await terminalResults(process.argv.slice(3), {
-    async read() {
-      const chunks: Buffer[] = [];
-      for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-      return Buffer.concat(chunks).toString("utf8");
+  const ports = {
+    now: () => new Date(),
+    print(line: string) {
+      output += `${line}\n`;
     },
-    print: (line) => (output += `${line}\n`),
-    error: (line) => console.error(line),
-  });
-  // A failed write is reported once here, not as an unhandled stream error.
-  process.stdout.on("error", () => {});
-  const written = await new Promise<boolean>((resolve) =>
-    process.stdout.write(output, (error) => {
-      if (error)
-        console.error(`Could not write the observation: ${error.message}`);
-      resolve(!error);
-    }),
-  );
-  process.exit(written ? code : 1);
+    error: (line: string) => console.error(line),
+  };
+  let code;
+  switch (command) {
+    case "results":
+      code = await terminalResults(args, {
+        ...ports,
+        async read() {
+          const chunks: Buffer[] = [];
+          for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+          return Buffer.concat(chunks).toString("utf8");
+        },
+      });
+      break;
+    case "status":
+      code = await status(args, ports);
+      break;
+    case "resume":
+      code = resume(args, ports);
+      break;
+  }
+  if (output) {
+    // Pipes can accept only part of a write before the reader makes room.
+    // The callback reports write failures; the listener handles the event.
+    process.stdout.on("error", () => {});
+    const error = await new Promise<Error | null | undefined>((resolve) =>
+      process.stdout.write(output, resolve),
+    );
+    if (error) {
+      const subject =
+        command === "resume" ? "the resume confirmation" : "the observation";
+      console.error(`Could not write ${subject}: ${error.message}`);
+      code = 1;
+    }
+  }
+  process.exit(code);
 }
 
-if (process.argv[2] === "status")
-  process.exit(
-    await status(process.argv.slice(3), {
-      now: () => new Date(),
-      print: (line) => console.log(line),
-      error: (line) => console.error(line),
-    }),
-  );
-
-if (process.argv[2] === "resume")
-  process.exit(
-    resume(process.argv.slice(3), {
-      now: () => new Date(),
-      print: (line) => console.log(line),
-      error: (line) => console.error(line),
-    }),
-  );
-
-const path = process.argv[2];
+const path = command;
 if (process.argv.length !== 3) {
   console.error(
     `Usage: node src/main.ts <host configuration>\n   or: ${resumeUsage}\n   or: ${statusUsage}\n   or: ${terminalResultsUsage}`,
