@@ -11214,54 +11214,176 @@ test("a refused draft write leaves the ready PR unclaimed, and a later pass retu
   assert.ok(run.github.drafts.has(42));
 });
 
-test("an independent review's answered stop resumes review on its PR after its label goes, across a restart", async (t) => {
-  const bare = remote(t, kindsFiles);
-  const pr = {
-    ...publishedPR(bare, "grill/domain"),
-    number: 42,
-    body: "Record the chosen design",
-    author: { login: "owner", bot: false },
-  };
-  const run = host(t, {
-    repositories: {
-      "acme/widgets": [
-        {
-          number: 42,
-          isPullRequest: true,
-          labels: [],
-          branchPullRequests: [pr],
+for (const { draft, restart, legacy } of [
+  { draft: true, restart: false, legacy: false },
+  { draft: true, restart: true, legacy: false },
+  { draft: false, restart: true, legacy: false },
+  { draft: true, restart: true, legacy: true },
+])
+  test(`an independent review resumes on an authorized ready label (draft: ${draft}, restart: ${restart}, legacy: ${legacy})`, async (t) => {
+    const bare = remote(t, {
+      ...kindsFiles,
+      ".scriptorium/config.json": JSON.stringify({
+        ...kindsConventions,
+        labels: { ...kindsConventions.labels, hold: "factory:hold" },
+      }),
+    });
+    const pr = {
+      ...publishedPR(bare, "grill/domain"),
+      number: 42,
+      body: "Record the chosen design",
+      author: { login: "owner", bot: false },
+    };
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [
+          {
+            number: 42,
+            isPullRequest: true,
+            validator: false,
+            labels: [],
+            branchPullRequests: [pr],
+          },
+        ],
+      },
+      remotes: { "acme/widgets": bare },
+      roles: {
+        owner: "admin",
+        "Release-Helper": "admin",
+        writer: "write",
+        unreadable: new PlatformError("forbidden", "Cannot read role"),
+      },
+      configuration: {
+        platforms: {
+          github: {
+            tokenCommand: ["unused"],
+            authorizedRoles: ["admin"],
+            neverAuthorize: ["release-helper"],
+          },
         },
-      ],
-    },
-    remotes: { "acme/widgets": bare },
+      },
+    });
+    run.github.drafts.add(42);
+    await run.tick();
+    assert.equal(invocation(run.launched[0].options.prompt), "/review #42");
+    const item = run.github.find("acme/widgets", 42);
+    if (!draft) run.github.drafts.delete(42);
+    run.launched[0].finish(undefined, undefined, {
+      outcome: "stop",
+      state: "state:owner",
+      body: "Which design should the record keep?",
+    });
+    await run.drain();
+    await run.tick();
+    assert.deepEqual(item.labels, ["state:owner"]);
+    assert.equal(actions(item).length, 1);
+    const saved = runComment(item);
+    const marker = /^<!-- scriptorium:run (.*) -->$/.exec(lastLine(saved))!;
+    const state = JSON.parse(marker[1]);
+    assert.equal(state.resume.review.target.number, 42);
+    if (legacy) {
+      // Older run comments recorded the review phase and PR identity only.
+      const discussion = item.discussion;
+      assert.ok(Array.isArray(discussion));
+      const comment = discussion.find(({ body }) =>
+        lastLine(body).startsWith("<!-- scriptorium:run "),
+      )!;
+      delete state.resume.review;
+      comment.body = comment.body.replace(
+        marker[0],
+        `<!-- scriptorium:run ${JSON.stringify(state)} -->`,
+      );
+      item.comments[item.comments.indexOf(saved)] = comment.body;
+    }
+    const active = restart ? run.restart() : run;
+    assert.ok(Array.isArray(item.discussion));
+    item.discussion.push({
+      id: 100,
+      nodeId: null,
+      url: "https://platform.test/comments/100",
+      author: { login: "owner", bot: false },
+      body: "Keep the existing design.",
+      createdAt: reviewed,
+      updatedAt: reviewed,
+    });
+    await active.tick();
+    assert.equal(run.launched.length, 1, "a reply leaves the stop in place");
+    // Even an authorized application cannot answer a stop that still remains.
+    item.labels.push("state:ready");
+    item.timeline.push({
+      event: "labeled",
+      label: "state:ready",
+      actor: "owner",
+      at: reviewed,
+    });
+    await active.tick();
+    assert.equal(run.launched.length, 1, "readiness while the stop remains");
+    item.labels = [];
+    await active.tick();
+    assert.equal(run.launched.length, 1, "no ready label");
+    item.labels = ["state:ready"];
+    item.timeline.length = 0;
+    await active.tick();
+    assert.equal(run.launched.length, 1, "missing ready event");
+    if (!restart) {
+      // The newest application determines authority.
+      item.timeline.push({
+        event: "labeled",
+        label: "state:ready",
+        actor: "owner",
+        at: reviewed,
+      });
+      for (const actor of [
+        "factory[bot]",
+        "Release-Helper",
+        "writer",
+        "unreadable",
+      ]) {
+        item.timeline.push({
+          event: "labeled",
+          label: "state:ready",
+          actor,
+          at: "2026-10-09T10:01:00Z",
+        });
+        await active.tick();
+        assert.equal(run.launched.length, 1, `readiness applied by ${actor}`);
+      }
+    }
+    item.timeline.push({
+      event: "labeled",
+      label: "state:ready",
+      actor: "owner",
+      at: "2026-10-09T10:02:00Z",
+    });
+    item.labels.push("gate:owner-review");
+    await active.tick();
+    assert.equal(run.launched.length, 1, "owner gate still holds");
+    item.labels = ["state:ready"];
+    run.github.factoryHolds["acme/widgets"] = {
+      issues: [99],
+      pullRequests: [],
+    };
+    await active.tick();
+    assert.equal(run.launched.length, 1, "repository hold still applies");
+    run.github.factoryHolds["acme/widgets"] = { issues: [], pullRequests: [] };
+    await active.tick();
+    assert.equal(run.launched.length, 2, run.reports.join("\n"));
+    await active.tick();
+    assert.equal(
+      run.launched.length,
+      2,
+      "subsequent passes keep the active claim",
+    );
+    assert.match(
+      actions(item)[0],
+      /apply `state:ready` on this pull request after removing `state:owner` to resume the stopped review run/,
+    );
+    assert.equal(run.github.drafts.has(42), draft);
+    assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
+    assert.equal(recordOf(run.state, 42, 1).continuation.target.number, 42);
+    assert.equal(runComments(item).length, 1);
+    assert.equal(actions(item).length, 1);
   });
-  run.github.drafts.add(42);
-  await run.tick();
-  assert.equal(invocation(run.launched[0].options.prompt), "/review #42");
-  const item = run.github.find("acme/widgets", 42);
-  // The review marks the PR ready and asks the owner.
-  run.github.drafts.delete(42);
-  run.launched[0].finish(undefined, undefined, {
-    outcome: "stop",
-    state: "state:owner",
-    body: "Which design should the record keep?",
-  });
-  await run.drain();
-  await run.tick();
-  assert.deepEqual(item.labels, ["state:owner"]);
-  assert.equal(actions(item).length, 1);
-  const restarted = run.restart();
-  await restarted.tick();
-  assert.equal(run.launched.length, 1);
-  // The owner answers and removes the stop; no label keeps the continuation.
-  item.labels = [];
-  await restarted.tick();
-  assert.equal(run.launched.length, 2, run.reports.join("\n"));
-  assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
-  assert.equal(recordOf(run.state, 42, 1).continuation.target.number, 42);
-  assert.equal(runComments(item).length, 1);
-  assert.equal(actions(item).length, 1);
-});
 
 test("a review stop while the gate read fails asks for its stop, not a gate", async (t) => {
   const bare = remote(t, kindsFiles);

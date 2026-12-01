@@ -72,8 +72,8 @@ export type MergeRelaunch = Pick<
 >;
 
 // Work a stop released, which resumes on the same PRs once it is answered. A
-// review stopped with its PR ready to merge resumes as review, and one
-// stopped at a gate resumes once the gate is cleared.
+// review of a PR resumes on its target, and one stopped at a merge gate
+// resumes once the gate is cleared.
 export type InputResume = {
   since?: string;
   pullRequests: Pick<
@@ -287,8 +287,15 @@ export function repositoryPlatform(
   async function readContinuation(
     number: number,
     labels: string[],
-    comments?: Comment[],
-    worked = false,
+    {
+      comments,
+      worked = false,
+      pullRequest,
+    }: {
+      comments?: Comment[];
+      worked?: boolean;
+      pullRequest?: Pick<PullRequest, keyof MergeRelaunch | "headBranch">;
+    },
   ): Promise<{ continuation?: InputResume }> {
     if (!comments && (worked || isStopped(labels, configuration.labels)))
       try {
@@ -302,6 +309,7 @@ export function repositoryPlatform(
         comments,
         configuration,
         await evidenceIds(number, comments),
+        pullRequest,
       );
       return continuation ? { continuation } : {};
     } catch (error) {
@@ -638,16 +646,19 @@ export function repositoryPlatform(
             throw invalid();
           const pr = await pullRequests.pullRequest(node.number);
           const prLabels = node.labels.nodes.map((label) => label.name);
+          const ready = prLabels.includes(labels.ready)
+            ? (await issueTracker.labelChanges(pr.number)).findLast(
+                (change) => change.label === labels.ready,
+              )
+            : undefined;
           items.push({
             number: pr.number,
             createdAt: pr.createdAt,
             labels: prLabels,
-            ...(await readContinuation(
-              pr.number,
-              prLabels,
-              undefined,
-              worked.has(pr.number),
-            )),
+            ...(await readContinuation(pr.number, prLabels, {
+              worked: worked.has(pr.number),
+              pullRequest: pr,
+            })),
             author: await actor(pr.author),
             pullRequest: {
               target: {
@@ -659,7 +670,10 @@ export function repositoryPlatform(
               draft: node.isDraft,
               headBranch: pr.headBranch,
             },
-            ready: null,
+            ready:
+              ready?.action === "added"
+                ? { at: ready.time, actor: await actor(ready.actor) }
+                : null,
             editedAt: null,
             contractHold: null,
             nativeParent: null,
@@ -796,11 +810,9 @@ export function repositoryPlatform(
             authorReply,
           }),
           labels: issue.labels,
-          ...(await readContinuation(
-            issue.number,
-            issue.labels,
-            contract?.comments ?? (reporter ? replies : undefined),
-          )),
+          ...(await readContinuation(issue.number, issue.labels, {
+            comments: contract?.comments ?? (reporter ? replies : undefined),
+          })),
           ready: ready
             ? {
                 at: ready.time,

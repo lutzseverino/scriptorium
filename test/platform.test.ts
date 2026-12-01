@@ -30,13 +30,13 @@ const labels = {
 };
 const configuration = { labels, contractResult };
 
-type Answer = { status: number; data?: unknown };
+type Answer = { status: number; data?: unknown; headers?: HeadersInit };
 
 // GitHub's API for acme/widgets, answering each request as `answer` does
 // and recording each as `<method> <path>`, or a GraphQL query's name. Every
 // request must carry the token.
 function github(
-  answer: (request: string, body: any) => Answer | undefined,
+  answer: (request: string, body: any, url: URL) => Answer | undefined,
   token = "ghs_widgets",
 ) {
   const requests: string[] = [];
@@ -69,11 +69,11 @@ function github(
       new Headers(init?.headers).get("authorization"),
       `Bearer ${token}`,
     );
-    const answered = answer(request, body);
+    const answered = answer(request, body, url);
     assert.ok(answered, `GitHub has an answer for ${request}`);
     return new Response(
       answered.data === undefined ? null : JSON.stringify(answered.data),
-      { status: answered.status },
+      { status: answered.status, headers: answered.headers },
     );
   };
   const connection = connect("https://github.com/acme/widgets.git", {
@@ -2331,7 +2331,7 @@ test("the filing identity is read with the supplied installation credential thro
   assert.deepEqual(requests, ["FactoryFilingAccount"]);
 });
 
-test("PR inventory includes every page and preserves labels, draft state, author roles and explicit targets", async () => {
+test("PR inventory includes every page and reads the current ready application across event pages", async () => {
   const prNode = (number: number) => ({
     number,
     fullDatabaseId: String(number),
@@ -2348,7 +2348,7 @@ test("PR inventory includes every page and preserves labels, draft state, author
     isCrossRepository: false,
     repository: { nameWithOwner: "acme/widgets" },
   });
-  const { connection, requests } = github((request, body) => {
+  const { connection, requests } = github((request, body, url) => {
     if (request === "FactoryReviewPullRequests") {
       const first = body.variables.after === null;
       return {
@@ -2363,8 +2363,11 @@ test("PR inventory includes every page and preserves labels, draft state, author
                     number: first ? 42 : 43,
                     isDraft: first,
                     labels: {
-                      totalCount: 1,
-                      nodes: [{ name: "gate:owner-review" }],
+                      totalCount: first ? 2 : 1,
+                      nodes: [
+                        { name: "gate:owner-review" },
+                        ...(first ? [{ name: labels.ready }] : []),
+                      ],
                     },
                   },
                 ],
@@ -2387,6 +2390,28 @@ test("PR inventory includes every page and preserves labels, draft state, author
       };
     if (request.endsWith("/permission"))
       return { status: 200, data: { permission: "admin", role_name: "admin" } };
+    if (request === "GET /repos/acme/widgets/issues/42/events")
+      return url.searchParams.get("page") === "2"
+        ? {
+            status: 200,
+            data: [
+              labeled(3, user("maintainer"), "2026-10-04T00:00:00Z"),
+              labeled(4, user("owner"), "2026-10-05T00:00:00Z", "other"),
+            ],
+          }
+        : {
+            status: 200,
+            data: [
+              labeled(1, user("owner"), "2026-10-02T00:00:00Z"),
+              {
+                ...labeled(2, user("owner"), "2026-10-03T00:00:00Z"),
+                event: "unlabeled",
+              },
+            ],
+            headers: {
+              link: '<https://api.github.com/repos/acme/widgets/issues/42/events?page=2>; rel="next"',
+            },
+          };
     if (request === "FactoryPullRequestDraft")
       return {
         status: 200,
@@ -2413,7 +2438,7 @@ test("PR inventory includes every page and preserves labels, draft state, author
         42,
         true,
         { kind: "user", login: "owner", role: "admin" },
-        ["gate:owner-review"],
+        ["gate:owner-review", labels.ready],
       ],
       [
         43,
@@ -2425,7 +2450,19 @@ test("PR inventory includes every page and preserves labels, draft state, author
   );
   assert.equal(
     requests.filter((request) => request.endsWith("/permission")).length,
-    1,
+    2,
+  );
+  assert.deepEqual(issues[0].ready, {
+    at: "2026-10-04T00:00:00Z",
+    actor: { kind: "user", login: "maintainer", role: "admin" },
+  });
+  assert.equal(issues[0].contractHold, null);
+  assert.equal(issues[1].ready, null);
+  assert.equal(
+    requests.filter(
+      (request) => request === "GET /repos/acme/widgets/issues/42/events",
+    ).length,
+    2,
   );
   const observation = await platform.pullRequestObservation(
     42,

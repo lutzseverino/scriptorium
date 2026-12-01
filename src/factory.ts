@@ -757,6 +757,7 @@ type ContinuationState =
       implementedBy?: string;
       handBacks: number;
       claim?: true;
+      stopped?: NonNullable<InputResume["review"]>;
     }
   | { kind: "handBack"; target: MergeRelaunch; handBacks: number };
 
@@ -834,6 +835,9 @@ function continuation(
       : reviews &&
           claim?.inputResume?.review &&
           claim.pullRequest === "open" &&
+          (!issue.pullRequest ||
+            claim.inputResume.review.target.number ===
+              issue.pullRequest.target.number) &&
           resumes(repository, claim)
         ? {
             kind: "review",
@@ -841,6 +845,7 @@ function continuation(
             implementedBy: claim.inputResume.review.implementedBy,
             handBacks: claim.inputResume.review.handBacks,
             claim: true,
+            stopped: claim.inputResume.review,
           }
         : undefined;
   const trigger =
@@ -958,7 +963,11 @@ function continuation(
     own: ownedPullRequests(run, target ?? handedOn?.target),
     label: labelModel(issue, configuration.modelLabelPrefix, models),
     reconcile: {
-      readiness: !continuing,
+      readiness:
+        !continuing ||
+        (state.kind === "review" &&
+          Boolean(issue.pullRequest && state.stopped) &&
+          issue.labels.includes(labels.ready)),
       pending:
         continuing ||
         Boolean(
@@ -1050,6 +1059,16 @@ function resumes(repository: Repository, claim: Claim): boolean {
   const { labels } = repository.configuration;
   const review = claim.inputResume?.review;
   if (!review?.gated) return !isStopped(issue.labels, labels);
+  if (issue.pullRequest) {
+    // Applying readiness answers a workflow stop. A merge gate has its own
+    // continuation when no readiness is applied, even with the owner label.
+    const answeringStop = issue.labels.includes(labels.ready);
+    return !stopLabels(labels).some(
+      (label) =>
+        (answeringStop || label !== labels.owner) &&
+        issue.labels.includes(label),
+    );
+  }
   return (
     repository.gated !== null &&
     !repository.gated?.includes(review.target.number) &&
@@ -1101,6 +1120,29 @@ function continuationExclusions(
       !issue.labels.includes(labels.ready)
     )
       return skipped(next, `it no longer carries ${labels.ready}`);
+    const stoppedReview =
+      next.kind === "review" && issue.pullRequest && next.stopped;
+    if (stoppedReview) {
+      if (
+        repository.gated === null ||
+        repository.gated?.includes(stoppedReview.target.number) ||
+        gateLabels(labels).some((label) => issue.labels.includes(label))
+      )
+        return skipped(next, "its owner gates must be clear");
+      if (issue.labels.includes(labels.ready)) {
+        const hold = readinessExclusion(
+          issue,
+          repository.issues,
+          policy(repository),
+          parents,
+        );
+        if (hold) return skipped(next, hold.reason, hold.key);
+      } else if (!stoppedReview.gated)
+        return skipped(
+          next,
+          `apply ${labels.ready} to resume the stopped review`,
+        );
+    }
   } else if (next.kind === "triage") {
     const reason =
       exclusionReason(issue.labels, labels, "triage") ??
@@ -1111,6 +1153,8 @@ function continuationExclusions(
           noTriageTrigger));
     if (reason) return skipped(next, reason);
   } else {
+    // Independent PR work enters through review discovery or its own claim.
+    if (next.kind === "fresh" && issue.pullRequest) return [];
     // A carried issue reports its disposition even without readiness.
     if (
       !issue.labels.includes(labels.ready) &&

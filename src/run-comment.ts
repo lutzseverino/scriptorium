@@ -8,17 +8,22 @@
 // comment. A released stop's continuation lives in the run comment until the
 // next write, so the work resumes on the same PRs. A parent's close comment
 // is posted fresh.
-import type { Comment, IssueTracker } from "@lutzseverino/postern";
+import type { Comment, IssueTracker, PullRequest } from "@lutzseverino/postern";
 import {
   lastCommentLine,
   lineNames,
   renderComment,
 } from "./comment-template.ts";
 import type { PlatformConventions } from "./factory-configuration.ts";
-import { standInReason, type IssueId, type StandIn } from "./factory.ts";
+import {
+  pullRequestIdentity,
+  standInReason,
+  type IssueId,
+  type StandIn,
+} from "./factory.ts";
 import { isHoldComment, upsert } from "./hold-comments.ts";
 import { roleNames, type Labels, type RoleName } from "./label-roles.ts";
-import type { InputResume } from "./platform.ts";
+import type { InputResume, MergeRelaunch } from "./platform.ts";
 import {
   contain,
   parseTerminalResult,
@@ -503,6 +508,7 @@ export type Action = {
   reason?: string;
   unpushable?: string;
   resume?: "implement" | "review";
+  resumeContext?: string;
 } & Partial<Record<RoleName, string>>;
 
 // A stop's action, which names the role it asks and each label that answers
@@ -517,7 +523,13 @@ export function stopAction(
     triage,
     resume,
     reason,
-  }: { triage: boolean; resume?: "implement" | "review"; reason?: string },
+    pullRequest,
+  }: {
+    triage: boolean;
+    resume?: "implement" | "review";
+    reason?: string;
+    pullRequest?: boolean;
+  },
 ): Action {
   return {
     key,
@@ -535,7 +547,12 @@ export function stopAction(
           : [];
       }),
     ),
-    ...(resume && { resume }),
+    ...(resume && {
+      resume,
+      resumeContext: pullRequest
+        ? `on this pull request after removing \`${stopped}\``
+        : "at the unchanged approved contract",
+    }),
     ...(reason && { reason }),
   };
 }
@@ -627,6 +644,7 @@ export function passContinuation(
   comments: Comment[],
   configuration?: Pick<PlatformConventions, "contractResult">,
   retainedEvidence?: Set<string>,
+  pullRequest?: Pick<PullRequest, keyof MergeRelaunch | "headBranch">,
 ): InputResume | undefined {
   const evidence =
     retainedEvidence ??
@@ -635,7 +653,33 @@ export function passContinuation(
   const pass = latestPass(
     evidence ? comments.filter((c) => !evidence.has(String(c.id))) : comments,
   );
-  return pass?.state.final ? undefined : pass?.state.resume;
+  if (!pass || pass.state.final) return undefined;
+  const { phases, resume } = pass.state;
+  if (
+    !resume ||
+    resume.review ||
+    !pullRequest ||
+    phases.review?.state !== "stopped"
+  )
+    return resume;
+  // Older independent review stops kept only the observed PR identity.
+  const matches = resume.pullRequests.filter(
+    (pr) =>
+      pr.number === pullRequest.number &&
+      pr.state === "open" &&
+      pr.headBranch === pullRequest.headBranch &&
+      pr.createdAt === pullRequest.createdAt,
+  );
+  return matches.length === 1
+    ? {
+        ...resume,
+        review: {
+          target: pullRequestIdentity(pullRequest),
+          handBacks: 0,
+          gated: false,
+        },
+      }
+    : resume;
 }
 
 // Whether the comment is one of the factory's hold, run or action comments,

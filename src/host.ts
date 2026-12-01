@@ -2024,30 +2024,37 @@ export function createHost(
             previous?.continuation.target?.number ??
               issue.pullRequest?.target.number,
           );
-          // A review stopped with its PR ready to merge resumes as review,
-          // and once its gate is cleared when it stopped at one.
+          // An independent review keeps its explicit target even when it
+          // stops before marking its PR ready.
           const ended =
             previous?.ended && "pullRequest" in previous.ended
               ? previous.ended
               : undefined;
           const ready =
-            previous?.continuation.runKind === "review" &&
-            ended?.openPullRequest &&
-            !ended.openPullRequest.draft
+            ended?.openPullRequest && !ended.openPullRequest.draft
               ? ended.openPullRequest
               : undefined;
+          const reviewTarget =
+            previous?.continuation.runKind === "review"
+              ? (issue.pullRequest?.target ?? ready)
+              : undefined;
           const gates = gateLabels(labels);
-          const review = ready
+          const reached = gates.filter((label) => issue.labels.includes(label));
+          const gate =
+            reviewTarget &&
+            ready &&
+            (reached.length || pass.gated?.includes(ready.number))
+              ? (reached.length ? reached : gates).join(", ")
+              : undefined;
+          const review = reviewTarget
             ? {
-                target: pullRequestIdentity(ready),
+                target: pullRequestIdentity(reviewTarget),
                 ...(previous!.continuation.implementedBy !== undefined && {
                   implementedBy: previous!.continuation.implementedBy,
                 }),
                 handBacks: previous!.continuation.handBacks ?? 0,
                 gated:
-                  gates.some((label) => issue.labels.includes(label)) ||
-                  pass.gated === null ||
-                  (pass.gated?.includes(ready.number) ?? false),
+                  Boolean(gate) || (!issue.pullRequest && pass.gated === null),
               }
             : previous
               ? undefined
@@ -2056,11 +2063,6 @@ export function createHost(
           // state; an unreadable gate read reaches none. A recorded
           // continuation's stop was told when its run stopped.
           const id = previous?.provenance?.id ?? "claim";
-          const reached = gates.filter((label) => issue.labels.includes(label));
-          const gate =
-            ready && (reached.length || pass.gated?.includes(ready.number))
-              ? (reached.length ? reached : gates).join(", ")
-              : undefined;
           // A publication stop names the triage state, which asks no role.
           const publicationStop =
             previous?.resultPosted &&
@@ -2101,6 +2103,7 @@ export function createHost(
                   ? stopAction(`stop:${id}`, asked, labels, {
                       triage,
                       resume: stoppedWork(previous),
+                      pullRequest: issue.pullRequest !== undefined,
                       ...(untriggered && { reason: noTriageTrigger }),
                     })
                   : undefined;
@@ -2111,7 +2114,11 @@ export function createHost(
               pass,
               issue,
               {
-                phase: previous ? phaseOf(previous) : "implement",
+                phase: previous
+                  ? phaseOf(previous)
+                  : issue.pullRequest && review
+                    ? "review"
+                    : "implement",
                 facts: {
                   state: stop === labels.carried ? "carried" : "stopped",
                   reason: `${publicationStop ? `${publicationStop}; ` : ""}waits in \`${stop}\``,
