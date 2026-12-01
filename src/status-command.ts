@@ -6,7 +6,15 @@ import {
   type HostConfiguration,
 } from "./host-configuration.ts";
 import { providerStatus, type ProviderStatus } from "./events.ts";
-import { fresh, usageReading, usageHold, usageHoldAfter } from "./usage.ts";
+import {
+  fresh,
+  usageReading,
+  usageHold,
+  usageHoldAfter,
+  usageFailure,
+  usageFailureTime,
+  usageReadFailure,
+} from "./usage.ts";
 import { ownerHold, ownerReserve, reserveExpiry } from "./owner.ts";
 import {
   freshStandIn,
@@ -44,7 +52,7 @@ import {
   type Registry,
 } from "./providers.ts";
 import { modelPolicyPaths, type ModelPolicyPath } from "./model-policy.ts";
-import { UsageReadError, type UsageWindow } from "./providers/usage.ts";
+import type { UsageWindow } from "./providers/usage.ts";
 import { credentialHealths, type Credentials } from "./credentials.ts";
 
 export const statusUsage =
@@ -819,21 +827,24 @@ export async function readBudget(
                 usageFile.observation.problem ??
                   "missing or inconsistent provider usage",
               );
+          const storedFailure = usageFailure(usageEntry?.failure);
+          const failureAt = usageFailureTime(usageEntry?.failureAt);
           if (ports.readUsage) {
             if (
               time(usageEntry?.nextRead) &&
               Date.parse(usageEntry.nextRead) > now.getTime()
-            )
-              usageObservation = {
-                ...usageObservation,
-                problem: `usage read deferred until ${usageEntry.nextRead}`,
-              };
-            else {
+            ) {
+              usageObservation = withProblem(
+                { ...usageObservation, at: storedFailure ? failureAt : null },
+                `usage read deferred until ${usageEntry.nextRead}`,
+              );
+              if (storedFailure)
+                usageObservation = withProblem(usageObservation, storedFailure);
+            } else {
               try {
                 const window = await ports.readUsage(provider);
-                const liveReading =
-                  window &&
-                  usageReading({ ...window, at: ports.now().toISOString() });
+                const at = ports.now().toISOString();
+                const liveReading = window && usageReading({ ...window, at });
                 if (liveReading) {
                   reading = liveReading;
                   usageObserved = true;
@@ -843,22 +854,21 @@ export async function readBudget(
                     at: liveReading.at,
                   };
                 } else
-                  usageObservation = withProblem(usageObservation, "no-window");
+                  usageObservation = withProblem(
+                    { ...usageObservation, at },
+                    "no-window",
+                  );
               } catch (error) {
                 usageObservation = withProblem(
-                  usageObservation,
-                  error instanceof UsageReadError && error.status
-                    ? `http:${error.status}`
-                    : "read-error",
+                  { ...usageObservation, at: ports.now().toISOString() },
+                  usageReadFailure(error),
                 );
               }
             }
-          } else if (usageEntry?.failure)
+          } else if (storedFailure)
             usageObservation = withProblem(
-              usageObservation,
-              usageEntry.failure === "no-window"
-                ? "no-window"
-                : "previous usage read failed",
+              { ...usageObservation, at: failureAt },
+              storedFailure,
             );
           const projectionTime = ports.now();
           reading = fresh(reading, projectionTime);

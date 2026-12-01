@@ -9,7 +9,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { status, type StatusPorts } from "../src/status-command.ts";
+import {
+  status,
+  type LaunchBudget,
+  type StatusPorts,
+} from "../src/status-command.ts";
 import {
   hostStatus,
   type ConfigurationCoverage,
@@ -960,6 +964,74 @@ test("CLI dispatch validates configuration and reads status without starting the
   assert.equal(existsSync(state), false);
 });
 
+test("stored and deferred usage report the safe failure and its time for either provider", async (t) => {
+  const { path, state } = fixture(t);
+  mkdirSync(state);
+  const failureAt = "2026-11-08T11:58:00.000Z";
+  const nextRead = "2026-11-08T12:10:00.000Z";
+  const reading = { used: 42, at: "2026-11-08T11:45:00.000Z" };
+  const usagePath = join(state, "usage.json");
+  for (const failure of ["read-error", "http:401", "no-window"]) {
+    const entry = { reading, hold: null, failure, nextRead };
+    const original = JSON.stringify({
+      codex: { ...entry, failureAt },
+      "claude-code": entry,
+    });
+    writeFileSync(usagePath, original);
+    for (const live of [false, true]) {
+      const result = await command(
+        [path, "--json", ...(live ? ["--live-usage"] : [])],
+        {
+          readUsage: async () => assert.fail("usage is deferred"),
+        },
+      );
+      const json = JSON.parse(result.output[0]);
+      assert.equal(json.version, 1);
+      for (const provider of json.providers) {
+        assert.deepEqual(provider.usage.reading, reading);
+        const observation = provider.observations.usage;
+        assert.equal(
+          observation.at,
+          provider.provider === "codex" ? failureAt : null,
+        );
+        assert.equal(
+          observation.problem,
+          live ? `usage read deferred until ${nextRead}; ${failure}` : failure,
+        );
+      }
+    }
+    const expired = await command([path, "--json", "--live-usage"], {
+      now: () => new Date("2026-11-08T12:08:00.000Z"),
+      readUsage: async () => assert.fail("usage is deferred"),
+    });
+    for (const provider of JSON.parse(expired.output[0]).providers)
+      assert.match(provider.observations.usage.problem, /expired.*deferred/);
+    const human = await command([path]);
+    assert.match(human.output.join("\n"), new RegExp(failure));
+    assert.equal(readFileSync(usagePath, "utf8"), original);
+  }
+  writeFileSync(
+    usagePath,
+    JSON.stringify({
+      codex: { reading, hold: null, failure: "private-body", failureAt: "0" },
+      "claude-code": {
+        reading,
+        hold: null,
+        failure: "http:401",
+        failureAt: "2026-02-31T12:00:00Z",
+      },
+    }),
+  );
+  const result = await command([path, "--json"]);
+  const { providers }: LaunchBudget = JSON.parse(result.output[0]);
+  assert.equal(
+    providers.find((provider) => provider.provider === "claude-code")
+      ?.observations.usage.at,
+    null,
+  );
+  assert.doesNotMatch(result.output[0], /private-body/);
+});
+
 for (const failure of ["read-error", "no-window", "http:429"])
   for (const minutes of [10, 21, 181])
     test(`${failure} after ${minutes} minutes preserves usage freshness and the hold deadline without writing`, async (t) => {
@@ -995,6 +1067,11 @@ for (const failure of ["read-error", "no-window", "http:429"])
       assert.equal(provider.usageHold !== null, minutes < 180);
       assert.equal(provider.running, null);
       assert.match(provider.observations.usage.problem, new RegExp(failure));
+      assert.equal(
+        provider.observations.usage.at,
+        new Date(now.getTime() + minutes * 60_000).toISOString(),
+      );
+      if (minutes <= 20) assert.deepEqual(provider.usage.reading, reading);
       if (minutes > 20)
         assert.match(provider.observations.usage.problem, /expired/);
       assert.doesNotMatch(JSON.stringify(result), /private response/);

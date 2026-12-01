@@ -1306,7 +1306,7 @@ The process owns everything under `stateDirectory`:
 | `repositories/<owner>/<name>/clone/.sandcastle/`    | Legacy Sandcastle linked worktrees kept after upgrade for inspection; first-launch recovery copies their work into run clones and leaves them untouched.                                                                                                                                                                                                                                                                                          |
 | `repositories/<owner>/<name>/run-clones/issue-<n>/` | The claim's private run clone, made with `git clone --no-hardlinks`, without alternates or shared objects. The sandbox works directly in this clone on `factory/issue-<n>` using Sandcastle's `head` strategy.                                                                                                                                                                                                                                    |
 | `repositories/<owner>/<name>/logs/`                 | Each run's redacted log, `issue-<n>-attempt-<a>.log`.                                                                                                                                                                                                                                                                                                                                                                                             |
-| `usage.json`                                        | Each provider's last good usage reading with when it was read, its reset and every window the provider reported, the earliest time the provider may be read again, and its usage hold with when it began and ends. It holds no credential or provider answer.                                                                                                                                                                                     |
+| `usage.json`                                        | Each provider's last good usage reading with when it was read, its reset and every window the provider reported, the earliest time the provider may be read again, its latest safe usage failure and observation time, and its usage hold with when it began and ends. It holds no credential or provider answer.                                                                                                                                 |
 | `quota.json`                                        | Each repository quota hold with its observation time and reset deadline. Held repositories make no further reads before that deadline, including after a restart.                                                                                                                                                                                                                                                                                 |
 | `owner.json`                                        | Each provider's [owner hold](#owner-holds-and-resume) with when it was set and the usage that set it, its reserve raise with its threshold, start and reset, whether it is draining, and the resume requests already applied whose files remain.                                                                                                                                                                                                  |
 | `requests/`                                         | The resume requests the `resume` command queued and the running factory has not yet applied, one JSON file each, named by when it was queued.                                                                                                                                                                                                                                                                                                     |
@@ -1786,14 +1786,25 @@ permission. HTTP 403 may mean the token lacks usage-read permission; the status
 alone does not prove a scope error. HTTP 429 means the usage read was throttled,
 which does not establish permission either. Backoff does not grant permission.
 
+Codex usage reads require `codex` on the factory process's `PATH`. The factory
+runs whichever executable that `PATH` resolves. When a Codex app-server refusal
+reports an upstream HTTP response in the form `<METHOD> <URL> failed: <status>`,
+the factory records `http:<status>` for a three-digit status from 100 to 599.
+Other refusal wording, startup failures, timeouts and early closes are
+`read-error`. The episode diagnostic includes the CLI version when the
+initialization reply supplied a recognizable one. The factory uses the
+existing initialization reply to learn the version.
+
 The first unavailable read is written to the process log with the provider,
 the numeric HTTP status or safe failure category, when it is next read, and
 the effect on the usage thresholds. Repeated unchanged failures and cooldown
 skips stay quiet, including after restart. A different status or failure
 category produces an updated diagnostic. The next successful numeric reading
 reports recovery once and rearms failure reporting; an answer without a usage
-window is not recovery. No credential, raw error or response body is logged or
-kept in the episode state, and nothing is posted on an issue.
+window is not recovery. Usage diagnostics and episode state contain only safe
+details. The HTTP classification retains the numeric status, and the optional
+version appears only in the log. URLs, credentials, raw RPC messages, response
+bodies and the rest of the user-agent string stay private.
 
 When a refusal carries `Retry-After`, as seconds from the answer or as an HTTP
 date, the factory does not read that provider's usage again before then, and
@@ -1801,8 +1812,9 @@ reads it on the first pass at or after that time. Other providers are read
 as usual meanwhile.
 For HTTP 403, a missing, malformed or past header instead gives a one-hour
 fallback; for HTTP 429 it gives a separate 20-minute fallback, each measured
-from response receipt. Other failures retain normal next-pass polling without
-a usable header. These deadlines apply per provider across every repository
+from response receipt. Codex app-server refusals carry no `Retry-After` and use
+these fallbacks for 403 and 429. Other failures retain normal next-pass polling
+without a usable header. These deadlines apply per provider across every repository
 and survive restarts. This waiting holds back only usage reads, never launches,
 and never sets a usage hold's deadline.
 
@@ -1818,9 +1830,12 @@ run for the finite unknown-usage hold described in [Paused runs](#paused-runs):
 the first reliably parsed UTC reset relative to the pause, capped at 24 hours,
 or the 24-hour fallback. This does not cap repeated genuine pauses.
 The readings, read deadlines, safe episode categories and usage holds are kept
-in `usage.json`, so a restart neither reads too early nor loses them or repeats
-the same warning. Older records without episode metadata, resets or holds
-still load normally.
+in `usage.json`, so a restart preserves backoff and episode deduplication. Each
+provider's `failureAt` is the ISO time of its latest failed observation,
+including an answer without a usable window or a repeat of the same failure
+category. A deferred read preserves that time. A successful numeric reading
+clears it. Missing or invalid failure times load as `null`, preserving valid
+readings, read deadlines and usage holds.
 
 Replacing a credential takes effect at the next eligible usage probe without
 restarting or deleting `usage.json`; it does not bypass an active refusal
@@ -2468,10 +2483,20 @@ The per-provider `observations` object has independent `work`, `usage` and
 `owner` entries. Each has `state` (`current`, `last-observed`, or `unavailable`),
 `source` (`status.json`, `events-state.json`, `usage.json`, `owner.json`, or
 `provider`), `at` (ISO timestamp or `null`), and an optional safe `problem`.
-For work and snapshot fallbacks, `at` is the provider observation time. For
-cached usage it is the reading time when available; for separate owner records
-and usage records with no reading it is the file modification time. A record's
-modification time establishes no daemon liveness. `unavailable` has `at: null`.
+For work and snapshot fallbacks, `at` is the provider observation time.
+For cached usage without a reported failure, it is the reading time when
+available. Separate owner records and usage records with neither a reading nor
+a failure use the file modification time. A record's modification time
+establishes no daemon liveness.
+
+When status reports a usage failure, `problem` includes the safe category and
+`at` dates the failed observation. Stored failures use `failureAt` and live
+failures, including `no-window`, use the time of the live attempt. A live read
+deferred by backoff shows the deadline and any stored safe category. Its `at`
+is the stored failure time when known and `null` otherwise. Unknown stored
+failure times also appear as `null` in offline status. Any last good reading
+shown in `usage.reading` keeps its own time. Status leaves usage state on disk
+untouched.
 
 ### JSON contract, version 1
 

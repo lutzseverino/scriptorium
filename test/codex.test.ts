@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createRegistry } from "../src/providers.ts";
 import { codexUsage, readCodexUsage } from "../src/providers/codex.ts";
+import { UsageReadError } from "../src/providers/usage.ts";
+import { createUsage } from "../src/usage.ts";
 import { command, directory, fakePorts, rawRunLog, request } from "./fakes.ts";
 
 const login = '{"tokens":{"access_token":"secret"}}';
@@ -95,8 +97,10 @@ test("a Codex launch with a login that is not JSON is refused before Sandcastle 
 // after an optional startup delay.
 function fakeCodex(
   root: string,
-  behavior: "answer" | "refuse" | "hang",
+  behavior: "answer" | "refuse" | "hang" | "close",
   startupMs = 0,
+  refusal = "not signed in",
+  userAgent?: string,
 ) {
   const seen = join(root, `seen-${behavior}.json`);
   const executable = join(root, `fake-codex-${behavior}`);
@@ -120,10 +124,11 @@ const reply = (message) => process.stdout.write(JSON.stringify(message) + "\\n")
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const message = JSON.parse(line);
   if (${JSON.stringify(behavior)} === "hang") return;
-  if (message.method === "initialize") reply({ id: 0, result: {} });
+  if (message.method === "initialize") reply({ id: 0, result: ${JSON.stringify({ userAgent })} });
   else if (message.method !== "account/rateLimits/read") return;
   else if (${JSON.stringify(behavior)} === "refuse")
-    reply({ id: 1, error: { code: -32600, message: "not signed in" } });
+    reply({ id: 1, error: { code: -32600, message: ${JSON.stringify(refusal)} } });
+  else if (${JSON.stringify(behavior)} === "close") process.exit(1);
   else reply({ id: 1, result: {
     rateLimits: {
       limitId: "codex",
@@ -188,9 +193,124 @@ test("a Codex usage read removes its login copy after a refusal", async (t) => {
   const fake = fakeCodex(root, "refuse", 750);
   const { credential } = codex(t, fake.executable);
   await assert.rejects(readCodexUsage(credential, fake.executable), {
-    message: "codex app-server refused the read (code -32600): not signed in",
+    message: "codex app-server refused the read",
   });
   assert.equal(existsSync(fake.seen().home), false);
+});
+
+const refusalUrl = "https://example.test/usage?token=synthetic-secret";
+
+test("Codex RPC refusals carry only safe HTTP and observed version details through scheduling", async (t) => {
+  for (const [status, deadline] of [
+    [401, null],
+    [403, "2026-11-08T13:00:00.000Z"],
+    [429, "2026-11-08T12:20:00.000Z"],
+  ] as const) {
+    const fake = fakeCodex(
+      directory(t),
+      "refuse",
+      0,
+      `failed to fetch codex rate limits: GET ${refusalUrl} failed: ${status} Refused; body=private-body`,
+      "factory/0.162.1 (private-user-agent)",
+    );
+    const { credential, root } = codex(t, fake.executable);
+    const read = () => readCodexUsage(credential, fake.executable);
+    await assert.rejects(read, (error) => {
+      assert.ok(error instanceof UsageReadError);
+      assert.equal(error.status, status);
+      assert.equal(error.cliVersion, "0.162.1");
+      assert.equal(error.retryAfter, undefined);
+      assert.doesNotMatch(
+        error.message,
+        /example.test|synthetic-secret|private-body|private-user-agent/,
+      );
+      return true;
+    });
+
+    const reports: string[] = [];
+    const path = join(root, "usage.json");
+    let now = new Date("2026-11-08T12:00:00.000Z");
+    let reads = 0;
+    const usage = createUsage({
+      providers: ["codex"],
+      thresholds: { drainThreshold: 90, pauseThreshold: 95 },
+      read: () => {
+        reads++;
+        return read();
+      },
+      now: () => now,
+      report: (line) => reports.push(line),
+      path,
+    });
+    await usage.read();
+    now = new Date("2026-11-08T12:05:00.000Z");
+    await usage.read();
+
+    const saved = readFileSync(path, "utf8");
+    const entry = JSON.parse(saved).codex;
+    assert.equal(entry.failure, `http:${status}`);
+    assert.equal(entry.nextRead, deadline);
+    assert.equal(reads, deadline === null ? 2 : 1);
+    assert.equal(reports.length, 1);
+    assert.match(
+      reports[0],
+      new RegExp(`HTTP ${status}.*Codex CLI 0\\.162\\.1`),
+    );
+    assert.doesNotMatch(
+      reports[0],
+      /example.test|synthetic-secret|private-body|private-user-agent/,
+    );
+    assert.doesNotMatch(
+      saved,
+      /example.test|synthetic-secret|private-body|private-user-agent|0\.162\.1/,
+    );
+  }
+});
+
+test("Codex rejects unrecognized, malformed and out-of-range refusals without upstream text", async (t) => {
+  for (const message of [
+    "request returned HTTP 401 with private-body",
+    `GET ${refusalUrl} failed: 600 private-body`,
+    `GET ${refusalUrl} failed: 401.5 private-body`,
+    `GET ${refusalUrl} failed: 4010 private-body`,
+    `GET ${refusalUrl} failed: 099 private-body`,
+    `private-body: GET ${refusalUrl} failed: 401`,
+  ]) {
+    const fake = fakeCodex(
+      directory(t),
+      "refuse",
+      0,
+      message,
+      "factory/private-user-agent",
+    );
+    const { credential } = codex(t, fake.executable);
+    await assert.rejects(readCodexUsage(credential, fake.executable), {
+      name: "UsageReadError",
+      message: "codex app-server refused the read",
+      status: undefined,
+      cliVersion: undefined,
+    });
+  }
+});
+
+test("Codex startup failure and early close have no HTTP status", async (t) => {
+  const fake = fakeCodex(
+    directory(t),
+    "close",
+    0,
+    undefined,
+    "factory/0.162.1 (private-user-agent)",
+  );
+  const { credential } = codex(t, fake.executable);
+  for (const [executable, cliVersion] of [
+    ["/nonexistent/codex", undefined],
+    [fake.executable, "0.162.1"],
+  ] as const)
+    await assert.rejects(readCodexUsage(credential, executable), {
+      name: "UsageReadError",
+      status: undefined,
+      cliVersion,
+    });
 });
 
 // The deadline can end a slow-starting server before it records its home, so
