@@ -2055,6 +2055,10 @@ export function createHost(
                 handBacks: previous!.continuation.handBacks ?? 0,
                 gated:
                   Boolean(gate) || (!issue.pullRequest && pass.gated === null),
+                ...(issue.pullRequest &&
+                  previous?.exitedAt && {
+                    stoppedAt: previous.exitedAt.toISOString(),
+                  }),
               }
             : previous
               ? undefined

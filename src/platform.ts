@@ -85,6 +85,8 @@ export type InputResume = {
     implementedBy?: string;
     handBacks: number;
     gated: boolean;
+    // The stopped independent review's answer must follow this time.
+    stoppedAt?: string;
   };
 };
 
@@ -373,6 +375,32 @@ export function repositoryPlatform(
     };
   }
 
+  async function readPullRequestReady(
+    number: number,
+    actor: ReturnType<typeof actorLookup>,
+  ): Promise<Pick<Issue, "ready" | "readyHistoryUnreadable">> {
+    try {
+      const event = (await issueTracker.labelChanges(number)).findLast(
+        (change) => change.label === labels.ready,
+      );
+      return {
+        ready:
+          event?.action === "added"
+            ? { at: event.time, actor: await actor(event.actor) }
+            : null,
+      };
+    } catch (error) {
+      // Quota and credential failures still belong to the repository pass.
+      if (
+        !(error instanceof PlatformError) ||
+        error.reason === "rateLimited" ||
+        error.reason === "unauthenticated"
+      )
+        throw error;
+      return { ready: null, readyHistoryUnreadable: true };
+    }
+  }
+
   // An absent label counts as removed.
   async function remove(issue: number, label: string) {
     try {
@@ -646,11 +674,9 @@ export function repositoryPlatform(
             throw invalid();
           const pr = await pullRequests.pullRequest(node.number);
           const prLabels = node.labels.nodes.map((label) => label.name);
-          const ready = prLabels.includes(labels.ready)
-            ? (await issueTracker.labelChanges(pr.number)).findLast(
-                (change) => change.label === labels.ready,
-              )
-            : undefined;
+          const readiness = prLabels.includes(labels.ready)
+            ? await readPullRequestReady(pr.number, actor)
+            : { ready: null };
           items.push({
             number: pr.number,
             createdAt: pr.createdAt,
@@ -670,10 +696,7 @@ export function repositoryPlatform(
               draft: node.isDraft,
               headBranch: pr.headBranch,
             },
-            ready:
-              ready?.action === "added"
-                ? { at: ready.time, actor: await actor(ready.actor) }
-                : null,
+            ...readiness,
             editedAt: null,
             contractHold: null,
             nativeParent: null,

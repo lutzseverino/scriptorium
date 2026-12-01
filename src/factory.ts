@@ -66,6 +66,7 @@ export type Issue = {
   // The latest application of the ready label while the issue carries it, or
   // null when it doesn't or no event applying it was found.
   ready: Readiness | null;
+  readyHistoryUnreadable?: true;
   // The latest application of the triage label while the issue carries it,
   // or null or absent when it doesn't or no event applying it was found.
   triage?: Readiness | null;
@@ -966,7 +967,9 @@ function continuation(
       readiness:
         !continuing ||
         (state.kind === "review" &&
-          Boolean(issue.pullRequest && state.stopped) &&
+          issue.pullRequest !== undefined &&
+          state.stopped !== undefined &&
+          !state.stopped.gated &&
           issue.labels.includes(labels.ready)),
       pending:
         continuing ||
@@ -1059,16 +1062,6 @@ function resumes(repository: Repository, claim: Claim): boolean {
   const { labels } = repository.configuration;
   const review = claim.inputResume?.review;
   if (!review?.gated) return !isStopped(issue.labels, labels);
-  if (issue.pullRequest) {
-    // Applying readiness answers a workflow stop. A merge gate has its own
-    // continuation when no readiness is applied, even with the owner label.
-    const answeringStop = issue.labels.includes(labels.ready);
-    return !stopLabels(labels).some(
-      (label) =>
-        (answeringStop || label !== labels.owner) &&
-        issue.labels.includes(label),
-    );
-  }
   return (
     repository.gated !== null &&
     !repository.gated?.includes(review.target.number) &&
@@ -1122,7 +1115,7 @@ function continuationExclusions(
       return skipped(next, `it no longer carries ${labels.ready}`);
     const stoppedReview =
       next.kind === "review" && issue.pullRequest && next.stopped;
-    if (stoppedReview) {
+    if (stoppedReview && !stoppedReview.gated) {
       if (
         repository.gated === null ||
         repository.gated?.includes(stoppedReview.target.number) ||
@@ -1137,7 +1130,17 @@ function continuationExclusions(
           parents,
         );
         if (hold) return skipped(next, hold.reason, hold.key);
-      } else if (!stoppedReview.gated)
+        if (!(
+          issue.ready &&
+          stoppedReview.stoppedAt &&
+          Date.parse(issue.ready.at) > Date.parse(stoppedReview.stoppedAt)
+        ))
+          return skipped(
+            next,
+            `remove and re-apply ${labels.ready} to answer the current review stop`,
+            holdKeys.readiness,
+          );
+      } else
         return skipped(
           next,
           `apply ${labels.ready} to resume the stopped review`,

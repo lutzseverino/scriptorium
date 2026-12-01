@@ -151,6 +151,11 @@ function crossRepositoryParentHold(
 function refusal(issue: Issue, policy: Policy, on = ""): ReadinessHold | null {
   const { ready } = policy;
   const reapply = `remove and re-apply ${ready}${on}`;
+  if (issue.readyHistoryUnreadable)
+    return {
+      reason: `waits: the history of ${ready} could not be read this pass`,
+      waiting: true,
+    };
   // Without an event, the platform projects a contract hold only when a
   // current validator approval vouches for that missing event. It still
   // cannot authorize pickup, parent release or closure.

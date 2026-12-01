@@ -655,13 +655,13 @@ export function passContinuation(
   );
   if (!pass || pass.state.final) return undefined;
   const { phases, resume } = pass.state;
-  if (
-    !resume ||
-    resume.review ||
-    !pullRequest ||
-    phases.review?.state !== "stopped"
-  )
+  if (!resume || !pullRequest || phases.review?.state !== "stopped")
     return resume;
+  // For a stop written before the timestamp was recorded, use the platform's
+  // last edit time of the run comment that reported it.
+  const stoppedAt = resume.review?.stoppedAt ?? pass.comment.updatedAt;
+  if (resume.review)
+    return { ...resume, review: { ...resume.review, stoppedAt } };
   // Older independent review stops kept only the observed PR identity.
   const matches = resume.pullRequests.filter(
     (pr) =>
@@ -677,6 +677,7 @@ export function passContinuation(
           target: pullRequestIdentity(pullRequest),
           handBacks: 0,
           gated: false,
+          stoppedAt,
         },
       }
     : resume;
