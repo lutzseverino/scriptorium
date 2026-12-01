@@ -267,8 +267,8 @@ answer it.
   resumes a stopped implement or review run on its work and PR, through the
   usual [readiness](host.md#readiness) checks. After a triage run's stop, it
   starts implement as any accepted readiness does. For a stopped independent
-  review, remove the stop and apply `labels.ready` to the same PR. The latest
-  application must come from an authorized person. Owner gates must be clear.
+  review, remove the stop and any existing `labels.ready` label. An authorized
+  person must then apply `labels.ready` to the same PR. Owner gates must be clear.
 - **Triage**: a person's `labels.triage` starts a triage run through the
   label trigger above, after any stop, including a grill's once the grill has
   settled the request. A grill that revises the contract returns it instead

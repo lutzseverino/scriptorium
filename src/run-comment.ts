@@ -550,7 +550,7 @@ export function stopAction(
     ...(resume && {
       resume,
       resumeContext: pullRequest
-        ? `on this pull request after removing \`${stopped}\``
+        ? `on this pull request after removing \`${stopped}\` and any existing \`${labels.ready}\` label`
         : "at the unchanged approved contract",
     }),
     ...(reason && { reason }),

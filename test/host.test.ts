@@ -11383,7 +11383,7 @@ for (const { draft, restart, legacy } of [
     );
     assert.match(
       actions(item)[0],
-      /apply `state:ready` on this pull request after removing `state:owner` to resume the stopped review run/,
+      /apply `state:ready` on this pull request after removing `state:owner` and any existing `state:ready` label to resume the stopped review run/,
     );
     assert.equal(run.github.drafts.has(42), draft);
     assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
