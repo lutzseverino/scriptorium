@@ -2188,52 +2188,48 @@ test("a triage label's latest application reaches the core with its actor", asyn
   assert.equal(issue.ready, null);
 });
 
-test("a review's draft state and the gated PRs are read through authenticated GraphQL", async () => {
-  const { connection, requests } = github((request, body) => {
-    if (request === "FactoryPullRequestDraft") {
-      assert.deepEqual(body.variables, {
-        owner: "acme",
-        name: "widgets",
-        number: 42,
-      });
+test("review gate labels are read from their qualified work items", async () => {
+  const { connection, requests } = github((request) => {
+    if (request === "GET /repos/other/project/issues/42")
       return {
         status: 200,
-        data: { data: { repository: { pullRequest: { isDraft: true } } } },
+        data: { number: 42, labels: [{ name: "gate:a" }] },
       };
-    }
-    if (request === "FactoryGatedPullRequests")
+    if (request === "GET /repos/acme/widgets/issues/42")
       return {
         status: 200,
-        data: {
-          data: {
-            repository: {
-              pullRequests: {
-                totalCount: 1,
-                nodes: [
-                  { number: body.variables.label === "gate:a" ? 42 : 43 },
-                ],
-                pageInfo: { hasNextPage: false, endCursor: null },
-              },
-            },
-          },
-        },
+        data: { number: 42, pull_request: {}, labels: [{ name: "gate:b" }] },
       };
   });
-  const platform = repositoryPlatform(connection, {
-    labels: { ...labels, ownerReview: "gate:a", majorRelease: "gate:b" },
-    contractResult,
-  });
-  assert.deepEqual(await platform.readGated(), [42, 43]);
-  assert.deepEqual(requests, [
-    "FactoryGatedPullRequests",
-    "FactoryGatedPullRequests",
-  ]);
-  const broken = repositoryPlatform(
-    github(() => ({ status: 200, data: { data: { repository: null } } }))
-      .connection,
-    { labels: { ...labels, ownerReview: "gate:a" }, contractResult },
+  const platform = repositoryPlatform(connection, { labels, contractResult });
+  assert.deepEqual(
+    await platform.readWorkLabels({
+      repository: "other/project",
+      kind: "issue",
+      number: 42,
+    }),
+    ["gate:a"],
   );
-  await assert.rejects(broken.readGated(), { reason: "invalidResponse" });
+  assert.deepEqual(
+    await platform.readWorkLabels({
+      repository: "acme/widgets",
+      kind: "pullRequest",
+      number: 42,
+    }),
+    ["gate:b"],
+  );
+  assert.deepEqual(requests, [
+    "GET /repos/other/project/issues/42",
+    "GET /repos/acme/widgets/issues/42",
+  ]);
+  await assert.rejects(
+    platform.readWorkLabels({
+      repository: "other/project",
+      kind: "pullRequest",
+      number: 42,
+    }),
+    { reason: "invalidResponse" },
+  );
 });
 
 test("reporter replies use the issue author and comment creation time, ignoring other authors and edits", async () => {

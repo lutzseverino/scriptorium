@@ -259,16 +259,24 @@ another record carries the request's fate.
 
 ### Answers
 
-A person answers any version 3 stop with one act: applying the issue's next
-state, or closing the issue. Each stop's action comment names the states that
-answer it.
+The action comment names the label change that answers the stop.
+
+- **Review questions**: remove the named stop label from the issue or pull
+  request where the factory stopped. Once all configured stop labels are gone,
+  the factory resumes review on the same pull request. Readiness is irrelevant
+  to a saved review, and a reply by itself leaves it waiting.
+- **Review gates**: remove the recorded gate labels from the pull request or
+  closing issues named in the action. The review also waits on any configured
+  stop label still on its work item, except the owner label applied for a gate
+  stop under the current workflow rules. The resumed review runs the merge
+  preflight again.
 
 - **Readiness**: a person's `labels.ready` at the unchanged approved contract
-  resumes a stopped implement or review run on its work and PR, through the
+  resumes a stopped implement run on its work and PR, through the
   usual [readiness](host.md#readiness) checks. After a triage run's stop, it
   starts implement as any accepted readiness does.
 - **Triage**: a person's `labels.triage` starts a triage run through the
-  label trigger above, after any stop, including a grill's once the grill has
+  label trigger above, including after an implement or triage stop or once a grill has
   settled the request. A grill that revises the contract returns it instead
   through readiness at the revised contract's accepted revision. A triage run
   consumes its trigger at launch, so after it fails, removing `labels.failed`
@@ -278,8 +286,8 @@ answer it.
   `labels.triage`. The failed run's action comment, and the stop's, say so; a
   person who applied the triage state after the last triage launch already
   started triage, and that stop posts no action comment.
-- **Reporter replies**: a reporter stop keeps its reply trigger; a person may
-  instead apply the triage state.
+- **Reporter replies**: a triage or implement run waiting on the reporter
+  keeps its reply trigger. A person may also apply the triage state.
 - **Carried or closed**: applying `labels.carried`, or closing the issue,
   starts nothing.
 
@@ -756,9 +764,12 @@ the gate labels review stopped at. A stop also names who it waits on and the
 states that [answer](#answers) it: exactly one of `owner`, `reporter` and
 `grill` repeats the stop state, except in a stop in the triage state alone,
 which asks no role; `ready` is the ready label; `resume` is
-`implement` or `review`, the stopped work that readiness resumes, absent after
-a triage run; `triage` is the triage label when the repository runs triage;
-and `carried` is the carried label when configured. `reason` is present for a
+`implement` when readiness resumes the stopped work; `triage` is the triage
+label when the repository runs triage;
+and `carried` is the carried label when configured. A review question instead
+supplies `reviewStop`, the configured stop label to remove. A review gate
+supplies the qualified gates in `gate` and supplies `reviewStop` if its stop
+label also needs removal. `reason` is present for a
 stop only in the triage state alone, where the repository runs triage and no
 new trusted triage trigger answers it: `no new trusted triage trigger`. For a
 failure, `reason` is the failure, `triage` is the triage label
@@ -795,7 +806,7 @@ Run:
 Action:
 
 ```json
-"{#failed}❌{/failed}{#stopped}👤{/stopped}{#gate}👤{/gate}{#mention} **{mention}{#summary}, {summary}{/summary}**{/mention} {#failed}The factory run failed: {reason}.{#unpushable} A person with permission to push {unpushable} must deliver the change.{/unpushable} Remove `{failed}`{#triage} and apply `{triage}` again, removing it first if the issue carries it,{/triage} to run it again.{/failed}{#stopped}The factory waits in `{stopped}` for an answer.{#reason} With {reason}, a person must remove and re-apply `{triage}` to triage it again. An edit or a comment alone starts nothing.{/reason}{#owner} To answer, apply {#resume}`{ready}` at the unchanged approved contract to resume the stopped {resume} run, {/resume}{#triage}`{triage}` to triage it again, {/triage}{#carried}`{carried}` to hold the request, {/carried}or close the issue. A comment alone starts nothing.{/owner}{#reporter} The reporter answers by replying here. A person may instead {#triage}apply `{triage}` to triage it again, or {/triage}close the issue.{/reporter}{#grill} Once the grill settles the request, a person applies {#triage}`{triage}` to triage it again, {/triage}`{ready}` at a revised ticket's accepted revision, or closes the issue. A comment alone starts nothing.{/grill}{/stopped}{#gate}Review stopped at a gate ({gate}); remove it from the issue and its pull request to merge.{/gate} See [the run comment]({link})."
+"{#failed}❌{/failed}{#stopped}👤{/stopped}{#gate}👤{/gate}{#mention} **{mention}{#summary}, {summary}{/summary}**{/mention} {#failed}The factory run failed: {reason}.{#unpushable} A person with permission to push {unpushable} must deliver the change.{/unpushable} Remove `{failed}`{#triage} and apply `{triage}` again, removing it first if the issue carries it,{/triage} to run it again.{/failed}{#stopped}The factory waits in `{stopped}` for an answer.{#reason} With {reason}, a person must remove and re-apply `{triage}` to triage it again. An edit or a comment alone starts nothing.{/reason}{#reviewStop} To resume this review, remove `{reviewStop}` from this work item. A comment alone starts nothing.{/reviewStop}{#owner} To answer, apply {#resume}`{ready}` at the unchanged approved contract to resume the stopped {resume} run, {/resume}{#triage}`{triage}` to triage it again, {/triage}{#carried}`{carried}` to hold the request, {/carried}or close the issue. A comment alone starts nothing.{/owner}{#reporter} The reporter answers by replying here. A person may instead {#triage}apply `{triage}` to triage it again, or {/triage}close the issue.{/reporter}{#grill} Once the grill settles the request, a person applies {#triage}`{triage}` to triage it again, {/triage}`{ready}` at a revised ticket's accepted revision, or closes the issue. A comment alone starts nothing.{/grill}{/stopped}{#gate}Review stopped at a gate ({gate}); remove the listed labels to resume the review.{#reviewStop} Also remove `{reviewStop}` from this work item.{/reviewStop}{/gate} See [the run comment]({link})."
 ```
 
 Parent close:

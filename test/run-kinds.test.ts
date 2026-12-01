@@ -976,7 +976,7 @@ test("answered stops on open PRs finish work, while external review and unobserv
           pullRequest: "open",
           inputResume: {
             pullRequests: [open],
-            review: { target: pr, handBacks: 0, gated: false },
+            review: { target: pr, handBacks: 0, gates: [] },
           },
         },
       ],
@@ -1268,7 +1268,7 @@ test("an answered stop returns only by a person applying its next state", () => 
     ...work,
     inputResume: {
       pullRequests: [],
-      review: { target: pr, handBacks: 0, gated: false },
+      review: { target: pr, handBacks: 0, gates: [] },
     },
   };
   // A person's triage state after a triage run's owner or grill stop starts
@@ -1418,33 +1418,33 @@ test("a review stopped at a gate resumes, claiming again, once the gate is clear
     target: pr,
     implementedBy: "provider-a",
     handBacks: 0,
-    gated: true,
+    gates: [
+      {
+        repository: "acme/widgets",
+        kind: "pullRequest" as const,
+        number: 42,
+        label: labels.ownerReview,
+      },
+    ],
   };
   const claim: Claim = {
     issue: 4,
     pullRequest: "open",
     inputResume: { pullRequests: [], review },
   };
-  const waiting = [labels.owner, labels.ownerReview];
-  assert.deepEqual(decide({ issues: [issue(4, waiting)], claims: [claim] }), [
-    { kind: "release", ...at },
-  ]);
-  // A gate on the PR alone still stops it, as does an unreadable gate read.
-  for (const gated of [[42], null])
+  for (const reviewGatesClear of [false, undefined])
     assert.equal(
       launchOf(
         decide({
           issues: [issue(4, [labels.owner])],
-          claims: [claim],
-          details: { gated },
+          claims: [{ ...claim, reviewGatesClear }],
         }),
       ),
       undefined,
     );
   const resumed = decide({
     issues: [issue(4, [labels.owner])],
-    claims: [claim],
-    details: { gated: [] },
+    claims: [{ ...claim, reviewGatesClear: true }],
   });
   assert.deepEqual(resumed[0], { kind: "claim", ...at });
   const launch = launchOf(resumed)!;
@@ -1455,25 +1455,30 @@ test("a review stopped at a gate resumes, claiming again, once the gate is clear
     launchOf(
       decide({
         issues: [issue(4, [labels.owner, labels.grill])],
-        claims: [claim],
+        claims: [{ ...claim, reviewGatesClear: true }],
       }),
     ),
     undefined,
   );
 });
 
-test("a review stopped with its PR ready resumes as review once its issue is ready again", () => {
+test("a stopped review holds while its stop label is live and resumes review after removal", () => {
   const claim: Claim = {
     issue: 4,
     pullRequest: "open",
     inputResume: {
       pullRequests: [],
-      review: { target: pr, handBacks: 1, gated: false },
+      review: { target: pr, handBacks: 1, gates: [] },
     },
   };
-  assert.deepEqual(
-    decide({ issues: [issue(4, [labels.owner])], claims: [claim] }),
-    [{ kind: "release", ...at }],
+  assert.equal(
+    launchOf(
+      decide({
+        issues: [issue(4, [labels.owner, labels.ready])],
+        claims: [claim],
+      }),
+    ),
+    undefined,
   );
   const launch = launchOf(decide({ issues: [issue(4)], claims: [claim] }))!;
   assert.equal(launch.continuation.runKind, "review");

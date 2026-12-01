@@ -57,11 +57,11 @@ const v2: FactoryConfiguration = {
 
 const parse = (
   value: unknown,
-  kind: "triage" | "implement" = "triage",
+  kind: "triage" | "implement" | "review" = "triage",
   configuration = v3,
 ) => parseRunResult(JSON.stringify(value), configuration, kind);
 
-const invalid = (value: unknown, kind?: "triage" | "implement") => {
+const invalid = (value: unknown, kind?: "triage" | "implement" | "review") => {
   const result = parse(value, kind);
   assert.ok("invalid" in result, JSON.stringify(result));
   return result.invalid;
@@ -732,6 +732,57 @@ test("implement and review results list findings, reporting each invalid entry w
   assert.deepEqual(
     parse({ outcome: "done", body: "Done.", findings: [] }, "implement"),
     { outcome: "done", body: "Done." },
+  );
+});
+
+test("review stops carry their qualified gates or a question", () => {
+  const stop = {
+    outcome: "stop",
+    state: "state:owner",
+    body: "Waiting for review.",
+  };
+  const gates = [
+    {
+      repository: "acme/widgets",
+      kind: "pullRequest",
+      number: 42,
+      label: "gate:major-release",
+    },
+    {
+      repository: "other/project",
+      kind: "issue",
+      number: 17,
+      label: "gate:owner-review",
+    },
+  ];
+  assert.deepEqual(parse({ ...stop, gates }, "review"), { ...stop, gates });
+  assert.deepEqual(parse(stop, "review"), stop);
+  assert.deepEqual(parse({ ...stop, gates: [] }, "review"), {
+    ...stop,
+    gates: [],
+  });
+  assert.match(
+    invalid({ ...stop, gates }, "implement"),
+    /outside a review stop/,
+  );
+  assert.match(
+    invalid({ outcome: "done", body: "Done.", gates }, "review"),
+    /outside a review stop/,
+  );
+  for (const bad of [
+    null,
+    ["gate:a"],
+    [{ ...gates[0], repository: "acme/.." }],
+    [{ ...gates[0], number: 0 }],
+    [{ ...gates[0], kind: "other" }],
+  ])
+    assert.match(
+      invalid({ ...stop, gates: bad }, "review"),
+      /qualified label references/,
+    );
+  assert.match(
+    resultGuidance(v3, "review"),
+    /"gates": \[\] for a question.*closing issues in other repositories/,
   );
 });
 

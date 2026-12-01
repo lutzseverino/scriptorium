@@ -1030,6 +1030,7 @@ the interface for its kind and repository. The object holds only these fields:
 | `reason`   | One line of at most 300 characters on why the run ended; required when it failed.                                                                                                                                                                                                                         |
 | `revision` | For a triage run that is done, the exact `sha256:` revision of a directly authored specification or implementation ticket it reviewed and accepts, instead of a brief; its `body` is the review's notes. No other result has one.                                                                         |
 | `findings` | For an implement or review run in [version 3](factory-configuration.md#version-3), an optional list of at most 10 [findings](#findings) for the host to file. No other result has one.                                                                                                                    |
+| `gates`    | For a stopped review, the gate labels the merge preflight reported. Each entry has `repository` (`owner/name`), `kind` (`issue` or `pullRequest`), `number` (a positive integer), and `label` (the exact label). An empty or omitted list means a question.                                               |
 
 After the agent exits, the factory, not the agent, posts the body in its frame:
 the body first, a disclosure footer with run facts, then a marker naming the
@@ -1068,6 +1069,13 @@ the body as posted. Every other `<!--` in the body or reason is escaped, so it
 cannot open an HTML comment and forge the factory's or the validator's marker.
 Pull request comments and review-thread replies during a run stay the agent's
 own.
+
+For a review stop, the host saves the same pull request and the reason it
+stopped before applying the stop state. It reads the applied label back
+before releasing the claim. An interruption before that confirmation makes
+the host apply the label and ask again. To resume, follow the stop-label or
+gate-label instructions in the action comment. The merge preflight checks
+current gates again when the review resumes.
 
 A multi-line or over-long string reason is normalized instead of rejecting the
 result: each line break becomes one space (CRLF counts as one), surrounding

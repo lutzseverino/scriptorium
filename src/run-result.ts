@@ -9,7 +9,7 @@ import type {
   FactoryConfiguration,
   RunKindName,
 } from "./factory-configuration.ts";
-import { configured, stopLabels } from "./label-roles.ts";
+import { configured, gateLabels, stopLabels } from "./label-roles.ts";
 import { hash, sameLogin } from "./contract-protocol.ts";
 import { lastCommentLine } from "./comment-template.ts";
 import { object } from "./status.ts";
@@ -18,6 +18,13 @@ import {
   reviewAttestation,
   type ReviewAttestation,
 } from "./review-attestation.ts";
+
+export type ReviewGate = {
+  repository: string;
+  kind: "issue" | "pullRequest";
+  number: number;
+  label: string;
+};
 
 export type RunResult = {
   outcome: "done" | "stop" | "failed";
@@ -36,7 +43,30 @@ export type RunResult = {
   revision?: string;
   // An implement or review run's findings, for the host to file.
   findings?: Finding[];
+  // The gates that stopped a review. An empty list records a question.
+  gates?: ReviewGate[];
 };
+
+function isReviewGate(raw: unknown): raw is ReviewGate {
+  const value = object(raw);
+  if (!value) return false;
+  const { repository, kind, number, label } = value;
+  return (
+    Object.keys(value).length === 4 &&
+    typeof repository === "string" &&
+    /^[A-Za-z0-9-]{1,39}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/.test(
+      repository,
+    ) &&
+    (kind === "issue" || kind === "pullRequest") &&
+    typeof number === "number" &&
+    Number.isSafeInteger(number) &&
+    number > 0 &&
+    typeof label === "string" &&
+    label.trim() === label &&
+    label !== "" &&
+    !/[\r\n]/.test(label)
+  );
+}
 
 // A finding the run asks the host to file as a new issue in `repository`,
 // saying whether the run observed the defect itself or only read of it.
@@ -288,6 +318,7 @@ export function parseRunResult(
           "reason",
           "revision",
           "findings",
+          "gates",
         ].includes(name),
     )
   )
@@ -300,6 +331,7 @@ export function parseRunResult(
     reason,
     revision,
     findings,
+    gates,
   } = value;
   if (!isOutcome(outcome))
     return invalid("has no outcome of done, stop or failed");
@@ -345,6 +377,20 @@ export function parseRunResult(
       return invalid("has findings that are not a list");
     if (findings.length > findingLimit)
       return invalid(`lists more than ${findingLimit} findings`);
+  }
+  if (gates !== undefined) {
+    if (kind !== "review" || outcome !== "stop")
+      return invalid("names gates outside a review stop");
+    const configuredGates = gateLabels(configuration.labels);
+    if (
+      !Array.isArray(gates) ||
+      !gates.every(isReviewGate) ||
+      gates.some(
+        ({ label }) =>
+          !label.startsWith("gate:") && !configuredGates.includes(label),
+      )
+    )
+      return invalid("has gates that are not qualified label references");
   }
   const parsedFindings = ((findings ?? []) as unknown[]).reduce<Finding[]>(
     (parsed, entry) => [...parsed, parseFinding(entry, parsed)],
@@ -402,6 +448,7 @@ export function parseRunResult(
     }),
     ...(revision !== undefined && { revision }),
     ...(parsedFindings.length && { findings: parsedFindings }),
+    ...(gates !== undefined && { gates }),
     // Reader metadata for the process log only, never an agent-written field.
     ...(reason !== undefined &&
       (/[\r\n]/.test(reason) || reason.length > reasonLimit) && {
@@ -609,6 +656,11 @@ export function resultGuidance(
     ...(answered.length
       ? [
           `A stop asks for "state", the label of whoever must answer: ${answered.join(", ")}.`,
+        ]
+      : []),
+    ...(kind === "review"
+      ? [
+          `A review stop writes "gates": [] for a question. If the merge preflight stopped at gate labels, list each gate it reported as {"repository": "<owner>/<name>", "kind": "issue" or "pullRequest", "number": <positive integer>, "label": "<exact gate label>"}. Use the repository of the PR or closing issue carrying that label, including closing issues in other repositories. A question resumes when its stop label is removed. A gate stop waits for its recorded gates to clear.`,
         ]
       : []),
     ...(carried && stops.includes(carried)

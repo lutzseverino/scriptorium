@@ -3,7 +3,7 @@ import { digest } from "../src/contract-protocol.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
@@ -228,7 +228,6 @@ function fakePlatform(
   > = {};
   // Open PRs that are drafts, and open PRs carrying each gate label.
   const drafts = new Set<number>();
-  const gates: Record<string, number[]> = {};
 
   // Edits the platform refuses, as `<owner>/<name>#<n>`.
   const refused = new Set<string>();
@@ -681,13 +680,14 @@ function fakePlatform(
             )
           )
             throw new PlatformError("notFound", "No cutoff configuration");
-          const read = new RegExp(`^/repos/${repository}/issues/(\\d+)$`).exec(
+          const read = /^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(
             options.path,
           );
           if (read && (options.method ?? "GET") === "GET") {
-            await request("readIssue", Number(read[1]));
-            const issue = state[repository].find(
-              (candidate) => candidate.number === Number(read[1]),
+            const [, target, number] = read;
+            await request("readIssue", Number(number), target);
+            const issue = state[target]?.find(
+              (candidate) => candidate.number === Number(number),
             );
             if (!issue) throw new PlatformError("notFound", "Not Found");
             return {
@@ -695,6 +695,7 @@ function fakePlatform(
               headers: {},
               data: {
                 number: issue.number,
+                labels: issue.labels.map((name) => ({ name })),
                 ...(issue.isPullRequest && { pull_request: {} }),
               },
             };
@@ -908,26 +909,6 @@ function fakePlatform(
               },
             };
           }
-          if (body.query.includes("FactoryGatedPullRequests")) {
-            const { label } = body.variables as unknown as { label: string };
-            await request("gated", label);
-            const numbers = gates[label] ?? [];
-            return {
-              status: 200,
-              headers: {},
-              data: {
-                data: {
-                  repository: {
-                    pullRequests: {
-                      totalCount: numbers.length,
-                      nodes: numbers.map((number) => ({ number })),
-                      pageInfo: { hasNextPage: false, endCursor: null },
-                    },
-                  },
-                },
-              },
-            };
-          }
           if (body.query.includes("FactoryOriginalCommentRoles")) {
             const ids = (body.variables as unknown as { ids: string[] }).ids;
             return {
@@ -1078,7 +1059,6 @@ function fakePlatform(
     releaseHolds,
     factoryHolds,
     drafts,
-    gates,
   };
 }
 
@@ -10125,12 +10105,41 @@ test("a present model policy that is invalid pauses the repository with its corr
 
 test("a review stopped at a gate is released with its PR, and resumes review once the gate is cleared", async (t) => {
   const bare = remote(t, kindsFiles);
+  const unrelated = {
+    ...publishedPR(bare, "grill/domain"),
+    number: 43,
+    author: { login: "other-reviewer", bot: false },
+  };
+  const roles: Record<string, string> = { owner: "admin" };
+  let unreadable = true;
   const run = host(t, {
-    repositories: { "acme/widgets": [{ number: 4, labels: ["state:ready"] }] },
+    repositories: {
+      "acme/widgets": [
+        { number: 4, labels: ["state:ready"] },
+        {
+          number: 43,
+          isPullRequest: true,
+          labels: [],
+          branchPullRequests: [unrelated],
+        },
+      ],
+      "other/project": [{ number: 17, labels: ["gate:owner-review"] }],
+    },
     remotes: { "acme/widgets": bare },
+    roles,
+    wrapConnection(connection) {
+      const request = connection.access.request;
+      connection.access.request = (options) => {
+        if (unreadable && options.path === "/repos/other/project/issues/17")
+          throw new PlatformError("forbidden", "Closing issue is unreadable");
+        return request(options);
+      };
+      return connection;
+    },
   });
   await run.tick();
   const pr = { ...publishedPR(bare), number: 42 };
+  run.github.drafts.add(43);
   const issue = run.github.find("acme/widgets", 4);
   issue.branchPullRequests.push(pr);
   run.launched[0].finish();
@@ -10138,19 +10147,30 @@ test("a review stopped at a gate is released with its PR, and resumes review onc
   await run.tick();
   assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
 
-  // The review marked its PR ready and stopped at the owner's gate.
-  issue.labels = ["state:owner", "gate:owner-review", "factory:running"];
-  run.launched[1].finish();
+  // The review marked its PR ready and stopped at a closing issue's gate.
+  run.launched[1].finish(undefined, undefined, {
+    outcome: "stop",
+    body: "A closing issue requires owner review.",
+    state: "state:owner",
+    gates: [
+      {
+        repository: "other/project",
+        kind: "issue",
+        number: 17,
+        label: "gate:owner-review",
+      },
+    ],
+  });
   await run.drain();
   await run.tick();
-  assert.deepEqual(issue.labels, ["state:owner", "gate:owner-review"]);
+  assert.deepEqual(issue.labels, ["state:ready", "state:owner"]);
   await run.tick();
   assert.equal(run.launched.length, 2);
   // Reaching the gate asks the owner to act once, whichever stop it is in.
   assert.deepEqual(
     actions(issue).map((comment) => comment.split("\n")[0]),
     [
-      "👤 Review stopped at a gate (gate:owner-review); remove it from the issue and its pull request to merge. See [the run comment](https://platform.test/comment).",
+      "👤 Review stopped at a gate (gate:owner-review on other/project#17); remove the listed labels to resume the review. See [the run comment](https://platform.test/comment).",
     ],
   );
   assert.match(
@@ -10158,17 +10178,28 @@ test("a review stopped at a gate is released with its PR, and resumes review onc
     /^### 👤 Waiting for an answer\n[^]* → 👤 Review → [^]*\n\*\*Review:\*\* (?:.* · )?waits in `state:owner`/,
   );
 
-  // A gate on the PR alone still holds it, across a restart.
-  issue.labels = ["state:owner"];
-  run.github.gates["gate:owner-review"] = [42];
+  const gate = run.github.find("other/project", 17);
   const restarted = run.restart();
-  await restarted.tick();
-  assert.equal(run.launched.length, 2);
-
-  run.github.gates["gate:owner-review"] = [];
+  roles["other-reviewer"] = "admin";
   await restarted.tick();
   assert.equal(run.launched.length, 3);
-  assert.equal(invocation(run.launched[2].options.prompt), "/review #42");
+  assert.equal(invocation(run.launched[2].options.prompt), "/review #43");
+  unreadable = false;
+  await restarted.tick();
+  assert.equal(
+    run.launched.length,
+    3,
+    "the recorded cross-repository gate is still live",
+  );
+
+  gate.labels = [];
+  issue.labels.push("state:grill");
+  await restarted.tick();
+  assert.equal(run.launched.length, 3);
+  issue.labels = ["state:owner"];
+  await restarted.tick();
+  assert.equal(run.launched.length, 4);
+  assert.equal(invocation(run.launched[3].options.prompt), "/review #42");
   assert.deepEqual(issue.labels, ["state:owner", "factory:running"]);
   assert.equal(
     recordOf(run.state, 4, 1).continuation.implementedBy,
@@ -11214,56 +11245,283 @@ test("a refused draft write leaves the ready PR unclaimed, and a later pass retu
   assert.ok(run.github.drafts.has(42));
 });
 
-test("an independent review's answered stop resumes review on its PR after its label goes, across a restart", async (t) => {
-  const bare = remote(t, kindsFiles);
-  const pr = {
-    ...publishedPR(bare, "grill/domain"),
-    number: 42,
-    body: "Record the chosen design",
-    author: { login: "owner", bot: false },
-  };
-  const run = host(t, {
-    repositories: {
-      "acme/widgets": [
-        {
+for (const scope of ["issue", "pull request"] as const)
+  for (const draft of [true, false])
+    for (const restart of [true, false])
+      test(`an answered ${scope} review resumes its ${draft ? "draft" : "ready"} PR (restart: ${restart})`, async (t) => {
+        const bare = remote(t, kindsFiles);
+        const pr = {
+          ...publishedPR(
+            bare,
+            scope === "issue" ? "factory/issue-4" : "grill/domain",
+          ),
           number: 42,
-          isPullRequest: true,
-          labels: [],
-          branchPullRequests: [pr],
-        },
-      ],
-    },
-    remotes: { "acme/widgets": bare },
-  });
-  run.github.drafts.add(42);
-  await run.tick();
-  assert.equal(invocation(run.launched[0].options.prompt), "/review #42");
-  const item = run.github.find("acme/widgets", 42);
-  // The review marks the PR ready and asks the owner.
-  run.github.drafts.delete(42);
-  run.launched[0].finish(undefined, undefined, {
-    outcome: "stop",
-    state: "state:owner",
-    body: "Which design should the record keep?",
-  });
-  await run.drain();
-  await run.tick();
-  assert.deepEqual(item.labels, ["state:owner"]);
-  assert.equal(actions(item).length, 1);
-  const restarted = run.restart();
-  await restarted.tick();
-  assert.equal(run.launched.length, 1);
-  // The owner answers and removes the stop; no label keeps the continuation.
-  item.labels = [];
-  await restarted.tick();
-  assert.equal(run.launched.length, 2, run.reports.join("\n"));
-  assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
-  assert.equal(recordOf(run.state, 42, 1).continuation.target.number, 42);
-  assert.equal(runComments(item).length, 1);
-  assert.equal(actions(item).length, 1);
-});
+          author: { login: "owner", bot: false },
+        };
+        const item = scope === "issue" ? 4 : 42;
+        const run = host(t, {
+          repositories: {
+            "acme/widgets":
+              scope === "issue"
+                ? [{ number: 4, labels: ["state:ready"] }]
+                : [
+                    {
+                      number: 42,
+                      isPullRequest: true,
+                      labels: [],
+                      branchPullRequests: [pr],
+                    },
+                  ],
+          },
+          remotes: { "acme/widgets": bare },
+        });
+        const work = run.github.find("acme/widgets", item);
+        run.github.drafts.add(42);
+        await run.tick();
+        if (scope === "issue") {
+          work.branchPullRequests.push(pr);
+          run.launched[0].finish();
+          await run.drain();
+          await run.tick();
+        }
+        const count = run.launched.length;
+        assert.equal(
+          invocation(run.launched.at(-1)?.options.prompt),
+          "/review #42",
+        );
+        if (!draft) run.github.drafts.delete(42);
+        const ask = () =>
+          run.launched.at(-1)!.finish(undefined, undefined, {
+            outcome: "stop",
+            state: "state:owner",
+            body: "Which design should the record keep?",
+            gates: [],
+          });
+        ask();
+        await run.drain();
+        await run.tick();
+        assert.ok(work.labels.includes("state:owner"));
+        assert.match(actions(work)[0], /remove `state:owner`/);
+        const resumed = restart ? run.restart() : run;
+        work.labels = ["state:owner", "state:ready"];
+        await resumed.tick();
+        assert.equal(
+          run.launched.length,
+          count,
+          "readiness leaves a live question waiting",
+        );
+        work.labels = [];
+        await resumed.tick();
+        await resumed.tick();
+        assert.equal(run.launched.length, count + 1, run.reports.join("\n"));
+        assert.equal(
+          invocation(run.launched.at(-1)?.options.prompt),
+          "/review #42",
+        );
+        assert.equal(runComments(work).length, 1);
+        assert.equal(actions(work).length, 1);
+        if (scope === "pull request" && draft && restart) {
+          ask();
+          await resumed.drain();
+          await resumed.tick();
+          assert.equal(actions(work).length, 2);
+          await resumed.tick();
+          assert.equal(
+            run.launched.length,
+            count + 1,
+            "the first answer cannot answer the second question",
+          );
+          work.labels = [];
+          await resumed.tick();
+          assert.equal(run.launched.length, count + 2);
+          assert.equal(
+            invocation(run.launched.at(-1)?.options.prompt),
+            "/review #42",
+          );
+        }
+      });
 
-test("a review stop while the gate read fails asks for its stop, not a gate", async (t) => {
+for (const interrupt of ["save", "apply", "readback"] as const)
+  test(`a review stop is re-asked after interrupted ${interrupt}`, async (t) => {
+    const bare = remote(t, kindsFiles);
+    const pr = {
+      ...publishedPR(bare, "grill/domain"),
+      number: 42,
+      author: { login: "owner", bot: false },
+    };
+    let interrupted = true;
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [
+          {
+            number: 42,
+            isPullRequest: true,
+            labels: [],
+            branchPullRequests: [pr],
+          },
+        ],
+      },
+      remotes: { "acme/widgets": bare },
+      wrapConnection(connection) {
+        const { addLabels, updateComment } = connection.issueTracker;
+        const request = connection.access.request;
+        connection.issueTracker.updateComment = (id, body) => {
+          if (
+            interrupted &&
+            interrupt === "save" &&
+            lastLine(body).includes('"resume":')
+          )
+            throw new PlatformError(
+              "unavailable",
+              "Continuation write interrupted",
+            );
+          return updateComment(id, body);
+        };
+        connection.issueTracker.addLabels = async (number, names) => {
+          await addLabels(number, names);
+          if (
+            interrupted &&
+            interrupt === "apply" &&
+            names.includes("state:owner")
+          )
+            throw new PlatformError(
+              "unavailable",
+              "Stop label write response lost",
+            );
+        };
+        connection.access.request = (options) => {
+          if (
+            interrupted &&
+            interrupt === "readback" &&
+            options.path === "/repos/acme/widgets/issues/42"
+          )
+            throw new PlatformError(
+              "unavailable",
+              "Stop label could not be read",
+            );
+          return request(options);
+        };
+        return connection;
+      },
+    });
+    run.github.drafts.add(42);
+    await run.tick();
+    run.launched[0].finish(undefined, undefined, {
+      outcome: "stop",
+      state: "state:owner",
+      body: "Which design should the record keep?",
+      gates: [],
+    });
+    await run.drain();
+    await run.tick();
+    const item = run.github.find("acme/widgets", 42);
+    assert.equal(item.labels.includes("state:owner"), interrupt !== "save");
+    assert.ok(item.labels.includes("factory:running"));
+    assert.equal(actions(item).length, 0);
+    item.labels = ["factory:running", "state:ready"];
+    interrupted = false;
+    const resumed = run.restart();
+    await resumed.tick();
+    await resumed.tick();
+    assert.equal(run.launched.length, 1);
+    assert.ok(item.labels.includes("state:owner"));
+    assert.ok(!item.labels.includes("factory:running"));
+    assert.match(actions(item)[0], /remove `state:owner`/);
+    item.labels = [];
+    await resumed.tick();
+    await resumed.tick();
+    assert.deepEqual(
+      run.launched.map((attempt) => invocation(attempt.options.prompt)),
+      ["/review #42", "/review #42"],
+    );
+    assert.equal(actions(item).length, 1);
+  });
+
+for (const legacy of [
+  "unique target",
+  "ambiguous target",
+  "inferred gate",
+] as const)
+  test(`a legacy review stop recovers only its saved open target (${legacy})`, async (t) => {
+    const bare = remote(t, kindsFiles);
+    const pr = {
+      ...publishedPR(bare, "grill/domain"),
+      number: 42,
+      author: { login: "owner", bot: false },
+    };
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [
+          {
+            number: 42,
+            isPullRequest: true,
+            labels: [],
+            branchPullRequests: [pr],
+          },
+        ],
+      },
+      remotes: { "acme/widgets": bare },
+    });
+    run.github.drafts.add(42);
+    await run.tick();
+    run.launched[0].finish(undefined, undefined, {
+      outcome: "stop",
+      state: "state:owner",
+      body: "Which design should the record keep?",
+    });
+    await run.drain();
+    await run.tick();
+    const item = run.github.find("acme/widgets", 42);
+    const other = {
+      ...pr,
+      number: 43,
+      author: { login: "untrusted", bot: false },
+      state:
+        legacy === "unique target" ? ("closed" as const) : ("open" as const),
+    };
+    item.branchPullRequests.push(other);
+    assert.ok(!(item.discussion instanceof Error));
+    for (const comment of item.discussion) {
+      const match = /^<!-- scriptorium:run (.+) -->$/.exec(
+        lastLine(comment.body),
+      );
+      if (!match) continue;
+      const saved = JSON.parse(match[1]);
+      saved.resume.pullRequests = [pr, other];
+      if (legacy === "inferred gate") {
+        delete saved.resume.review.gates;
+        saved.resume.review.gated = true;
+      } else delete saved.resume.review;
+      const prior = comment.body;
+      comment.body = prior.replace(
+        match[0],
+        `<!-- scriptorium:run ${JSON.stringify(saved)} -->`,
+      );
+      item.comments[item.comments.indexOf(prior)] = comment.body;
+    }
+    const restarted = run.restart();
+    await restarted.tick();
+    assert.equal(
+      run.launched.length,
+      1,
+      "an old gated bit cannot answer a question",
+    );
+    item.labels = ["state:ready"];
+    await restarted.tick();
+    await restarted.tick();
+    if (legacy === "ambiguous target") {
+      assert.equal(run.launched.length, 1);
+      assert.match(
+        run.reports.join("\n"),
+        /review continuation waits for its open pull request to be resolved/,
+      );
+    } else {
+      assert.equal(run.launched.length, 2, run.reports.join("\n"));
+      assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
+    }
+  });
+
+test("a question on a ready review still requires stop-label removal when a gate clears", async (t) => {
   const bare = remote(t, kindsFiles);
   const run = host(t, {
     repositories: { "acme/widgets": [{ number: 4, labels: ["state:ready"] }] },
@@ -11277,19 +11535,72 @@ test("a review stop while the gate read fails asks for its stop, not a gate", as
   await run.drain();
   await run.tick();
   assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
-  issue.labels = ["state:owner", "factory:running"];
-  // An invalid gate inventory fails the read, which reads as gated.
-  run.github.gates["gate:owner-review"] = [-1];
-  run.launched[1].finish();
+  issue.labels.push("gate:owner-review");
+  run.launched[1].finish(undefined, undefined, {
+    outcome: "stop",
+    state: "state:owner",
+    body: "Which design should we keep?",
+    gates: [],
+  });
   await run.drain();
   await run.tick();
-  assert.deepEqual(issue.labels, ["state:owner"]);
+  assert.deepEqual(issue.labels, [
+    "state:ready",
+    "gate:owner-review",
+    "state:owner",
+  ]);
   assert.deepEqual(
     actions(issue).map((comment) => comment.split("\n")[0]),
     [
-      "👤 The factory waits in `state:owner` for an answer. To answer, apply `state:ready` at the unchanged approved contract to resume the stopped review run, `state:triage` to triage it again, or close the issue. A comment alone starts nothing. See [the run comment](https://platform.test/comment).",
+      "👤 The factory waits in `state:owner` for an answer. To resume this review, remove `state:owner` from this work item. A comment alone starts nothing. See [the run comment](https://platform.test/comment).",
     ],
   );
+  issue.labels = ["state:ready", "state:owner"];
+  await run.tick();
+  assert.equal(run.launched.length, 2);
+  issue.labels = ["gate:owner-review"];
+  const before = run.github.calls.length;
+  await run.tick();
+  assert.ok(
+    !run.github.calls
+      .slice(before)
+      .some(([, operation]) => operation === "readIssue"),
+  );
+  assert.equal(run.launched.length, 3);
+  assert.equal(invocation(run.launched[2].options.prompt), "/review #42");
+
+  // Exercise the called review's real merge preflight against the same gate.
+  // Any read after the gate would fail this fixture.
+  const merge = new URL("../.agents/skills/babysit/merge.mjs", import.meta.url);
+  const preflight = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+      import { main } from ${JSON.stringify(merge.href)};
+      const headCommit = ${JSON.stringify(pr.headCommit)};
+      const labels = ${JSON.stringify(issue.labels.map((name) => ({ name })))};
+      const complete = (nodes) => ({ nodes, pageInfo: { hasNextPage: false } });
+      await main(["42", headCommit], {
+        repository: { path: "acme/widgets" },
+        pullRequests: { pullRequest: async () => ({ headCommit }) },
+        access: {
+          request: async ({ body }) => {
+            if (!body.query.includes("query OwnerGates")) throw new Error("Expected the owner gate read");
+            return { data: { data: { repository: { pullRequest: {
+              labels: complete([]),
+              closingIssuesReferences: complete([{ number: 4, labels: complete(labels) }]),
+            } } } } };
+          },
+        },
+      });
+    `,
+    ],
+    { encoding: "utf8", timeout: 10_000 },
+  );
+  assert.equal(preflight.status, 3, preflight.stderr);
+  assert.match(preflight.stderr, /gate:owner-review on #4/);
 });
 
 for (const draft of [true, false])
