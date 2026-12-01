@@ -447,7 +447,9 @@ function fakePlatform(
               event: "labeled",
               label,
               actor: "factory[bot]",
-              at: now().toISOString(),
+              at: issue.isPullRequest
+                ? now().toISOString()
+                : "2026-10-09T12:00:00Z",
             });
           }
         },
