@@ -221,7 +221,7 @@ test("the default action comment names its occasion's label in one line linking 
   );
   assert.equal(
     renderComment("action", undefined, { gate: "gate:owner-review", link }),
-    "👤 Review stopped at a gate (gate:owner-review); remove it from the issue and its pull request to merge. See [the run comment](https://platform.test/c/9).",
+    "👤 Review stopped at a gate (gate:owner-review); remove the listed labels to resume the review. See [the run comment](https://platform.test/c/9).",
   );
 });
 
@@ -321,7 +321,7 @@ test("the default comments address whoever must act: run comment lead line and a
       summary: "Approved",
       link,
     }),
-    "👤 **@owner, Approved** Review stopped at a gate (gate:owner-review); remove it from the issue and its pull request to merge. See [the run comment](https://platform.test/c/9).",
+    "👤 **@owner, Approved** Review stopped at a gate (gate:owner-review); remove the listed labels to resume the review. See [the run comment](https://platform.test/c/9).",
   );
   // Without a mention, the summary is left to the run comment.
   assert.equal(
@@ -361,12 +361,18 @@ test("every default stop comment names the states that answer it", () => {
     assert.equal(key, "stop:a");
     return renderComment("action", undefined, { ...values, link });
   };
-  // An owner stop of implement or review work resumes on readiness.
-  for (const resume of ["implement", "review"] as const)
-    assert.equal(
-      stop("state:owner", { triage: true, resume }),
-      `👤 The factory waits in \`state:owner\` for an answer. To answer, apply \`state:ready\` at the unchanged approved contract to resume the stopped ${resume} run, \`state:triage\` to triage it again, \`state:carried\` to hold the request, or close the issue. A comment alone starts nothing. See [the run comment](https://platform.test/c/9).`,
-    );
+  assert.equal(
+    stop("state:owner", { triage: true, resume: "implement" }),
+    "👤 The factory waits in `state:owner` for an answer. To answer, apply `state:ready` at the unchanged approved contract to resume the stopped implement run, `state:triage` to triage it again, `state:carried` to hold the request, or close the issue. A comment alone starts nothing. See [the run comment](https://platform.test/c/9).",
+  );
+  assert.equal(
+    stop(
+      "input:maintainer",
+      { triage: true, resume: "review" },
+      { ...labels, owner: "input:maintainer" },
+    ),
+    "👤 The factory waits in `input:maintainer` for an answer. To resume this review, remove `input:maintainer` from this work item. A comment alone starts nothing. See [the run comment](https://platform.test/c/9).",
+  );
   // A triage run's owner stop leaves no work to resume.
   assert.equal(
     stop("state:owner", { triage: true }),

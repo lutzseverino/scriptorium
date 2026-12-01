@@ -11,11 +11,13 @@ import {
   type PullRequest,
 } from "@lutzseverino/postern";
 import type { PlatformConventions } from "./factory-configuration.ts";
+import { object } from "./status.ts";
 import { reconcileHolds, type HoldKey } from "./hold-comments.ts";
 import {
   postResultComment,
   postResultLabels,
   type ResultPost,
+  type ReviewGate,
 } from "./run-result.ts";
 import type { Issue, IssueId } from "./factory.ts";
 import { filingRun } from "./triggers.ts";
@@ -45,7 +47,6 @@ import {
 import {
   claimLabels,
   configured,
-  gateLabels,
   isStopped,
   provisioned,
   transition as labelTransition,
@@ -72,8 +73,7 @@ export type MergeRelaunch = Pick<
 >;
 
 // Work a stop released, which resumes on the same PRs once it is answered. A
-// review stopped with its PR ready to merge resumes as review, and one
-// stopped at a gate resumes once the gate is cleared.
+// review retains its target, and a gate stop retains exactly the gates reached.
 export type InputResume = {
   since?: string;
   pullRequests: Pick<
@@ -84,8 +84,10 @@ export type InputResume = {
     target: MergeRelaunch;
     implementedBy?: string;
     handBacks: number;
-    gated: boolean;
+    gates: ReviewGate[];
   };
+  // An old run comment recorded the PR list but omitted the review target.
+  legacyReview?: true;
 };
 
 // An open issue with the title and link the platform returned for it.
@@ -538,18 +540,52 @@ export function repositoryPlatform(
       return [...new Set([...issues, ...pullRequests])].sort((a, b) => a - b);
     },
 
-    // The open PRs carrying a configured gate label.
-    async readGated(): Promise<number[]> {
-      const numbers = new Set<number>();
-      for (const label of gateLabels(labels))
-        for (const number of await readLabelled(
-          "FactoryGatedPullRequests",
-          "pullRequests",
-          label,
-          "Gated pull requests",
-        ))
-          numbers.add(number);
-      return [...numbers].sort((a, b) => a - b);
+    // The GitHub issue endpoint reads labels for both kinds of work item,
+    // including closing issues in other repositories.
+    async readWorkLabels({
+      repository,
+      kind,
+      number,
+    }: Omit<ReviewGate, "label">): Promise<string[]> {
+      if (connection.repository.platform !== "github") {
+        if (repository === path && kind === "issue")
+          return (await issueTracker.issue(number)).labels;
+        throw new PlatformError("unsupported", "Cannot read work item labels");
+      }
+      const { data } = await access.request({
+        method: "GET",
+        path: `/repos/${repository}/issues/${number}`,
+      });
+      const item = object(data);
+      if (
+        !item ||
+        item.number !== number ||
+        Object.hasOwn(item, "pull_request") !== (kind === "pullRequest") ||
+        !Array.isArray(item.labels) ||
+        !item.labels.every(
+          (label) =>
+            typeof object(label)?.name === "string" && label.name !== "",
+        )
+      )
+        throw new PlatformError(
+          "invalidResponse",
+          `Could not read labels on ${repository}#${number}`,
+        );
+      return item.labels.map((label) => label.name);
+    },
+
+    async recoverReviewTarget(
+      saved: { number: number }[],
+    ): Promise<MergeRelaunch | undefined> {
+      const pulls = await Promise.all(
+        [...new Set(saved.map(({ number }) => number))].map((number) =>
+          pullRequests.pullRequest(number),
+        ),
+      );
+      const open = pulls.filter((pr) => pr.state === "open");
+      if (open.length !== 1) return undefined;
+      const { number, headCommit, baseBranch, createdAt } = open[0];
+      return { number, headCommit, baseBranch, createdAt };
     },
 
     // The labels only the factory writes. An existing label is left as it is.
@@ -719,19 +755,31 @@ export function repositoryPlatform(
     // The repository's open issues. The role of each ready label's latest
     // actor is read once per account per call, which a pass makes once. A
     // time the platform doesn't offer is null, never invented.
-    async readIssues(now = new Date()): Promise<OpenIssue[]> {
+    async readIssues(
+      now = new Date(),
+      worked = new Set<number>(),
+    ): Promise<OpenIssue[]> {
       const { capabilities } = issueTracker;
       const actor = actorLookup();
       const issues: OpenIssue[] = [];
       for (const issue of await issueTracker.issues()) {
+        const saved = await readContinuation(
+          issue.number,
+          issue.labels,
+          undefined,
+          worked.has(issue.number),
+        );
+        const stoppedReview =
+          saved.continuation?.review || saved.continuation?.legacyReview;
         const triggers = labels.triage !== undefined;
         // Changes arrive in platform order, so the last match is the latest.
         // Carried history also suppresses old triggers after label removal.
         const changes =
-          (triggers && labels.carried) ||
-          configured(labels, (role) => role.applied).some((label) =>
-            issue.labels.includes(label),
-          )
+          !stoppedReview &&
+          ((triggers && labels.carried) ||
+            configured(labels, (role) => role.applied).some((label) =>
+              issue.labels.includes(label),
+            ))
             ? await issueTracker.labelChanges(issue.number)
             : [];
         const latest = (label: string | undefined) =>
@@ -767,19 +815,20 @@ export function repositoryPlatform(
             .map((comment) => comment.createdAt)
             .sort()
             .at(-1) ?? null;
-        const contract = issue.labels.includes(labels.ready)
-          ? await readContractResult(
-              issue.number,
-              {
-                ready: ready ?? null,
-                labelChanges: changes,
-                bodyEditTime: capabilities.bodyEditTime
-                  ? issue.bodyEditTime
-                  : undefined,
-              },
-              now,
-            )
-          : null;
+        const contract =
+          !stoppedReview && issue.labels.includes(labels.ready)
+            ? await readContractResult(
+                issue.number,
+                {
+                  ready: ready ?? null,
+                  labelChanges: changes,
+                  bodyEditTime: capabilities.bodyEditTime
+                    ? issue.bodyEditTime
+                    : undefined,
+                },
+                now,
+              )
+            : null;
         // An older application cannot authorize while the approved re-add is
         // missing. Its actor and parent timings do not describe that event.
         if (contract?.missingReady) ready = undefined;
@@ -796,11 +845,13 @@ export function repositoryPlatform(
             authorReply,
           }),
           labels: issue.labels,
-          ...(await readContinuation(
-            issue.number,
-            issue.labels,
-            contract?.comments ?? (reporter ? replies : undefined),
-          )),
+          ...(saved.continuation
+            ? saved
+            : await readContinuation(
+                issue.number,
+                issue.labels,
+                contract?.comments ?? (reporter ? replies : undefined),
+              )),
           ready: ready
             ? {
                 at: ready.time,

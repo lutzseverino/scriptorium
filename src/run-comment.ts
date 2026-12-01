@@ -500,6 +500,7 @@ export type Action = {
   failed?: string;
   stopped?: string;
   gate?: string;
+  reviewStop?: string;
   reason?: string;
   unpushable?: string;
   resume?: "implement" | "review";
@@ -507,8 +508,8 @@ export type Action = {
 
 // A stop's action, which names the role it asks and each label that answers
 // it. A person answers by applying the issue's next state or closing it:
-// readiness resumes the stopped implement or review work, and the triage
-// state answers only where a triage run picks it up.
+// readiness resumes stopped implement work, a review resumes by label
+// removal, and the triage state answers only where a triage run picks it up.
 export function stopAction(
   key: string,
   stopped: string,
@@ -519,6 +520,7 @@ export function stopAction(
     reason,
   }: { triage: boolean; resume?: "implement" | "review"; reason?: string },
 ): Action {
+  if (resume === "review") return { key, stopped, reviewStop: stopped };
   return {
     key,
     stopped,
@@ -635,7 +637,23 @@ export function passContinuation(
   const pass = latestPass(
     evidence ? comments.filter((c) => !evidence.has(String(c.id))) : comments,
   );
-  return pass?.state.final ? undefined : pass?.state.resume;
+  const saved = pass?.state.resume;
+  if (!saved || pass.state.final) return undefined;
+  if (saved.review) {
+    const { target, implementedBy, handBacks, gates = [] } = saved.review;
+    return {
+      ...saved,
+      review: {
+        target,
+        ...(implementedBy !== undefined && { implementedBy }),
+        handBacks,
+        gates,
+      },
+    };
+  }
+  return pass.state.phases.review?.waits
+    ? { ...saved, legacyReview: true }
+    : saved;
 }
 
 // Whether the comment is one of the factory's hold, run or action comments,

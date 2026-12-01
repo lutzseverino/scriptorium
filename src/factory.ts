@@ -12,7 +12,6 @@ import { holdKeys, type HoldKey } from "./hold-comments.ts";
 import {
   configured,
   exclusionReason,
-  gateLabels,
   isStopped,
   priority,
   stopLabels,
@@ -178,7 +177,11 @@ export type Run = {
 };
 
 // A running- or paused-labelled issue that no run on the host holds.
-export type Claim = EndingFacts & { issue: number; inputResume?: InputResume };
+export type Claim = EndingFacts & {
+  issue: number;
+  inputResume?: InputResume;
+  reviewGatesClear?: boolean;
+};
 
 // One repository the host configuration lists, as this pass read it: its open
 // issues and its claims. A paused repository claims and launches nothing,
@@ -204,8 +207,6 @@ export type Repository = {
   factoryHold?: number[] | null;
   // The repository's model policy, null when it has none.
   modelPolicy?: ModelPolicy | null;
-  // Open PRs carrying a configured gate label; null means the read failed.
-  gated?: number[] | null;
 };
 
 // The host's default models: for an implement attempt, its retry, and when
@@ -385,6 +386,8 @@ export function decideFactory(snapshot: Snapshot, models: Models): Decision[] {
     for (const claim of repository.claims)
       if (
         !closing.has(key(repository.name, claim.issue)) &&
+        !claim.inputResume?.review &&
+        !claim.inputResume?.legacyReview &&
         !(
           claim.inputResume &&
           claim.pullRequest !== "merged" &&
@@ -817,8 +820,16 @@ function continuation(
     ended?.pullRequest === "open" ? ended.openPullRequest : undefined;
   const pullRequest = open && pullRequestIdentity(open);
   const handBacks = previous?.continuation.handBacks ?? 0;
+  const result = previous?.result;
+  const stopped = result && !("invalid" in result) && result.outcome === "stop";
+  const retainedReview =
+    claim?.inputResume?.review || claim?.inputResume?.legacyReview;
   const handoff: ContinuationState | undefined =
-    reviews && previous && pullRequest && !isStopped(issue.labels, labels)
+    reviews &&
+    previous &&
+    !stopped &&
+    pullRequest &&
+    !isStopped(issue.labels, labels)
       ? previous.continuation.runKind === undefined
         ? {
             kind: "review",
@@ -948,7 +959,10 @@ function continuation(
       handedOn?.kind === "review"
         ? (handedOn.implementedBy ?? null)
         : null,
-    exclusions: continuationExclusions(classified, parents),
+    exclusions:
+      retainedReview && !handoff
+        ? []
+        : continuationExclusions(classified, parents),
     afterModel: mergeExcluded
       ? skipped(classified, mergeExcluded, undefined, "merge relaunch waits: ")
       : typeof expanded === "object"
@@ -958,7 +972,7 @@ function continuation(
     own: ownedPullRequests(run, target ?? handedOn?.target),
     label: labelModel(issue, configuration.modelLabelPrefix, models),
     reconcile: {
-      readiness: !continuing,
+      readiness: !continuing && !retainedReview,
       pending:
         continuing ||
         Boolean(
@@ -1041,19 +1055,16 @@ function continuation(
   };
 }
 
-// Whether a released claim's stop is answered, so its work resumes: a review
-// stopped at a gate once no gate label remains on its issue or PR, outside
-// every other stop; any other work once its issue is out of every stop.
+// A gate stop still carries the owner label under the current workflow rules.
+// Gate clearance answers that label only for a stop that recorded gates.
 function resumes(repository: Repository, claim: Claim): boolean {
   const issue = repository.issues.find((issue) => issue.number === claim.issue);
   if (!issue) return false;
   const { labels } = repository.configuration;
   const review = claim.inputResume?.review;
-  if (!review?.gated) return !isStopped(issue.labels, labels);
+  if (!review?.gates.length) return !isStopped(issue.labels, labels);
   return (
-    repository.gated !== null &&
-    !repository.gated?.includes(review.target.number) &&
-    !gateLabels(labels).some((label) => issue.labels.includes(label)) &&
+    claim.reviewGatesClear === true &&
     !stopLabels(labels).some(
       (label) => label !== labels.owner && issue.labels.includes(label),
     )
