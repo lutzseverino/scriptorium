@@ -1,5 +1,5 @@
 // The host's view of provider usage: each provider's last good reading, when
-// the provider may be read again, its unavailable episode and its usage hold,
+// the provider may be read again, its latest failed observation and usage hold,
 // kept across passes and restarts. Each pass reads every provider whose read
 // is due and hands the decision core only readings recent enough to trust,
 // and the usage holds they started.
@@ -40,6 +40,7 @@ type ProviderUsage = {
   reading: Usage | null;
   nextRead: string | null;
   failure: UsageFailure | null;
+  failureAt: string | null;
   hold: UsageHold | null;
 };
 
@@ -86,7 +87,8 @@ export function createUsage(ports: UsagePorts) {
       loaded[provider] = {
         reading: validReading(entry?.reading),
         nextRead: validTime(entry?.nextRead),
-        failure: validFailure(entry?.failure),
+        failure: usageFailure(entry?.failure),
+        failureAt: usageFailureTime(entry?.failureAt),
         hold: validHold(entry?.hold),
       };
     }
@@ -125,34 +127,45 @@ export function createUsage(ports: UsagePorts) {
     provider: string,
     current: ProviderUsage,
     failure: UsageFailure,
+    observedAt: Date,
     reason: string,
+    cliVersion?: string,
   ) {
+    current.failureAt = observedAt.toISOString();
     if (current.failure === failure) return;
     current.failure = failure;
     const permission =
       provider === "claude-code" && failure === "http:403"
         ? "; the documented long-lived setup token may lack usage-read permission"
         : "";
+    const category =
+      provider === "codex" && !failure.startsWith("http:")
+        ? `${failure}: `
+        : "";
+    const version =
+      provider === "codex" && cliVersion ? ` (Codex CLI ${cliVersion})` : "";
     ports.report(
-      `usage for ${provider} is unreadable: ${reason}; ${current.nextRead ? `it is next read at ${current.nextRead}` : "it is read again next pass"}${permission}; a recent cached reading can still apply, and so does a usage hold until it ends, but once the reading expires without a hold fresh launches proceed without the usage thresholds`,
+      `usage for ${provider} is unreadable: ${category}${reason}${version}; ${current.nextRead ? `it is next read at ${current.nextRead}` : "it is read again next pass"}${permission}; a recent cached reading can still apply, and so does a usage hold until it ends, but once the reading expires without a hold fresh launches proceed without the usage thresholds`,
     );
   }
 
   async function attempt(provider: string, current: ProviderUsage) {
     try {
       const window = await ports.read(provider);
+      const observedAt = ports.now();
       current.nextRead = null;
       if (window === null || !Number.isFinite(window.used))
         unavailable(
           provider,
           current,
           "no-window",
+          observedAt,
           "its answer holds no usage window",
         );
       else {
         current.reading = {
           used: window.used,
-          at: ports.now().toISOString(),
+          at: observedAt.toISOString(),
           ...(window.reset !== null && { reset: window.reset }),
           ...(window.windows && { windows: window.windows }),
         };
@@ -161,6 +174,7 @@ export function createUsage(ports: UsagePorts) {
             `usage for ${provider} is readable again: ${window.used}% used`,
           );
         current.failure = null;
+        current.failureAt = null;
       }
     } catch (error) {
       // The answer's receipt is what a delay in seconds counts from.
@@ -182,14 +196,16 @@ export function createUsage(ports: UsagePorts) {
           : null;
       current.nextRead = next?.toISOString() ?? null;
       const status = error instanceof UsageReadError ? error.status : undefined;
-      const failure = validFailure(`http:${status}`) ?? "read-error";
+      const failure = usageReadFailure(error);
       unavailable(
         provider,
         current,
         failure,
+        receivedAt,
         failure === "read-error"
           ? "the usage read failed"
           : `the usage endpoint answered HTTP ${status}`,
+        error instanceof UsageReadError ? error.cliVersion : undefined,
       );
     }
   }
@@ -206,6 +222,7 @@ export function createUsage(ports: UsagePorts) {
         reading: null,
         nextRead: null,
         failure: null,
+        failureAt: null,
         hold: null,
       });
       if (
@@ -396,7 +413,26 @@ function validTime(value: unknown): string | null {
     : null;
 }
 
-function validFailure(value: unknown): UsageFailure | null {
+export function usageFailureTime(value: unknown): string | null {
+  const time = validTime(value);
+  if (time === null) return null;
+  const day =
+    /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.exec(
+      time,
+    )?.[1];
+  if (!day) return null;
+  // Date.parse can roll an impossible calendar day into the next month.
+  return new Date(`${day}T00:00:00Z`).toISOString().startsWith(day)
+    ? time
+    : null;
+}
+
+export function usageReadFailure(error: unknown): UsageFailure {
+  const status = error instanceof UsageReadError ? error.status : undefined;
+  return usageFailure(`http:${status}`) ?? "read-error";
+}
+
+export function usageFailure(value: unknown): UsageFailure | null {
   return value === "read-error" ||
     value === "no-window" ||
     (typeof value === "string" && /^http:[1-5]\d{2}$/.test(value))

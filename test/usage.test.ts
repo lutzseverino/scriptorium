@@ -202,6 +202,73 @@ test("unavailable episodes stay quiet across cooldowns and restarts, report chan
     );
 });
 
+test("each failed observation has its own time through backoff, restart and recovery", async (t) => {
+  const first = usage(t);
+  const window = {
+    used: 96,
+    reset: later(3600).toISOString(),
+    windows: [{ used: 96, reset: later(3600).toISOString(), minutes: 300 }],
+  };
+  first.answers.codex.push(window, throttled());
+  first.answers["claude-code"].push(window, null);
+  const record = () => JSON.parse(readFileSync(first.path, "utf8"));
+  await first.at(0);
+  const initial = record();
+  await first.at(600);
+  assert.equal(record().codex.failureAt, later(600).toISOString());
+  assert.equal(record()["claude-code"].failureAt, later(600).toISOString());
+
+  const restarted = usage(t, first.path);
+  restarted.answers.codex.push(throttled(), 25);
+  restarted.answers["claude-code"].push(NaN, new Error("private response"), 25);
+  assert.equal((await restarted.at(1200)).codex?.at, start.toISOString());
+  assert.equal(record().codex.failureAt, later(600).toISOString());
+  assert.equal(record()["claude-code"].failure, "no-window");
+  assert.equal(record()["claude-code"].failureAt, later(1200).toISOString());
+  assert.deepEqual(restarted.reports, []);
+
+  assert.deepEqual(await restarted.at(1800), {
+    codex: null,
+    "claude-code": null,
+  });
+  for (const provider of ["codex", "claude-code"]) {
+    assert.equal(record()[provider].failureAt, later(1800).toISOString());
+    assert.deepEqual(record()[provider].reading, initial[provider].reading);
+    assert.deepEqual(restarted.holds()[provider], initial[provider].hold);
+  }
+  assert.equal(restarted.reports.length, 1);
+  assert.match(restarted.reports[0], /claude-code.*read failed/);
+  await restarted.at(3000);
+  assert.equal(record().codex.failureAt, null);
+  assert.equal(record()["claude-code"].failureAt, null);
+});
+
+test("old or invalid failure times load as unknown without losing valid usage metadata", async (t) => {
+  const reader = usage(t);
+  const at = start.toISOString();
+  const nextRead = later(3600).toISOString();
+  const reading = { used: 96, at, reset: nextRead };
+  const entry = {
+    reading,
+    nextRead,
+    failure: "http:403",
+    hold: { ...reading, since: at, until: nextRead },
+  };
+  writeFileSync(
+    reader.path,
+    JSON.stringify({
+      codex: entry,
+      "claude-code": { ...entry, failureAt: "0" },
+    }),
+  );
+  await reader.at(600);
+  assert.deepEqual(reader.reads, []);
+  assert.deepEqual(JSON.parse(readFileSync(reader.path, "utf8")), {
+    codex: { ...entry, failureAt: null },
+    "claude-code": { ...entry, failureAt: null },
+  });
+});
+
 test("a provider throttled for 1148 seconds is not read at the next 600-second pass but at the first one after", async (t) => {
   const reader = usage(t);
   reader.answers["claude-code"].push(throttled("1148"), 30);
@@ -311,12 +378,14 @@ test("the readings and read deadlines survive a restart", async (t) => {
       reading: null,
       nextRead: "2026-10-14T15:19:08.000Z",
       failure: "http:429",
+      failureAt: start.toISOString(),
       hold: null,
     },
     codex: {
       reading: { used: 33, at: start.toISOString() },
       nextRead: null,
       failure: null,
+      failureAt: null,
       hold: null,
     },
   });

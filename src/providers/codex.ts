@@ -21,7 +21,7 @@ import type {
 } from "../providers.ts";
 import { launchAgent } from "./launch.ts";
 import { limitError } from "./limit.ts";
-import { fullest, type UsageWindow } from "./usage.ts";
+import { fullest, UsageReadError, type UsageWindow } from "./usage.ts";
 
 type Effort = "low" | "medium" | "high" | "xhigh";
 const efforts: Effort[] = ["low", "medium", "high", "xhigh"];
@@ -170,6 +170,9 @@ async function readRateLimits(
     env,
   });
   const exited = new Promise((resolve) => server.on("close", resolve));
+  let cliVersion: string | undefined;
+  const readError = (message: string, status?: number) =>
+    new UsageReadError(message, { status, cliVersion });
   // One reader for the whole session: each reply settles its request by id.
   const pending = new Map<
     number,
@@ -179,7 +182,12 @@ async function readRateLimits(
     for (const request of pending.values()) request.reject(error);
     pending.clear();
   };
-  server.on("error", abandon);
+  server.on("error", () =>
+    abandon(readError("codex app-server could not start")),
+  );
+  server.stdin.on("error", () =>
+    abandon(readError("codex app-server input closed before replying")),
+  );
   createInterface({ input: server.stdout })
     .on("line", (line) => {
       let message;
@@ -188,14 +196,17 @@ async function readRateLimits(
       } catch {
         return;
       }
-      const request = pending.get(message.id);
+      const request = pending.get(message?.id);
       if (!request) return;
       pending.delete(message.id);
-      if (message.error) request.reject(rpcError(message.error));
-      else request.resolve(message.result);
+      if (message.error) {
+        const status =
+          message.id === 1 ? refusalStatus(message.error.message) : undefined;
+        request.reject(readError("codex app-server refused the read", status));
+      } else request.resolve(message.result);
     })
     .on("close", () =>
-      abandon(new Error("codex app-server closed before replying")),
+      abandon(readError("codex app-server closed before replying")),
     );
   const send = (message: object) =>
     server.stdin.write(`${JSON.stringify(message)}\n`);
@@ -208,13 +219,16 @@ async function readRateLimits(
     send({ method, id, params });
     return Promise.race([
       reply,
-      sleep(timeoutMs, undefined, { signal: timers.signal }).then(timeout),
+      sleep(timeoutMs, undefined, { signal: timers.signal }).then(() => {
+        throw readError("timed out");
+      }),
     ]);
   };
   try {
-    await request("initialize", 0, {
+    const initialized = await request("initialize", 0, {
       clientInfo: { name: "factory", title: "Factory", version: "1.0.0" },
     });
+    cliVersion = initializedVersion(initialized);
     send({ method: "initialized", params: {} });
     return codexUsage(await request("account/rateLimits/read", 1));
   } finally {
@@ -226,16 +240,26 @@ async function readRateLimits(
   }
 }
 
-// A JSON-RPC error reply, with its code when the server sent one.
-function rpcError(error: { code?: unknown; message?: unknown }): Error {
-  const code = typeof error.code === "number" ? ` (code ${error.code})` : "";
-  return new Error(
-    `codex app-server refused the read${code}: ${error.message}`,
-  );
+// Recognize the upstream response at the start of the refusal, before any
+// response body. Seam (deferred): Codex RPC interpretation; consumers: 1; extract at 3.
+function refusalStatus(message: unknown): number | undefined {
+  if (typeof message !== "string") return undefined;
+  const status =
+    /^(?:failed to fetch codex rate limits: )?[A-Z]+ https?:\/\/[^\s]+ failed: ([1-5]\d{2})(?= |;|$)/.exec(
+      message,
+    )?.[1];
+  return status === undefined ? undefined : Number(status);
 }
 
-function timeout(): never {
-  throw new Error("timed out");
+function initializedVersion(result: unknown): string | undefined {
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("userAgent" in result) ||
+    typeof result.userAgent !== "string"
+  )
+    return undefined;
+  return /^[\w.-]+\/(\d+\.\d+\.\d+)(?= |$)/.exec(result.userAgent)?.[1];
 }
 
 // The result of the Codex app-server's `account/rateLimits/read`, whose

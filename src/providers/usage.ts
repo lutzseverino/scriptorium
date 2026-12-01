@@ -52,18 +52,21 @@ function resetTime(value: unknown): string | null {
 
 // A usage read the provider answered without a measurement. Its message, its
 // HTTP status and its `Retry-After` value as sent, when its transport has
-// them, hold neither the credential nor the answer's body.
+// them, hold neither the credential nor the answer's body. A reader can also
+// carry a CLI version it safely recognized during the read.
 export class UsageReadError extends Error {
   readonly status?: number;
   readonly retryAfter?: string;
+  readonly cliVersion?: string;
 
   constructor(
     message: string,
-    details: { status?: number; retryAfter?: string } = {},
+    details: { status?: number; retryAfter?: string; cliVersion?: string } = {},
   ) {
     super(message);
     this.name = "UsageReadError";
     if (details.status !== undefined) this.status = details.status;
     if (details.retryAfter !== undefined) this.retryAfter = details.retryAfter;
+    if (details.cliVersion !== undefined) this.cliVersion = details.cliVersion;
   }
 }
