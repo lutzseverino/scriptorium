@@ -2223,7 +2223,7 @@ test("a review's draft state and the gated PRs are read through authenticated Gr
     labels: { ...labels, ownerReview: "gate:a", majorRelease: "gate:b" },
     contractResult,
   });
-  assert.deepEqual(await platform.readGated(), [42, 43]);
+  assert.deepEqual(await platform.readGated([]), [42, 43]);
   assert.deepEqual(requests, [
     "FactoryGatedPullRequests",
     "FactoryGatedPullRequests",
@@ -2233,7 +2233,7 @@ test("a review's draft state and the gated PRs are read through authenticated Gr
       .connection,
     { labels: { ...labels, ownerReview: "gate:a" }, contractResult },
   );
-  await assert.rejects(broken.readGated(), { reason: "invalidResponse" });
+  await assert.rejects(broken.readGated([]), { reason: "invalidResponse" });
 });
 
 test("reporter replies use the issue author and comment creation time, ignoring other authors and edits", async () => {

@@ -574,10 +574,13 @@ export function repositoryPlatform(
       return [...new Set([...issues, ...pullRequests])].sort((a, b) => a - b);
     },
 
-    // The open PRs carrying a configured gate label.
-    async readGated(): Promise<number[]> {
+    // Open PRs gated directly or through an issue they close.
+    async readGated(
+      issues: Pick<Issue, "number" | "labels">[],
+    ): Promise<number[]> {
+      const gates = gateLabels(labels);
       const numbers = new Set<number>();
-      for (const label of gateLabels(labels))
+      for (const label of gates)
         for (const number of await readLabelled(
           "FactoryGatedPullRequests",
           "pullRequests",
@@ -585,7 +588,24 @@ export function repositoryPlatform(
           "Gated pull requests",
         ))
           numbers.add(number);
+      if (pullRequests.capabilities.closingReferences)
+        for (const issue of issues.filter((item) =>
+          gates.some((gate) => item.labels.includes(gate)),
+        ))
+          for (const pr of await pullRequests.closing(issue.number))
+            if (
+              pr.state === "open" &&
+              pr.repository.toLowerCase() === path.toLowerCase()
+            )
+              numbers.add(pr.number);
       return [...numbers].sort((a, b) => a - b);
+    },
+
+    // By design, a later removal does not erase evidence of publication.
+    async latestLabelApplication(issue: number, label: string) {
+      return (await issueTracker.labelChanges(issue)).findLast(
+        (change) => change.label === label && change.action === "added",
+      );
     },
 
     // The labels only the factory writes. An existing label is left as it is.

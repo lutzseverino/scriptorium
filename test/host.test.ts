@@ -168,6 +168,7 @@ function fakePlatform(
   roles: Record<string, string | null | Error>,
   capabilities: IssueTrackerCapabilities,
   events: string[],
+  now: () => Date,
 ) {
   const seed = (spec: IssueSpec) => {
     const issue = {
@@ -446,7 +447,7 @@ function fakePlatform(
               event: "labeled",
               label,
               actor: "factory[bot]",
-              at: "2026-10-09T12:00:00Z",
+              at: now().toISOString(),
             });
           }
         },
@@ -1295,12 +1296,14 @@ function host(
   );
   // Sandbox removals and label writes, in order.
   const events: string[] = [];
+  const clock = { now: new Date("2026-10-09T12:00:00Z") };
   const github = fakePlatform(
     repositories,
     tokenOf,
     roles,
     capabilities,
     events,
+    () => clock.now,
   );
   const fake = fakeSandcastle();
   const { sandcastle, launched } = fake;
@@ -1347,7 +1350,6 @@ function host(
   const minted = new Map<string, GitHubPermissions>();
   // Scopes the command refuses to mint, as an App lacking them would.
   const refusedScopes = new Set<string>();
-  const clock = { now: new Date("2026-10-09T12:00:00Z") };
   const starts: (() => void)[] = [];
   const usageReads: string[] = [];
   // Each image retention's current and running images, and each cache prune.
@@ -11420,6 +11422,201 @@ for (const { draft, restart, legacy } of [
     }
   });
 
+for (const failedWrite of ["stop-label acknowledgement", "continuation"])
+  test(`an answered draft review stop survives a failed ${failedWrite} and restart`, async (t) => {
+    const bare = remote(t, kindsFiles);
+    const pr = {
+      ...publishedPR(bare, "grill/domain"),
+      number: 42,
+      author: { login: "owner", bot: false },
+    };
+    let interrupted = true;
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [
+          {
+            number: 42,
+            isPullRequest: true,
+            validator: false,
+            labels: [],
+            branchPullRequests: [pr],
+          },
+        ],
+      },
+      remotes: { "acme/widgets": bare },
+      wrapConnection(connection) {
+        const { addLabels, updateComment } = connection.issueTracker;
+        connection.issueTracker.addLabels = async (number, names) => {
+          await addLabels(number, names);
+          if (
+            interrupted &&
+            failedWrite === "stop-label acknowledgement" &&
+            names.includes("state:owner")
+          )
+            throw new PlatformError("unavailable", "Stop write response lost");
+        };
+        connection.issueTracker.updateComment = (id, body) => {
+          if (
+            interrupted &&
+            failedWrite === "continuation" &&
+            lastLine(body).includes('"resume":')
+          )
+            throw new PlatformError(
+              "notFound",
+              "Continuation write interrupted",
+            );
+          return updateComment(id, body);
+        };
+        return connection;
+      },
+    });
+    run.github.drafts.add(42);
+    await run.tick();
+    assert.equal(invocation(run.launched[0].options.prompt), "/review #42");
+    run.launched[0].finish(undefined, undefined, {
+      outcome: "stop",
+      state: "state:owner",
+      body: "Which design should the record keep?",
+    });
+    await run.drain();
+    await run.tick();
+    const item = run.github.find("acme/widgets", 42);
+    assert.ok(item.labels.includes("state:owner"));
+    assert.equal(actions(item).length, 0);
+    assert.equal(run.launched.length, 1);
+    item.labels = ["factory:running", "state:ready"];
+    item.timeline.push({
+      event: "labeled",
+      label: "state:ready",
+      actor: "owner",
+      at: "2026-10-09T12:01:00Z",
+    });
+    run.clock.now = new Date("2026-10-09T12:02:00Z");
+    interrupted = false;
+    const restarted = run.restart();
+    await restarted.tick();
+    await restarted.tick();
+    await restarted.tick();
+    assert.deepEqual(
+      run.launched.map((attempt) => invocation(attempt.options.prompt)),
+      ["/review #42", "/review #42"],
+    );
+    assert.ok(!item.labels.includes("state:owner"));
+    assert.equal(actions(item).length, 0, "the owner already answered");
+  });
+
+test("readiness after exit but before a draft review stop is published cannot answer it", async (t) => {
+  const bare = remote(t, kindsFiles);
+  const pr = {
+    ...publishedPR(bare, "grill/domain"),
+    number: 42,
+    author: { login: "owner", bot: false },
+  };
+  const run = host(t, {
+    repositories: {
+      "acme/widgets": [
+        {
+          number: 42,
+          isPullRequest: true,
+          validator: false,
+          labels: [],
+          branchPullRequests: [pr],
+        },
+      ],
+    },
+    remotes: { "acme/widgets": bare },
+  });
+  run.github.drafts.add(42);
+  await run.tick();
+  assert.equal(invocation(run.launched[0].options.prompt), "/review #42");
+  run.launched[0].finish(undefined, undefined, {
+    outcome: "stop",
+    state: "state:owner",
+    body: "Which design should the record keep?",
+  });
+  await run.drain();
+  const item = run.github.find("acme/widgets", 42);
+  item.labels.push("state:ready");
+  item.timeline.push({
+    event: "labeled",
+    label: "state:ready",
+    actor: "owner",
+    at: "2026-10-09T12:01:00Z",
+  });
+  run.clock.now = new Date("2026-10-09T12:02:00Z");
+  await run.tick();
+  assert.ok(item.labels.includes("state:owner"));
+  item.labels = ["state:ready"];
+  const restarted = run.restart();
+  await restarted.tick();
+  assert.equal(run.launched.length, 1, "readiness predates stop publication");
+  item.timeline.push({
+    event: "labeled",
+    label: "state:ready",
+    actor: "owner",
+    at: "2026-10-09T12:03:00Z",
+  });
+  await restarted.tick();
+  assert.equal(invocation(run.launched[1]?.options.prompt), "/review #42");
+});
+
+test("a closing issue's owner gate holds an answered draft review stop", async (t) => {
+  const bare = remote(t, kindsFiles);
+  const pr = {
+    ...publishedPR(bare, "grill/domain"),
+    number: 42,
+    body: "Closes #4",
+    author: { login: "owner", bot: false },
+  };
+  const run = host(t, {
+    repositories: {
+      "acme/widgets": [
+        {
+          number: 4,
+          labels: ["state:owner", "gate:owner-review"],
+          pullRequests: [pr],
+        },
+        {
+          number: 42,
+          isPullRequest: true,
+          validator: false,
+          labels: [],
+          branchPullRequests: [pr],
+        },
+      ],
+    },
+    remotes: { "acme/widgets": bare },
+  });
+  run.github.drafts.add(42);
+  await run.tick();
+  assert.equal(invocation(run.launched[0].options.prompt), "/review #42");
+  run.launched[0].finish(undefined, undefined, {
+    outcome: "stop",
+    state: "state:owner",
+    body: "Which design should the record keep?",
+  });
+  await run.drain();
+  await run.tick();
+  const item = run.github.find("acme/widgets", 42);
+  item.labels = ["state:ready"];
+  item.timeline.push({
+    event: "labeled",
+    label: "state:ready",
+    actor: "owner",
+    at: "2026-10-09T12:01:00Z",
+  });
+  const restarted = run.restart();
+  await restarted.tick();
+  assert.equal(run.launched.length, 1, "the closing issue's gate still holds");
+  run.github.find("acme/widgets", 4).labels = ["state:owner"];
+  await restarted.tick();
+  await restarted.tick();
+  assert.deepEqual(
+    run.launched.map((attempt) => invocation(attempt.options.prompt)),
+    ["/review #42", "/review #42"],
+  );
+});
+
 test("clearing an independent review's gate resumes it despite earlier readiness", async (t) => {
   const bare = remote(t, kindsFiles);
   const pr = {
@@ -11465,6 +11662,13 @@ test("clearing an independent review's gate resumes it despite earlier readiness
   const restarted = run.restart();
   await restarted.tick();
   assert.equal(run.launched.length, 1, "the owner gate still holds");
+  item.labels = ["state:ready", "gate:owner-review"];
+  await restarted.tick();
+  assert.equal(
+    run.launched.length,
+    1,
+    "removing only the stop leaves the gate",
+  );
   item.labels = ["state:ready", "state:owner", "state:grill"];
   await restarted.tick();
   assert.equal(run.launched.length, 1, "a separate workflow stop still holds");

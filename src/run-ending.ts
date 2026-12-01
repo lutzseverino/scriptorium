@@ -302,6 +302,14 @@ export function settleEnding(
         );
   if (isStopped(issue.labels, labels)) return [{ kind: "release", ...at }];
   if (facts.pullRequest === "open") {
+    // Admission may still be waiting on a gate after the stop label is gone.
+    // Keep the saved continuation in the run comment until the review starts.
+    if (
+      issue.pullRequest &&
+      "claim" in ended &&
+      ended.claim.inputResume?.review
+    )
+      return [];
     // A claim records no run kind, so it hands nothing off.
     const open = "run" in ended ? facts.openPullRequest : undefined;
     if (open && runKind(configuration, "review")) {

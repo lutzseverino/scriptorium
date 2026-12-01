@@ -205,7 +205,7 @@ export type Repository = {
   factoryHold?: number[] | null;
   // The repository's model policy, null when it has none.
   modelPolicy?: ModelPolicy | null;
-  // Open PRs carrying a configured gate label; null means the read failed.
+  // Open PRs gated directly or through an issue they close; null on read failure.
   gated?: number[] | null;
 };
 
@@ -809,7 +809,14 @@ function continuation(
       run.issue === issue.number &&
       !run.exited,
   );
-  const merge = !claim?.inputResume && target && !running;
+  const result = previous?.result;
+  const stopped =
+    issue.pullRequest &&
+    previous?.continuation.runKind === "review" &&
+    result &&
+    !("invalid" in result) &&
+    result.outcome === "stop";
+  const merge = !stopped && !claim?.inputResume && target && !running;
   const reviews = runKind(configuration, "review");
   const ended =
     previous?.ended && "pullRequest" in previous.ended
@@ -820,7 +827,11 @@ function continuation(
   const pullRequest = open && pullRequestIdentity(open);
   const handBacks = previous?.continuation.handBacks ?? 0;
   const handoff: ContinuationState | undefined =
-    reviews && previous && pullRequest && !isStopped(issue.labels, labels)
+    reviews &&
+    previous &&
+    pullRequest &&
+    !stopped &&
+    !isStopped(issue.labels, labels)
       ? previous.continuation.runKind === undefined
         ? {
             kind: "review",
