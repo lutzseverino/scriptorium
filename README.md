@@ -8,8 +8,12 @@
 </div>
 
 Scriptorium is a factory: one process on a host serves every repository its
-host configuration lists. It picks up issues a person marked ready and runs
-each one's agent in a sandbox, a container built from the repository's own
+host configuration lists. The issue-contract validator is the served
+repository's workflow that publishes whether readiness is bound to the issue's
+current contract. An issue can be picked up when the issue-contract validator's
+current result approves its latest ready-label event and the host's other
+readiness checks pass. The factory runs each admitted issue's agent in
+a sandbox, a container built from the repository's own
 toolchain image with the factory's agent layer of Git, the GitHub CLI and the
 agent CLIs on top. A provider is an agent CLI and the subscription behind it,
 such as Claude Code or Codex. Releases are published here as
@@ -41,7 +45,8 @@ keeps its own service definition and credential files.
 ## Features
 
 - Serves many repositories from one process, with one oldest-first queue.
-- Accepts readiness only from a person holding a role the host authorizes.
+- Checks the validator's approval of the latest ready-label event and the
+  host's other readiness conditions before picking up an issue.
 - Builds each toolchain image from the repository's `.scriptorium/Dockerfile`.
 - Removes its own obsolete images after it builds, and its old build cache when a host opts in.
 - Caps each provider's concurrent sandboxes and stops its new claims at high usage.
@@ -52,16 +57,16 @@ keeps its own service definition and credential files.
 
 ## Usage
 
-In a repository the host serves, a maintainer marks an issue ready and picks
-its model:
+In a repository the host serves, follow that repository's procedure to review
+the issue's contract, choose a model under its conventions, and confirm
+readiness. This repository follows Repo Canon's
+[installed acceptance procedure](.agents/skills/triage/SKILL.md#accept-a-brief-that-holds).
 
-```sh
-gh issue edit 42 --add-label state:ready --add-label model:claude-opus-5-5
-```
-
-On its next pass the factory labels the issue `factory:running`, runs the
-agent on branch `factory/issue-42`, and keeps the claim while the agent's pull
-request is open.
+For pickup, the issue-contract validator's current result must approve the
+latest ready-label event and the issue must pass the host's other
+[readiness checks](docs/usage/host.md#readiness). When the factory claims an
+issue, it applies the repository's running label, starts the agent on a branch
+such as `factory/issue-42`, and keeps the claim while the pull request is open.
 
 ## Configuration
 
