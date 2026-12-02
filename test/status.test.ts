@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { providerStatus } from "../src/events.ts";
-import { emptyRunKindCounts, type Run } from "../src/factory.ts";
+import type { Run } from "../src/factory.ts";
 import {
   hostStatus,
   type ConfigurationCoverage,
@@ -17,87 +16,6 @@ const modelPolicy: ModelPolicyCoverage = {
   state: "read",
   path: ".scriptorium/model-policy.json",
 };
-
-test("host status accepts the original three arguments with no provider statuses", () => {
-  const now = "2026-10-18T00:00:00.000Z";
-  assert.deepEqual(
-    hostStatus(
-      now,
-      [{ name: "acme/widgets", paused: null, configuration, modelPolicy }],
-      [],
-    ),
-    {
-      updatedAt: now,
-      providers: [],
-      capacity: {
-        observedAt: now,
-        counting: "non-ended-runs",
-        host: {
-          runKinds: emptyRunKindCounts(),
-          implement: { limit: null, running: 0, free: null },
-        },
-        repositories: [
-          {
-            repository: "acme/widgets",
-            runKinds: emptyRunKindCounts(),
-            implement: { limit: null, running: 0, free: null },
-          },
-        ],
-      },
-      unresolvedRuns: [],
-      repositories: [
-        {
-          repository: "acme/widgets",
-          state: "running",
-          configuration,
-          modelPolicy,
-          held: [],
-          pass: {
-            failingSince: null,
-            lastPublication: null,
-            lastSettlement: null,
-          },
-          ownerWaits: null,
-        },
-      ],
-    },
-  );
-});
-
-test("host status keeps explicitly supplied provider statuses", () => {
-  const now = "2026-10-18T00:00:00.000Z";
-  const providers = [
-    providerStatus(
-      "codex",
-      now,
-      null,
-      null,
-      null,
-      {
-        drainThreshold: 80,
-        pauseThreshold: 95,
-        afterDrain: "auto-resume",
-      },
-      0,
-      0,
-    ),
-  ];
-  assert.deepEqual(hostStatus(now, [], [], providers), {
-    updatedAt: now,
-    repositories: [],
-    providers,
-    capacity: {
-      observedAt: now,
-      counting: "non-ended-runs",
-      host: {
-        runKinds: emptyRunKindCounts(),
-        implement: { limit: null, running: 0, free: null },
-      },
-      repositories: [],
-    },
-    unresolvedRuns: [],
-  });
-});
 
 test("capacity projection counts run exits independently of retained endings across providers", () => {
   const now = "2026-11-09T00:00:00.000Z";

@@ -190,7 +190,7 @@ and drives the finding target through Postern's GitHub adapter; the host tests f
 run-result comment and start triage on a filed finding. `test/run-comment.test.ts` drives the one writer of the run, action and
 close comments over a fake tracker: passes, final-write retries, actions told
 once and continuations. `test/label-roles.test.ts`
-checks that every label consumer derives its roles from `src/label-roles.ts`,
+checks that no module other than `src/label-roles.ts` repeats a list of label roles,
 and `test/model-policy.test.ts` reads repository model policies at their
 current and previous paths. The host
 configuration's tests read the fixture files in
@@ -272,9 +272,8 @@ log follows while an agent runs.
 Postern is a pinned runtime dependency, at an exact `1.x` version; bump it
 within major 1 and run the platform, host and boundary tests.
 
-Sandcastle is a pinned runtime dependency, at 0.12.0; the smoke test in
-`test/sandcastle.test.ts` constructs its agent and sandbox configurations
-without launching a container or an agent. Its public types reference
+Sandcastle is a pinned runtime dependency, at 0.12.0; `test/sandcastle.test.ts`
+exercises the pinned launcher's mounts and its recovery-work handling. Its public types reference
 `@standard-schema/spec` without declaring that dependency, as tracked in
 [Sandcastle #864](https://github.com/mattpocock/sandcastle/issues/864).
 The package pins it as a development dependency so `tsc --noEmit` checks the

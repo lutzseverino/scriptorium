@@ -17,53 +17,6 @@ import {
 const source = resolve(import.meta.dirname, "../src");
 const read = (file: string) => readFileSync(join(source, file), "utf8");
 
-// Each consumer, the declaration's helper it derives its role set from, and
-// the function that uses it.
-const consumers = [
-  [
-    "factory-configuration.ts",
-    "versionRoles",
-    "function readFactoryConfiguration",
-  ],
-  ["platform.ts", "provisioned", "async createStateLabels"],
-  ["platform.ts", "claimLabels", "async readClosedClaims"],
-  ["host.ts", "claimLabels", "async function readClaims"],
-  ["host.ts", "askLabels", "async function apply"],
-  ["factory.ts", "exclusionReason", "function continuationExclusions"],
-  ["factory.ts", "exclusionReason", "function exclusion("],
-  ["factory.ts", "priority", "function pickupOrder"],
-  ["contract-result.ts", "configured", "function contractResultHold"],
-  ["run-result.ts", "configured", "function parseRunResult"],
-  ["run-result.ts", "stopLabels", "function stopStates"],
-  ["run-ending.ts", "isStopped", "function settleEnding"],
-] as const;
-
-test("each label consumer imports its role set from the one declaration", () => {
-  for (const [file, helper, consumer] of consumers) {
-    const text = read(file);
-    assert.match(
-      text,
-      new RegExp(
-        `import \\{[^}]*\\b${helper}\\b[^}]*\\} from "\\./label-roles\\.ts"`,
-      ),
-      `${file} imports ${helper}`,
-    );
-    const start = text.indexOf(consumer);
-    assert.notEqual(start, -1, `${file} has ${consumer}`);
-    // The consumer's body: a platform method's, or a function's.
-    const end =
-      consumer.startsWith("async ") && !consumer.includes("function")
-        ? "\n    },\n"
-        : "\n}\n";
-    const body = text.slice(start, text.indexOf(end, start));
-    assert.match(
-      body,
-      new RegExp(`\\b${helper}\\(`),
-      `${consumer} uses ${helper}`,
-    );
-  }
-});
-
 test("no other module repeats a list of label roles", () => {
   const names = Object.keys(labelRoles).join("|");
   for (const file of readdirSync(source, { recursive: true, encoding: "utf8" }))

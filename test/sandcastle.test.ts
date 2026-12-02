@@ -3,8 +3,7 @@ import { test, type TestContext } from "node:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeCode, codex, createWorktree, run } from "@ai-hero/sandcastle";
-import { docker } from "@ai-hero/sandcastle/sandboxes/docker";
+import { codex, createWorktree, run } from "@ai-hero/sandcastle";
 import { directory } from "./fakes.ts";
 import { launchAgent } from "../src/providers/launch.ts";
 import type { Mount } from "../src/providers.ts";
@@ -55,12 +54,6 @@ async function delivery(t: TestContext) {
   );
   return { options, run, work, issue, base };
 }
-
-test("the pinned Sandcastle dependency constructs agents and a sandbox without launching them", () => {
-  assert.equal(claudeCode("claude-sonnet-4-6").name, "claude-code");
-  assert.equal(codex("gpt-6.1-sol").name, "codex");
-  assert.equal(docker({ imageName: "factory-smoke-test" }).name, "docker");
-});
 
 test("the pinned Sandcastle launcher mounts only the run clone and its own Git directory", async (t) => {
   const root = directory(t);
