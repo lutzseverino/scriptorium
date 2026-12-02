@@ -9,6 +9,7 @@ import {
   type FindingTarget,
 } from "../src/findings.ts";
 import type { Finding } from "../src/run-result.ts";
+import v5 from "./fixtures/issue-contract-v5.json" with { type: "json" };
 
 // How the host files a run's findings, over fake targets that record each
 // create and comment, and a target's writes through Postern's GitHub adapter
@@ -236,6 +237,20 @@ for (const landed of [true, false])
     assert.deepEqual(fake.issues, [original]);
     assert.equal(records[0]?.state, "filed");
   });
+
+test("a filed finding carries Repo Canon's pinned factory-opened issue writer line", async () => {
+  const { line } = v5.runLines.find(
+    ({ name }) => name === "factory-opened issue writer",
+  )!;
+  const fake = targets();
+  await fileFindings(findings.slice(0, 1), [], {
+    targets: fake.resolve,
+    filingRun: "writer-run",
+    now,
+    save() {},
+  });
+  assert.equal(fake.issues[0]?.body.split("\n").at(-1), line);
+});
 
 test("a run without filing provenance files no new finding", async () => {
   const fake = targets();
