@@ -113,7 +113,7 @@ export type RepositoryStatus = {
   reason?: string;
   configuration: ConfigurationCoverage;
   modelPolicy: ModelPolicyCoverage;
-  // The issues the factory saw ready but did not launch, and why.
+  // The issues whose admission or publication is held, and why.
   held: { issue: number; reason: string }[];
   // Active merge-delivery runs, distinct from pickup, retries and resumption.
   mergeRelaunches?: {
@@ -174,6 +174,7 @@ export function hostStatus(
     modelPolicy: ModelPolicyCoverage;
     pass?: PassHealth;
     ownerWaits?: OwnerWaits | null;
+    publicationHolds?: RepositoryStatus["held"];
   }[],
   decisions: Decision[],
   providers: ProviderStatus[] = [],
@@ -207,7 +208,15 @@ export function hostStatus(
     ...(imageStorage && { imageStorage }),
     ...(credentials && { credentials }),
     repositories: repositories.map(
-      ({ name, paused, configuration, modelPolicy, pass, ownerWaits }) => ({
+      ({
+        name,
+        paused,
+        configuration,
+        modelPolicy,
+        pass,
+        ownerWaits,
+        publicationHolds = [],
+      }) => ({
         repository: name,
         ...(paused === null
           ? { state: "running" as const }
@@ -234,11 +243,16 @@ export function hostStatus(
               : [],
           ),
         }),
-        held: decisions.flatMap((decision) =>
-          decision.kind === "skip" && decision.repository === name
-            ? [{ issue: decision.issue, reason: decision.reason }]
-            : [],
-        ),
+        held: [
+          ...publicationHolds,
+          ...decisions.flatMap((decision) =>
+            decision.kind === "skip" &&
+            decision.repository === name &&
+            !publicationHolds.some(({ issue }) => issue === decision.issue)
+              ? [{ issue: decision.issue, reason: decision.reason }]
+              : [],
+          ),
+        ],
         pass: pass ?? unknownPassHealth,
         ownerWaits: ownerWaits ?? null,
       }),

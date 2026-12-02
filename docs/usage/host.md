@@ -1311,6 +1311,20 @@ rate-limited refusal places the [quota hold](#github-quota-holds), and an
 unauthenticated or forbidden one fails the repository's platform reads for the
 pass.
 
+A retained triage publication waiting for the validator appears in
+`status.json` under the repository's `held` issues and in `unresolvedRuns`
+with phase `exited`. The wait starts when publication first encounters the
+hold and keeps that start across passes and restarts. If the publication
+still waits beyond the shared 60-minute bound, the host applies the configured
+owner state, posts one hold comment with the notice or reason and the required
+repair, and releases `factory:running`. The run comment shows that the issue
+is waiting for an answer, and ordinary owner waits include the issue.
+
+Repair the reason named in the hold comment. The host checks again on later
+passes and continues the same publication when its prerequisites are met. It
+resolves the hold comment and clears the owner state it applied. Repositories
+without an owner label keep the publication wait in its retained status.
+
 The result report retains terminal identities for the supported
 [`results` command](terminal-results.md). When triage publication stops after
 the validator selects another source, the report records a distinct `stop`
@@ -2439,7 +2453,7 @@ otherwise, followed by `coverage observation=<JSON>`.
 ### Health
 
 The `health` field in status JSON tells an orchestrating agent whether this
-host's passes are working in each repository, which runs are still claimed
+host's passes are working in each repository, which runs are still unresolved
 past their time limit, and which issues wait on the owner:
 
 ```text
@@ -2461,7 +2475,7 @@ health.repositories[]            one entry per repository the host configuration
     .label                       the configured owner label, such as "state:owner"
     .issues[]                    { number, title, url } for each open issue carrying it, by number
 health.overdueRuns               null while the observation is unavailable; otherwise every run
-                                 still claimed past its time limit, ordered by limitAt:
+                                 still unresolved past its time limit, ordered by limitAt:
   []                             { repository, issue, runKind, startedAt, limitAt, phase, resultPosted }
     .phase                       running | stopping | exited
 ```
@@ -2490,9 +2504,9 @@ health.overdueRuns               null while the observation is unavailable; othe
   `null` and fill from the first pass that records them.
 - **Owner waits.** The owner label is the one a version 3 configuration names
   for the `owner` label role; version 2 configurations and version 3
-  configurations without that role report `null`. The issues, titles and links
-  are those the pass's existing read of open issues returned, with no other
-  platform read; pull requests are not included.
+  configurations without that role report `null`. The pass uses its read of
+  open issues and reflects owner labels it writes while reconciling publication.
+  The list contains issues only.
 - **Run phase.** `running`: the agent was launched and has not exited, and no
   stop was requested. `stopping`: a stop was requested, for the time limit,
   the pause threshold or otherwise, and the agent has not exited. `exited`: the
@@ -2507,7 +2521,7 @@ health.overdueRuns               null while the observation is unavailable; othe
   is past its limit when `limitAt` is at or before the command's `observedAt`,
   and runs at the same limit order by repository, then issue. Runs come from
   the last-observed status file, so a run listed while the process is down is
-  still claimed as far as the host's records show. Health adds no timeout and
+  still unresolved as far as the host's records show. Health adds no timeout and
   changes no stop.
 
 Health is always `last-observed`, taken from the last pass's status file at
@@ -2690,7 +2704,7 @@ repository in the host configuration's order with its state, `running` or
 `paused` with the `cause` and `reason`, its `configuration` as the pass read
 it and its `modelPolicy` source, in the shapes [coverage](#coverage) reports,
 and the issues the pass held
-with their skip reasons. A paused entry's `cause` and `reason` describe the
+with their admission or publication reasons. A paused entry's `cause` and `reason` describe the
 pass's final pause reason, or the factory hold when the pass has no pause
 reason. Each entry also has the `pass` and `ownerWaits` facts in the shape
 [health](#health) reports. The file's `unresolvedRuns` lists every run the

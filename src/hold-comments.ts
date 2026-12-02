@@ -18,6 +18,28 @@ export type Hold = { key: HoldKey; reason: string };
 const markerLine = /^<!-- scriptorium:hold:([a-z0-9-]+) -->$/m;
 const holding = "The factory is holding this issue: ";
 const resolved = "Resolved: this reason no longer holds the issue.";
+const publication = "publication";
+
+// A retained publication manages its own hold, independently of admission.
+export async function reconcilePublicationHold(
+  tracker: IssueTracker,
+  issue: number,
+  reason?: string,
+): Promise<void> {
+  const comment = (await tracker.comments(issue)).find(
+    (comment) =>
+      comment.author?.bot === true &&
+      isHoldComment(comment.body) &&
+      markerLine.exec(comment.body)?.[1] === publication,
+  );
+  if (comment || reason !== undefined)
+    await upsert(
+      tracker,
+      issue,
+      comment,
+      holdComment(publication, reason?.replace(/\s*\n\s*/g, " ")),
+    );
+}
 
 export async function reconcileHolds(
   tracker: IssueTracker,
@@ -36,7 +58,7 @@ export async function reconcileHolds(
   for (const comment of observed) {
     if (comment.author?.bot !== true || !isHoldComment(comment.body)) continue;
     const match = markerLine.exec(comment.body);
-    if (!match) continue;
+    if (!match || match[1] === publication) continue;
     const key = match[1];
     const reason = pending.get(key);
     await upsert(tracker, issue, comment, holdComment(key, reason));

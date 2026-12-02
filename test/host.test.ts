@@ -13512,6 +13512,217 @@ test("an unevaluated notice selecting another source keeps the publication wait"
   );
 });
 
+for (const [condition, result, repair] of [
+  [
+    "an unevaluated notice",
+    { ...otherSource, evaluatedAt: null },
+    /matching notice.*restore automatic evaluation/,
+  ],
+  [
+    "a refusal",
+    { status: "needs-attention" },
+    /https:\/\/github\.com\/feedback.*needs-attention.*make the repair the linked notice lists/,
+  ],
+] as const)
+  test(`publication held on ${condition} becomes an owner stop past the bound and resumes the retained result`, async (t) => {
+    const { protocol, run } = await preparedNotice(t, result);
+    const holds = () =>
+      protocol.comments.filter(({ body }) =>
+        body.startsWith("<!-- scriptorium:hold:publication -->"),
+      );
+    await run.tick();
+    const evidence = protocol.comments.find(({ body }) =>
+      body.includes("## Agent Brief"),
+    )!;
+    const active = run.restart();
+    for (const time of ["12:59", "13:00"]) {
+      run.clock.now = new Date(`2026-10-09T${time}:00Z`);
+      await active.tick();
+      assert.ok(protocol.issue.labels.includes("factory:running"));
+      assert.ok(!protocol.issue.labels.includes("state:owner"));
+      assert.equal(holds().length, 0);
+    }
+    run.clock.now = new Date("2026-10-09T13:01:00Z");
+    await active.tick();
+    assert.ok(protocol.issue.labels.includes("state:owner"));
+    assert.ok(!protocol.issue.labels.includes("factory:running"));
+    assert.ok(!protocol.issue.labels.includes("state:ready"));
+    assert.equal(holds().length, 1);
+    assert.match(holds()[0].body, repair);
+    assert.match(publicationComment(protocol), /^### 👤 Waiting for an answer/);
+    assert.match(publicationComment(protocol), /"waits":"state:owner"/);
+    const status = run.status();
+    assert.equal(status.capacity.host.runKinds.triage, 0);
+    assert.equal(status.unresolvedRuns[0].phase, "exited");
+    assert.deepEqual(status.repositories[0].ownerWaits.issues, [
+      { number: 4, title: protocol.issue.title, url: protocol.issue.url },
+    ]);
+    assert.deepEqual(
+      healthOf(run).repositories[0].ownerWaits,
+      status.repositories[0].ownerWaits,
+    );
+    assert.match(
+      status.repositories[0].held.find(
+        ({ issue }: { issue: number }) => issue === 4,
+      ).reason,
+      repair,
+    );
+
+    const hold = structuredClone(holds()[0]);
+    const restarted = run.restart();
+    await restarted.tick();
+    assert.deepEqual(holds(), [hold]);
+    assert.equal(run.launched.length, 1);
+    // Settlement after the time limit must not turn the exited run into a timeout.
+    run.clock.now = new Date("2026-10-09T17:00:00Z");
+    protocol.controls.result = {};
+    await restarted.tick();
+    const record = recordOf(run.state, 4, 1);
+    assert.equal(record.settled, true);
+    assert.equal(record.ended.timedOut, false);
+    assert.equal(record.stopped, false);
+    assert.ok(protocol.issue.labels.includes("state:ready"));
+    assert.ok(!protocol.issue.labels.includes("state:owner"));
+    assert.ok(!protocol.issue.labels.includes("factory:running"));
+    assert.equal(holds().length, 1);
+    assert.equal(holds()[0].id, hold.id);
+    assert.match(holds()[0].body, /Resolved/);
+    assert.deepEqual(run.status().repositories[0].ownerWaits.issues, []);
+    assert.deepEqual(run.status().unresolvedRuns, []);
+    assert.deepEqual(
+      protocol.comments.filter(({ body }) => body.includes("## Agent Brief")),
+      [evidence],
+    );
+    assert.equal(run.launched.length, 1);
+  });
+
+test("body publication can request evaluation at the wait bound before the owner stop", async (t) => {
+  const protocol = contractFixture();
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: ["state:triage"] }] },
+    remotes: {
+      "acme/widgets": remote(t, {
+        ...kindsFiles,
+        ".scriptorium/config.json": JSON.stringify(contractConfiguration),
+      }),
+    },
+    wrapConnection: protocol.wrap,
+  });
+  await run.tick();
+  protocol.controls.missingResult = true;
+  run.launched[0].finish(undefined, undefined, {
+    outcome: "done",
+    state: "state:ready",
+    labels: ["type:enhancement", "model:claude-sonnet-5-5"],
+    body: bodyBrief,
+  });
+  await run.drain();
+  await run.tick();
+  const requests = () =>
+    protocol.writes.filter((write) => write === "dispatch").length;
+  assert.equal(requests(), 1);
+  run.clock.now = new Date("2026-10-09T13:00:00Z");
+  await run.tick();
+  assert.equal(requests(), 2);
+  assert.ok(protocol.issue.labels.includes("factory:running"));
+  assert.ok(!protocol.issue.labels.includes("state:owner"));
+
+  run.clock.now = new Date("2026-10-09T13:01:00Z");
+  await run.tick();
+  assert.ok(protocol.issue.labels.includes("state:owner"));
+  assert.ok(!protocol.issue.labels.includes("factory:running"));
+  protocol.controls.missingResult = false;
+  await run.restart().tick();
+  assert.ok(protocol.issue.labels.includes("state:ready"));
+  assert.ok(!protocol.issue.labels.includes("state:owner"));
+  assert.equal(protocol.writes.filter((write) => write === "body").length, 1);
+  assert.equal(
+    protocol.writes.filter((write) => write === "attestation").length,
+    1,
+  );
+  assert.equal(run.launched.length, 1);
+});
+
+test("body publication recovers when its owner stop superseded the earlier readiness request", async (t) => {
+  const protocol = contractFixture();
+  let holdApproval = true;
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: ["state:triage"] }] },
+    remotes: {
+      "acme/widgets": remote(t, {
+        ...kindsFiles,
+        ".scriptorium/config.json": JSON.stringify(contractConfiguration),
+      }),
+    },
+    wrapConnection(connection) {
+      const wrapped = protocol.wrap(connection);
+      const tracker = wrapped.issueTracker;
+      return {
+        ...wrapped,
+        issueTracker: {
+          ...tracker,
+          async comments(issue) {
+            const comments = await tracker.comments(issue);
+            if (!holdApproval) return comments;
+            return comments.map((comment) =>
+              comment.author?.login === "github-actions[bot]"
+                ? {
+                    ...comment,
+                    body: comment.body.replace(
+                      '"status":"approved"',
+                      '"status":"awaiting-review"',
+                    ),
+                  }
+                : comment,
+            );
+          },
+          async addLabels(issue, labels) {
+            await tracker.addLabels(issue, labels);
+            if (
+              labels.includes("state:owner") &&
+              protocol.issue.labels.includes("state:ready")
+            ) {
+              await tracker.removeLabel(issue, "state:ready");
+              protocol.changes.at(-1)!.actor = {
+                login: "github-actions[bot]",
+                bot: true,
+              };
+            }
+          },
+        },
+      };
+    },
+  });
+  await run.tick();
+  run.launched[0].finish(undefined, undefined, {
+    outcome: "done",
+    state: "state:ready",
+    labels: ["type:enhancement", "model:claude-sonnet-5-5"],
+    body: bodyBrief,
+  });
+  await run.drain();
+  await run.tick();
+  assert.ok(protocol.issue.labels.includes("state:ready"));
+  assert.ok(protocol.issue.labels.includes("factory:running"));
+  run.clock.now = new Date("2026-10-09T13:01:00Z");
+  await run.tick();
+  assert.ok(protocol.issue.labels.includes("state:owner"));
+  assert.ok(!protocol.issue.labels.includes("state:ready"));
+  assert.ok(!protocol.issue.labels.includes("factory:running"));
+
+  holdApproval = false;
+  const active = run.restart();
+  await active.tick();
+  assert.ok(protocol.issue.labels.includes("state:ready"));
+  await active.tick();
+  assert.ok(!protocol.issue.labels.includes("state:owner"));
+  assert.equal(
+    protocol.writes.filter((write) => write === "attestation").length,
+    1,
+  );
+  assert.equal(run.launched.length, 1);
+});
+
 for (const restart of [false, true])
   test(`a publication wait report preserves interrupted evidence recovery, restart: ${restart}`, async (t) => {
     const protocol = contractFixture();
@@ -13653,8 +13864,8 @@ for (const wait of ["protocol", "notice", "attention"] as const)
         triage: 0,
         review: 0,
       });
-      // Settlement delay must not turn an already exited run into a timeout.
-      run.clock.now = new Date("2026-10-09T17:00:00Z");
+      // Check capacity at the publication wait bound, before the owner stop.
+      run.clock.now = new Date("2026-10-09T13:00:00Z");
     }
     const eligible = run.github.find("acme/widgets", 7);
     eligible.labels = ["state:triage"];
@@ -13662,7 +13873,7 @@ for (const wait of ["protocol", "notice", "attention"] as const)
       event: "labeled",
       label: "state:triage",
       actor: "owner",
-      at: "2026-10-09T16:59:00Z",
+      at: "2026-10-09T12:59:00Z",
     });
     const admitted = await run.tick();
     assert.ok(
