@@ -74,10 +74,11 @@ function setup(configuration = contractConfiguration) {
   } as unknown as ConnectionWithLinkAdditions);
   fixture.evaluate();
   const platform = () => repositoryPlatform(connection, configuration);
+  const clock = { now: new Date("2026-10-09T00:00:00Z") };
   let checkpoint: Publication | undefined;
   const resume = (): PublicationProgress => ({
     state: structuredClone(checkpoint),
-    now: () => new Date("2026-10-09T00:00:00Z"),
+    now: () => clock.now,
     save(state) {
       checkpoint = structuredClone(state);
     },
@@ -85,6 +86,7 @@ function setup(configuration = contractConfiguration) {
   return {
     fixture,
     connection,
+    clock,
     platform,
     resume,
     get checkpoint() {
@@ -92,6 +94,8 @@ function setup(configuration = contractConfiguration) {
     },
   };
 }
+const dispatches = ({ fixture }: ReturnType<typeof setup>) =>
+  fixture.writes.filter((write) => write === "dispatch").length;
 
 test("notice-free prepared intake publishes evidence before waiting for evaluation", async () => {
   const { decideIssueContract } = await import(
@@ -125,9 +129,33 @@ test("notice-free prepared intake publishes evidence before waiting for evaluati
       .filter((line) => line.startsWith("<!-- ")),
     [canonLine, '<!-- scriptorium:run {"run":"triage-7","outcome":"done"} -->'],
   );
+  assert.equal(dispatches(s), 1);
   assert.equal(s.fixture.issue.labels.includes("state:ready"), false);
   assert.equal(await s.platform().postResult(4, post(), s.resume()), null);
   assert.equal(s.fixture.comments.length, 1);
+  assert.equal(dispatches(s), 1);
+});
+
+test("an interrupted evaluation response does not repeat either prepared request", async () => {
+  const s = setup();
+  s.fixture.controls.mode = "prepared";
+  s.fixture.controls.evaluation = false;
+  s.fixture.controls.missingResult = true;
+  const request = s.connection.access.request;
+  s.connection.access.request = async (input) => {
+    const response = await request(input);
+    if (input.path.endsWith("/dispatches"))
+      throw new Error("lost dispatch response");
+    return response;
+  };
+  const publish = () => s.platform().postResult(4, post(), s.resume());
+  await assert.rejects(publish(), /lost dispatch response/);
+  assert.equal(await publish(), null);
+  s.clock.now = new Date(s.clock.now.getTime() + 60 * 60_000);
+  await assert.rejects(publish(), /lost dispatch response/);
+  assert.equal(await publish(), null);
+  assert.equal(dispatches(s), 2);
+  assert.equal(s.fixture.issue.labels.includes("state:ready"), false);
 });
 
 for (const disclosure of [undefined, "Triage by the factory"]) {
@@ -1281,19 +1309,103 @@ test("an acceptance attests the reviewed revision, then applies readiness once a
   );
 });
 
-test("a notice evaluated before the attestation keeps the acceptance waiting", async () => {
+for (const [arrival, minutes] of [
+  ["before", 59],
+  ["at", 60],
+] as const)
+  test(`direct publication resumes when a notice arrives ${arrival} the wait bound`, async () => {
+    const s = direct();
+    const publish = () => s.platform().postResult(4, s.accept(), s.resume());
+    s.fixture.controls.evaluation = false;
+    assert.equal(await publish(), null);
+    assert.equal(dispatches(s), 1);
+    assert.equal(await publish(), null);
+    assert.equal(dispatches(s), 1);
+    assert.equal(attestations(s).length, 1);
+    assert.equal(readyEvents(s).length, 0);
+
+    s.clock.now = new Date(s.clock.now.getTime() + minutes * 60_000);
+    s.fixture.controls.evaluation = true;
+    s.fixture.evaluate();
+    assert.ok(await publish());
+    assert.equal(dispatches(s), 1);
+    assert.equal(attestations(s).length, 1);
+    assert.equal(readyEvents(s).length, 1);
+  });
+
+for (const stage of ["before", "after"] as const)
+  test(`a stale v5 verdict ${stage} the attestation requests bounded evaluation`, async () => {
+    const s = direct();
+    const publish = () => s.platform().postResult(4, s.accept(), s.resume());
+    s.fixture.controls.evaluation = false;
+    const startedAt = s.clock.now.getTime();
+    if (stage === "after") {
+      assert.equal(await publish(), null);
+      assert.equal(dispatches(s), 1);
+      assert.equal(attestations(s).length, 1);
+    }
+
+    const stale = v5.examples.find(
+      ({ name }) => name === "freshness mismatch before reevaluation",
+    )!;
+    s.fixture.comments.push({
+      id: 100_000,
+      nodeId: "STALE_FEEDBACK",
+      author: { login: contractConfiguration.contractResult.author, bot: true },
+      body: `<!-- repo-canon:issue-contract-feedback -->\n${stale.line}`,
+      createdAt: "2026-10-08T02:00:00Z",
+      updatedAt: "2026-10-08T02:00:00Z",
+      url: "https://github.com/acme/widgets/issues/4#issuecomment-100000",
+    });
+    assert.equal(await publish(), null);
+    assert.equal(dispatches(s), 1);
+    assert.equal(attestations(s).length, stage === "after" ? 1 : 0);
+
+    s.clock.now = new Date(startedAt + 59 * 60_000);
+    assert.equal(await publish(), null);
+    assert.equal(dispatches(s), 1);
+    s.clock.now = new Date(startedAt + 60 * 60_000);
+    assert.equal(await publish(), null);
+    assert.equal(dispatches(s), 2);
+    assert.equal(await publish(), null);
+    assert.equal(dispatches(s), 2);
+    assert.equal(readyEvents(s).length, 0);
+  });
+
+test("an upgraded validator can recover a retained acceptance from the bounded runner request", async () => {
   const s = direct();
-  s.fixture.controls.evaluation = false;
-  assert.equal(await s.platform().postResult(4, s.accept(), s.resume()), null);
-  assert.equal(attestations(s).length, 1);
-  assert.equal(await s.platform().postResult(4, s.accept(), s.resume()), null);
-  assert.equal(attestations(s).length, 1);
-  assert.equal(s.fixture.issue.labels.includes("state:ready"), false);
-  s.fixture.controls.evaluation = true;
-  s.fixture.evaluate();
-  assert.ok(await s.platform().postResult(4, s.accept(), s.resume()));
-  assert.equal(attestations(s).length, 1);
+  s.fixture.controls.reviewAttestations = false;
+  const requests: number[] = [];
+  const publish = () =>
+    s.platform().postResult(4, s.accept(), {
+      ...s.resume(),
+      evaluate(issue) {
+        requests.push(issue);
+        s.fixture.evaluate({
+          kind: "edited",
+          actor: { login: "factory[bot]" },
+        });
+      },
+    });
+  const start = s.clock.now.getTime();
+  const staleNotice = /names no review attestation/;
+  await assert.rejects(publish(), staleNotice);
+  assert.deepEqual(requests, [4]);
+  s.fixture.controls.reviewAttestations = true;
+  s.clock.now = new Date(start + 60 * 60_000 - 1);
+  await assert.rejects(publish(), staleNotice);
+  assert.deepEqual(requests, [4]);
+  assert.equal(readyEvents(s).length, 0);
+  s.clock.now = new Date(start + 60 * 60_000);
+  await assert.rejects(publish(), staleNotice);
+  assert.deepEqual(requests, [4, 4]);
+  s.clock.now = new Date(start + 60 * 60_000 + 1);
+  assert.ok(await publish());
+  assert.ok(await publish());
+  assert.deepEqual(requests, [4, 4]);
   assert.equal(readyEvents(s).length, 1);
+  assert.equal(attestations(s).length, 1);
+  assert.equal(dispatches(s), 0);
 });
 
 test("a notice naming another revision after the attestation stops in the triage state without readiness", async () => {
@@ -1406,7 +1518,7 @@ test("a runner host's evaluation requests replace the workflow dispatch, on retr
     link = await s.platform().postResult(4, post(), progress());
   assert.match(link!, /github.com/);
   await s.platform().postResult(4, post(), progress());
-  assert.equal(s.fixture.writes.includes("dispatch"), false);
+  assert.equal(dispatches(s), 0);
   assert.ok(requested.length >= 2);
   assert.ok(requested.every((issue) => issue === 4));
 });

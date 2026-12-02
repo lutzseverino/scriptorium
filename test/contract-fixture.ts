@@ -128,6 +128,7 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
     // Evaluate a direct contract with Repo Canon's installed validator, on
     // writes only, as its workflow runs on issue events.
     direct: false,
+    reviewAttestations: true,
     seams: false,
     format: undefined as string | undefined,
     mode: "body",
@@ -178,14 +179,20 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
         user: { login: issue.author!.login },
         created_at: issue.createdAt,
       },
-      comments: [...comments, ...(f ? [f] : [])].map((c) => ({
-        id: c.id,
-        node_id: c.nodeId,
-        user: { login: c.author?.login },
-        body: c.body,
-        created_at: c.createdAt,
-        updated_at: c.updatedAt,
-      })),
+      comments: [...comments, ...(f ? [f] : [])]
+        .filter(
+          (c) =>
+            controls.reviewAttestations ||
+            !c.body.includes("<!-- repo-canon:review-attestation "),
+        )
+        .map((c) => ({
+          id: c.id,
+          node_id: c.nodeId,
+          user: { login: c.author?.login },
+          body: c.body,
+          created_at: c.createdAt,
+          updated_at: c.updatedAt,
+        })),
       issueEvents: changes.map((c) => ({
         id: c.id,
         event: c.action === "added" ? "labeled" : "unlabeled",
