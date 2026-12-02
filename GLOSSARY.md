@@ -143,8 +143,9 @@ package. Short form "platform".
 _Avoid_: Forge
 
 **Never-authorize account**:
-An account the host configuration names for a hosting platform whose
-readiness never counts, whatever its role there. Required on a platform that
+An account the host configuration excludes from pre-v5 readiness, trigger
+authorization, parent link authorization and trusted findings. V5 readiness
+follows the validator’s grant. The list is required on a platform that
 doesn't mark bots.
 _Avoid_: Bot list, denylist
 

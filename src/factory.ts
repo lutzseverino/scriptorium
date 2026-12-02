@@ -45,6 +45,7 @@ import {
   type Actor,
   type Policy,
   type Readiness,
+  type LabelApplication,
   type ReadinessHold,
   type ParentRepositories,
 } from "./readiness.ts";
@@ -68,9 +69,9 @@ export type Issue = {
   ready: Readiness | null;
   // The latest application of the triage label while the issue carries it,
   // or null or absent when it doesn't or no event applying it was found.
-  triage?: Readiness | null;
+  triage?: LabelApplication | null;
   author?: Actor;
-  reporter?: Readiness | null;
+  reporter?: LabelApplication | null;
   authorReply?: string | null;
   filingRun?: string | null;
   filedByTrustedRun?: boolean;
@@ -95,6 +96,7 @@ export type Issue = {
   // With no ready event, only a verified approval's bounded wait/hold is
   // projected here; otherwise readiness uses its ordinary missing-event refusal.
   contractHold: ReadinessHold | null;
+  grantVerdict?: true;
   // Its parent, or null when it has none.
   nativeParent: IssueId | null;
   // The platform's state of that parent, without another repository read.
@@ -1088,7 +1090,10 @@ function continuationExclusions(
     const answered = next.kind === "review" && next.claim;
     const reason = exclusionReason(
       answered
-        ? issue.labels.filter((label) => !stopLabels(labels).includes(label))
+        ? issue.labels.filter(
+            (label) =>
+              label === labels.wontfix || !stopLabels(labels).includes(label),
+          )
         : issue.labels,
       labels,
       "merge",

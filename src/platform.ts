@@ -39,11 +39,16 @@ import {
 import type { PullRequestState } from "./run-ending.ts";
 import {
   contractResultHold,
+  latestGrantVerdict,
   missingReadinessHold,
   triageBacked,
   type ContractReadinessFacts,
   bodyContractFacts,
 } from "./contract-result.ts";
+import {
+  grantObservation,
+  grantVerdictReadiness,
+} from "./contract-result-v5.ts";
 import {
   claimLabels,
   configured,
@@ -225,7 +230,7 @@ export function repositoryPlatform(
   // whether the factory's triage result backs the brief it approved, with the
   // comments when they could be read.
   async function readContractResult(
-    number: number,
+    issue: Parameters<typeof grantObservation>[1],
     facts: Omit<ContractReadinessFacts, "comments" | "latestDeletion">,
     now: Date,
   ): Promise<{
@@ -233,9 +238,43 @@ export function repositoryPlatform(
     triage: boolean;
     missingReady?: boolean;
     comments?: Comment[];
+    grantVerdict?: true;
+    readyAt?: string;
   }> {
+    const { number } = issue;
+    let grantVerdict: true | undefined;
     try {
       let comments = await issueTracker.comments(number);
+      const posted = latestGrantVerdict(comments, configuration);
+      if (posted) {
+        grantVerdict = true;
+        const verdict = posted.verdict;
+        const hold = verdict
+          ? grantVerdictReadiness(
+              verdict,
+              issue,
+              facts.labelChanges,
+              await grantObservation(
+                connection,
+                issue,
+                comments,
+                facts.labelChanges,
+                configuration.contractResult.author,
+              ),
+              labels,
+            )
+          : {
+              reason:
+                "is refused: the configured validator's latest v5 verdict is malformed",
+              waiting: false,
+            };
+        return {
+          grantVerdict,
+          ...("at" in hold ? { hold: null, readyAt: hold.at } : { hold }),
+          triage: false,
+          comments,
+        };
+      }
       const latestDeletion =
         connection.repository.platform === "github"
           ? await latestCommentDeletion(number)
@@ -277,12 +316,14 @@ export function repositoryPlatform(
       )
         throw error;
       return {
-        hold: facts.ready
-          ? {
-              reason: `waits: the issue-contract validator's result or trusted history/mode could not be read this pass; restore access and retry${error instanceof ContractPublicationHold ? `: ${error.message}` : ""}`,
-              waiting: true,
-            }
-          : null,
+        grantVerdict,
+        hold:
+          grantVerdict || facts.ready
+            ? {
+                reason: `waits: the issue-contract validator's result or trusted history/mode could not be read this pass; restore access and retry${error instanceof ContractPublicationHold ? `: ${error.message}` : ""}`,
+                waiting: true,
+              }
+            : null,
         triage: false,
       };
     }
@@ -761,7 +802,26 @@ export function repositoryPlatform(
                 change.action === "added" && change.label === labels.carried,
             )
           : undefined;
-        const author = triggers ? await actor(issue.author) : undefined;
+        const contract = issue.labels.includes(labels.ready)
+          ? await readContractResult(
+              issue,
+              {
+                ready: ready ?? null,
+                labelChanges: changes,
+                bodyEditTime: capabilities.bodyEditTime
+                  ? issue.bodyEditTime
+                  : undefined,
+              },
+              now,
+            )
+          : null;
+        // An older application cannot authorize while the approved re-add is
+        // missing. Its actor and parent timings do not describe that event.
+        if (contract?.missingReady) ready = undefined;
+        const author =
+          triggers && !contract?.grantVerdict
+            ? await actor(issue.author)
+            : undefined;
         const replies = reporter
           ? await issueTracker.comments(issue.number)
           : [];
@@ -779,23 +839,10 @@ export function repositoryPlatform(
             .map((comment) => comment.createdAt)
             .sort()
             .at(-1) ?? null;
-        const contract = issue.labels.includes(labels.ready)
-          ? await readContractResult(
-              issue.number,
-              {
-                ready: ready ?? null,
-                labelChanges: changes,
-                bodyEditTime: capabilities.bodyEditTime
-                  ? issue.bodyEditTime
-                  : undefined,
-              },
-              now,
-            )
-          : null;
-        // An older application cannot authorize while the approved re-add is
-        // missing. Its actor and parent timings do not describe that event.
-        if (contract?.missingReady) ready = undefined;
-        const readyActor = ready && (await actor(ready.actor));
+        const readyActor =
+          ready && !contract?.grantVerdict
+            ? await actor(ready.actor)
+            : undefined;
         issues.push({
           number: issue.number,
           title: issue.title,
@@ -804,7 +851,10 @@ export function repositoryPlatform(
           ...(carried && { carriedAt: carried.time }),
           ...(author && { author, filingRun: filingRun(issue) }),
           ...(reporter && {
-            reporter: { at: reporter.time, actor: await actor(reporter.actor) },
+            reporter: {
+              at: reporter.time,
+              actor: await actor(reporter.actor),
+            },
             authorReply,
           }),
           labels: issue.labels,
@@ -813,13 +863,16 @@ export function repositoryPlatform(
             issue.labels,
             contract?.comments ?? (reporter ? replies : undefined),
           )),
-          ready: ready
-            ? {
-                at: ready.time,
-                actor: readyActor!,
-                ...(contract?.triage && { triage: true as const }),
-              }
-            : null,
+          ...(contract?.grantVerdict && { grantVerdict: true as const }),
+          ready: contract?.readyAt
+            ? { at: contract.readyAt, verdict: true }
+            : ready && readyActor
+              ? {
+                  at: ready.time,
+                  actor: readyActor,
+                  ...(contract?.triage && { triage: true as const }),
+                }
+              : null,
           ...(triage && {
             triage: { at: triage.time, actor: await actor(triage.actor) },
           }),
@@ -834,7 +887,7 @@ export function repositoryPlatform(
               ? { ticket: null, at: issue.linkTime }
               : null,
           linkAdditions:
-            ready &&
+            (contract?.readyAt || (ready && !contract?.grantVerdict)) &&
             issue.subIssues.length > 0 &&
             capabilities.subIssueLinkAdditions
               ? await Promise.all(

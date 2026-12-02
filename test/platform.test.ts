@@ -9,7 +9,9 @@ import {
   type Comment,
 } from "@lutzseverino/postern";
 import { relationshipSections, repositoryPlatform } from "../src/platform.ts";
-import { readinessExclusion } from "../src/readiness.ts";
+import { closes, readinessExclusion } from "../src/readiness.ts";
+import { grantVerdictReadiness } from "../src/contract-result-v5.ts";
+import v5 from "./fixtures/issue-contract-v5.json" with { type: "json" };
 import {
   briefComment,
   contractResult,
@@ -277,6 +279,283 @@ const policy = {
 
 const held = async (...args: Parameters<typeof resultIssues>) =>
   (await resultIssues(...args))[0].contractHold;
+
+const grantLabels = {
+  ...labels,
+  ready: "state:ready",
+  triage: "state:triage",
+  reporter: "state:reporter",
+  owner: "state:owner",
+  grill: "state:grill",
+  carried: "state:carried",
+  wontfix: "wontfix",
+};
+
+function v5Platform(
+  example: (typeof v5.examples)[number],
+  options: {
+    line?: string;
+    parent?: boolean;
+    linkActor?: string;
+    author?: string;
+  } = {},
+) {
+  const { facts, latestReadyApplication } = example.live;
+  const verdict = JSON.parse(
+    example.line.slice(`<!-- ${contractResult.marker} `.length, -4),
+  );
+  const application = verdict.grant.application;
+  const node = issueNode(1, {
+    id: facts.issue,
+    body: facts.body,
+    lastEditedAt: facts.bodyEdit.editedAt,
+    labels: page(facts.labels.map((name) => ({ name }))),
+    ...(options.parent && {
+      subIssues: page([reference("acme/widgets", 2, "CLOSED")]),
+    }),
+  });
+  const reply = (data: unknown): Answer => ({ status: 200, data });
+  const commentNodes = facts.comments.map((comment) => ({
+    id: Number(comment.id),
+    node_id: comment.edit.id.startsWith("created:")
+      ? comment.edit.id.slice("created:".length)
+      : `COMMENT_${comment.id}`,
+    html_url: `https://github.com/acme/widgets/issues/1#issuecomment-${comment.id}`,
+    user: user(comment.author),
+    body: comment.body,
+    created_at: comment.editedAt,
+    updated_at: comment.editedAt,
+  }));
+  return github((request, body) => {
+    if (request === "PosternIssues")
+      return reply({
+        data: {
+          repository: { issues: page([node]) },
+        },
+      });
+    if (request === "FactoryCommentDeletions")
+      return reply({
+        data: {
+          repository: { issue: { timelineItems: { nodes: [] } } },
+        },
+      });
+    if (request === "PosternSubIssueLinkAdditions")
+      return reply({
+        data: {
+          repository: {
+            issue: {
+              timelineItems: page(
+                options.linkActor
+                  ? [
+                      {
+                        createdAt: "2026-11-26T19:31:00Z",
+                        actor: { __typename: "User", login: options.linkActor },
+                        subIssue: reference("acme/widgets", 2),
+                      },
+                    ]
+                  : [],
+              ),
+            },
+          },
+        },
+      });
+    if (request.endsWith("/permission") && options.linkActor)
+      return reply({ permission: "write", role_name: "write" });
+    if (request.endsWith("/events"))
+      return reply(
+        latestReadyApplication
+          ? [
+              labeled(
+                Number(latestReadyApplication),
+                user(application?.actor ?? "maintainer"),
+                application?.at ?? "2026-11-26T19:30:00Z",
+                grantLabels.ready,
+              ),
+            ]
+          : [],
+      );
+    if (request.endsWith("/comments"))
+      return reply([
+        ...commentNodes,
+        {
+          id: 9000,
+          node_id: "VERDICT",
+          html_url:
+            "https://github.com/acme/widgets/issues/1#issuecomment-9000",
+          user: { login: options.author ?? contractResult.author, type: "Bot" },
+          body: `<!-- repo-canon:issue-contract-feedback -->\n${options.line ?? example.line}`,
+          created_at: "2026-11-26T20:01:00Z",
+          updated_at: "2026-11-26T20:01:00Z",
+        },
+      ]);
+    if (request === "ContractSourceEdits") {
+      const pairs = [
+        [facts.issue, facts.bodyEdit] as const,
+        ...facts.comments.map(
+          (comment, index) =>
+            [commentNodes[index].node_id, comment.edit] as const,
+        ),
+      ];
+      return reply({
+        data: {
+          nodes: body.variables.ids.map((id: string) => {
+            const edit = pairs.find(([nodeId]) => id === nodeId)?.[1];
+            assert.ok(edit, `edit facts for ${id}`);
+            return {
+              id,
+              lastEditedAt: edit.editedAt,
+              userContentEdits: { nodes: edit.editedAt ? [edit] : [] },
+            };
+          }),
+        },
+      });
+    }
+  });
+}
+
+test("v5 verdicts follow the published grant, latest application and live source observations", async (t) => {
+  for (const example of v5.examples)
+    await t.test(example.name, async () => {
+      const { connection, requests } = v5Platform(example);
+      const [issue] = await repositoryPlatform(connection, {
+        labels: grantLabels,
+        contractResult,
+      }).readIssues();
+      const policy = {
+        ready: grantLabels.ready,
+        authorizedRoles: [],
+        neverAuthorize: ["maintainer"],
+      };
+      const ready =
+        issue.labels.includes(policy.ready) &&
+        readinessExclusion(issue, [issue], policy) === null;
+      assert.equal(
+        ready,
+        example.live.expectedReady,
+        issue.contractHold?.reason,
+      );
+      if (issue.labels.includes(policy.ready))
+        assert.equal(
+          requests.some((call) => call.endsWith("/permission")),
+          false,
+        );
+    });
+});
+
+test("v5 requires the configured verdict author and the full schema", async () => {
+  const example = v5.examples[0];
+  const untrusted = v5Platform(example, { author: "untrusted[bot]" });
+  const result = JSON.parse(
+    example.line.slice(`<!-- ${contractResult.marker} `.length, -4),
+  );
+  result.grant.endedBy = {
+    kind: "source-changed",
+    id: "SOURCE_CHANGE",
+    at: "2026-11-26T19:55:00Z",
+  };
+  const malformed = v5Platform(example, {
+    line: `<!-- ${contractResult.marker} ${JSON.stringify(result)} -->`,
+  });
+  const config = { labels: grantLabels, contractResult };
+  const [untrustedIssue] = await repositoryPlatform(
+    untrusted.connection,
+    config,
+  ).readIssues();
+  const [malformedIssue] = await repositoryPlatform(
+    malformed.connection,
+    config,
+  ).readIssues();
+  assert.match(
+    untrustedIssue.contractHold!.reason,
+    /no contract result from @github-actions/,
+  );
+  assert.match(
+    malformedIssue.contractHold!.reason,
+    /latest v5 verdict is malformed/,
+  );
+});
+
+test("an ended v5 grant waits for an unseen ready application and holds visibly otherwise", () => {
+  const example = v5.examples.find(({ name }) => name === "withdrawn grant")!;
+  const verdict = JSON.parse(
+    example.line.slice(`<!-- ${contractResult.marker} `.length, -4),
+  );
+  const readiness = (observedEventId: string, ready = grantLabels.ready) =>
+    grantVerdictReadiness(
+      verdict,
+      { labels: [ready] } as Parameters<typeof grantVerdictReadiness>[1],
+      [],
+      { facts: { observedEventId } } as Parameters<
+        typeof grantVerdictReadiness
+      >[3],
+      { ...grantLabels, ready },
+    );
+  assert.deepEqual(readiness(verdict.evaluation.observedEventId), {
+    reason: `is held: the validator's readiness grant is withdrawn; obtain a current grant for ${grantLabels.ready}`,
+    waiting: false,
+  });
+  assert.deepEqual(readiness("103"), {
+    reason:
+      "waits: the v5 verdict predates the latest ready application; automatic evaluation must refresh its decision",
+    waiting: true,
+  });
+  assert.deepEqual(readiness("103", "ready-for-agent"), {
+    reason:
+      "is held: v5 grant verdicts name state:ready; map labels.ready to it",
+    waiting: false,
+  });
+});
+
+test("v5 keeps parent links as a separate gate and requires readiness for closure", async () => {
+  const example = v5.examples[0];
+  const { connection, requests } = v5Platform(example, {
+    parent: true,
+    linkActor: "linker",
+  });
+  const config = { labels: grantLabels, contractResult };
+  const [parent] = await repositoryPlatform(connection, config).readIssues();
+  const policy = {
+    ready: grantLabels.ready,
+    authorizedRoles: ["admin"],
+    neverAuthorize: ["maintainer"],
+  };
+  assert.equal(closes(parent, policy), true);
+  assert.equal(closes({ ...parent, labels: [] }, policy), false);
+  const child = {
+    ...parent,
+    number: 2,
+    subIssues: [],
+    nativeParent: parent.number,
+  };
+  assert.match(
+    readinessExclusion(child, [parent, child], policy)!.reason,
+    /ticket #2 was linked by @linker, whose repository role write is not authorized/,
+  );
+  assert.equal(
+    readinessExclusion(child, [parent, child], {
+      ...policy,
+      authorizedRoles: ["write"],
+    }),
+    null,
+  );
+  assert.deepEqual(
+    requests.filter((call) => call.endsWith("/permission")),
+    ["GET /repos/acme/widgets/collaborators/linker/permission"],
+  );
+});
+
+test("observed stops are informational and the host applies only its configured roles", async () => {
+  const example = v5.examples.find(
+    ({ name }) => name === "kept grant beside wontfix",
+  )!;
+  const { connection } = v5Platform(example);
+  const [issue] = await repositoryPlatform(connection, {
+    labels: { ...grantLabels, wontfix: undefined },
+    contractResult,
+  }).readIssues();
+  assert.deepEqual(issue.labels, example.live.facts.labels);
+  assert.equal(issue.contractHold, null);
+});
 
 const later = "2026-10-06T00:00:00Z";
 const refused = (reason: RegExp) => ({ reason, waiting: false });
@@ -606,11 +885,11 @@ test("an unknown format version or an unreadable result holds with a hold commen
         reviewEventId: "42",
         sourceInvalidation: null,
       },
-      /^is refused: the latest contract result from @github-actions\[bot\] has no format version, and this factory reads only repo-canon\/issue-contract-state\/v1, repo-canon\/issue-contract-state\/v2, repo-canon\/issue-contract-state\/v3 and repo-canon\/issue-contract-state\/v4; update the factory or the repository's issue-contract validator so they share a result format$/,
+      /^is refused: the latest contract result from @github-actions\[bot\] has no format version, and this factory reads only repo-canon\/issue-contract-state\/v1, repo-canon\/issue-contract-state\/v2, repo-canon\/issue-contract-state\/v3, repo-canon\/issue-contract-state\/v4 and repo-canon\/issue-contract-state\/v5; update the factory or the repository's issue-contract validator so they share a result format$/,
     ],
     [
-      resultState({ format: "repo-canon/issue-contract-state/v5" }),
-      /has format repo-canon\/issue-contract-state\/v5, and this factory reads only repo-canon\/issue-contract-state\/v1/,
+      resultState({ format: "repo-canon/issue-contract-state/v6" }),
+      /has format repo-canon\/issue-contract-state\/v6, and this factory reads only repo-canon\/issue-contract-state\/v1/,
     ],
     ['{"format":', /result from @github-actions\[bot\] is unreadable/],
     ["null", /is unreadable/],

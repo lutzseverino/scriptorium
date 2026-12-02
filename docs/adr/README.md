@@ -30,6 +30,7 @@ This directory records consequential decisions local to the factory.
   the factory checks the issue-contract validator's versioned result against
   platform facts and no longer interprets Agent Briefs itself. Its rejection
   of importing a shared Repo Canon module is superseded by ADR 0011.
+  ADR 0018 supersedes host-role narrowing for v5 readiness.
 - [Split work into run kinds handed off by the host](0008-split-work-into-run-kinds-handed-off-by-the-host.md):
   triage, implement and review run kinds, each optional, hand off through
   labels and artifacts, and the host posts every run's result.
@@ -65,3 +66,5 @@ This directory records consequential decisions local to the factory.
 - [Consolidate factory pass records](0017-consolidate-factory-pass-records.md):
   a compatible staffed route keeps ordinary records in one run comment,
   preserves authenticated evidence and journals action requests.
+- [Read Repo Canon’s v5 grant verdict](0018-read-repo-canons-v5-grant-verdict.md):
+  the validator judges grant authority and the host checks live facts and execution gates.

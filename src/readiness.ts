@@ -18,7 +18,9 @@ export type Actor =
 // The latest event that applied an issue's ready label. `triage` marks one
 // the factory's triage run applied, backed by its result for the brief the
 // validator approved, which counts without a role.
-export type Readiness = { at: string; actor: Actor; triage?: true };
+export type LabelApplication = { at: string; actor: Actor; triage?: true };
+export type Readiness =
+  LabelApplication | { at: string; verdict: true; triage?: never };
 
 // The repository's ready label, and its platform's role names and accounts
 // the host configuration authorizes and never authorizes.
@@ -161,6 +163,7 @@ function refusal(issue: Issue, policy: Policy, on = ""): ReadinessHold | null {
         waiting: false,
       }
     );
+  if ("verdict" in issue.ready) return issue.contractHold;
   const { at, actor, triage } = issue.ready;
   const refused =
     !triage &&

@@ -4,6 +4,8 @@ Status: its rejection of importing a shared Repo Canon module is superseded by
 [ADR 0011](0011-own-the-formats-the-factory-reads.md), which imports the
 issue-contract module Repo Canon installs; reading the validator's posted
 result instead of interpreting contracts stands.
+[ADR 0018](0018-read-repo-canons-v5-grant-verdict.md) supersedes the
+host-role-narrowing consequence for v5 readiness.
 
 The factory no longer interprets implementation contracts. It reads the
 decision that the repository's issue-contract validator posts on the issue, a

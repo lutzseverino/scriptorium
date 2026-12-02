@@ -241,7 +241,11 @@ and the [public v2 protocol](https://github.com/lutzseverino/repo-canon/blob/944
 v3 Seams exemption and v4 factory review wrappers are validated through Repo
 Canon's installed `issueContractResult` reader and its `seamsResultFormat` and
 `reviewResultFormat` constants, then read under their v1 or v2 base's unchanged
-checks. Exemption history grants no readiness. `src/review-attestation.ts`
+checks. Exemption history grants no readiness. The v5 reader checks the
+grant and its factual associations against live issue, label and exact edit
+identities. Platform tests run the literal examples from the pinned v5
+protocol through Postern. [ADR 0018](../adr/0018-read-repo-canons-v5-grant-verdict.md)
+records the provenance of the schema and examples. `src/review-attestation.ts`
 alone imports Repo Canon's installed `scripts/issue-contract-sources.mjs` to
 build the factory review attestation. The contract fixture's `direct` control
 evaluates a direct ticket with Repo Canon's installed validator on each write,
@@ -257,8 +261,8 @@ Sandcastle and Postern runtime dependencies and imports no other external
 module except Repo Canon's installed result reader and review attestation. It also verifies that the
 platform projection and decision modules read no issue body. The factory
 parses no contract Markdown. The validator's result is comment content, read through
-Postern; readiness authorization stays in the factory and contract decisions
-are the validator's. `src/run-comment.ts` alone reads the factory's own
+Postern. The validator owns v5 grant authority, and the factory applies live
+stops, parent gates and its pre-v5 authorization rules. `src/run-comment.ts` alone reads the factory's own
 comments back, by their marker lines.
 The token tests drive the cache with a fake token command and clock, and pin
 each run kind's permission set. The host tests' token command mints a narrowed

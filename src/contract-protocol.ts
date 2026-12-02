@@ -317,42 +317,61 @@ export function contractObservation(
   readyLabel = "state:ready",
 ): string {
   const observed = changes.findLast(
-    (c) =>
-      (c.label === readyLabel ||
-        (readyLabel === "ready-for-agent" && c.label === "ready-for-human")) &&
-      !(c.action === "removed" && c.actor?.login === "github-actions[bot]"),
+    (change) =>
+      (change.label === readyLabel ||
+        (readyLabel === "ready-for-agent" &&
+          change.label === "ready-for-human")) &&
+      !(
+        change.action === "removed" &&
+        change.actor?.login === "github-actions[bot]"
+      ),
   );
   return digest(
-    JSON.stringify({
-      issue: issue.nodeId,
-      body: issue.body,
-      bodyEdit: edits[issue.nodeId!] ?? null,
-      labels: [...issue.labels].sort(),
-      comments: observationComments(comments)
-        .map((c) => ({
-          id: String(c.id),
-          body: c.body,
-          author: c.author?.login,
-          editedAt: c.updatedAt ?? null,
-          edit: edits[c.nodeId!] ?? null,
-        }))
-        .sort((a, b) =>
-          BigInt(a.id) < BigInt(b.id)
-            ? -1
-            : BigInt(a.id) > BigInt(b.id)
-              ? 1
-              : 0,
-        ),
-      observedEventId: observed ? String(observed.id) : null,
-    }),
+    JSON.stringify(
+      contractObservationFacts(
+        issue,
+        observationComments(comments),
+        edits,
+        observed ? String(observed.id) : null,
+      ),
+    ),
   );
 }
-export const observationComments = (comments: Comment[]) =>
+
+// Canon serializes these facts in this order in both observation protocols.
+export function contractObservationFacts(
+  issue: Issue,
+  comments: Comment[],
+  edits: Record<string, Edit>,
+  observedEventId: string | null,
+) {
+  return {
+    issue: issue.nodeId,
+    body: issue.body,
+    bodyEdit: edits[issue.nodeId!] ?? null,
+    labels: [...issue.labels].sort(),
+    comments: comments
+      .map((comment) => ({
+        id: String(comment.id),
+        body: comment.body,
+        author: comment.author?.login,
+        editedAt: comment.updatedAt ?? null,
+        edit: edits[comment.nodeId!] ?? null,
+      }))
+      .sort((a, b) =>
+        BigInt(a.id) < BigInt(b.id) ? -1 : BigInt(a.id) > BigInt(b.id) ? 1 : 0,
+      ),
+    observedEventId,
+  };
+}
+export const observationComments = (comments: Comment[], author?: string) =>
   comments.filter(
-    (c) =>
+    (comment) =>
       !(
-        c.author?.login === "github-actions[bot]" &&
-        c.body.includes("<!-- repo-canon:issue-contract-feedback -->")
+        (author
+          ? sameLogin(comment.author?.login, author)
+          : comment.author?.login === "github-actions[bot]") &&
+        comment.body.includes("<!-- repo-canon:issue-contract-feedback -->")
       ),
   );
 export function bodyRevision(

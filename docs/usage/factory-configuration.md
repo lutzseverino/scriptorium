@@ -325,6 +325,7 @@ writes it, what it excludes and how the factory's transitions change it.
 | ----------------------------------------------- | -------- | -------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `triage`, `reporter`, `grill`, `owner`          | 3        | People and runs                              | Stops: the issue waits on triage, its reporter, a grill or the owner.              |
 | `carried`                                       | 3        | People and runs                              | A quiet stop: another record or ticket carries the request's fate.                 |
+| `wontfix`                                       | 2, 3     | People                                       | Optional final disposition that excludes every continuation.                       |
 | `ready`                                         | 2, 3     | People, or the factory's triage run          | Accepted readiness; the issue-contract validator decides its changes.              |
 | `ownerReview`, `majorRelease`                   | 3        | The owner                                    | Gates that stop review at ready-to-merge.                                          |
 | `running` (`0052cc`)                            | 2, 3     | The factory                                  | A run holds the issue.                                                             |
@@ -345,8 +346,8 @@ never overrides a gate, hold or readiness requirement.
 
 ### Triage readiness
 
-The factory accepts readiness only from a person, except, with
-`runKinds.triage` on, readiness the factory's own triage run applied. That readiness counts when its latest
+For pre-v5 verdicts, the factory accepts readiness from a person or, with
+`runKinds.triage` on, from the factory's own triage run. That readiness counts when its latest
 application is by `triageResult.author`, and the validator's current result
 approves that event and verifies its factory proof. In legacy mode, the selected
 comment by that account names the triage run on exactly one
@@ -361,6 +362,14 @@ See [body-backed triage contracts](body-contracts.md). A result by another
 account, another marker, a line naming no run or two, or a result made stale
 by a later change grants no readiness. The contract result's other checks
 still apply.
+
+With a v5 verdict, an authorized `labels.triage` application can trigger
+triage while `labels.ready` stays, and a reporter's reply to a
+`labels.reporter` stop still starts triage. Accepting the same revision with a
+current grant removes triage and keeps the existing ready application. An
+edited source needs a new application and grant. A verdict that predates the
+latest ready application waits for its evaluation, and a `labels.ready` other
+than `state:ready` holds v5 readiness visibly.
 
 ### Migrating from version 2
 
@@ -508,7 +517,8 @@ no default. A Repo Canon adopter uses its validator's values:
 The result is the latest comment by `author`, ignoring case, with a line
 `<!-- <marker> {…} -->` whose JSON object is in format
 `repo-canon/issue-contract-state/v1`, `repo-canon/issue-contract-state/v2`,
-`repo-canon/issue-contract-state/v3` or `repo-canon/issue-contract-state/v4`.
+`repo-canon/issue-contract-state/v3`, `repo-canon/issue-contract-state/v4` or
+`repo-canon/issue-contract-state/v5`.
 V3 is a Seams exemption wrapper and v4 a factory review wrapper, each validated
 by Repo Canon's installed result reader and following its v1 or v2 base's rules.
 The exemption is historical evidence, never authorization for readiness; the
@@ -519,7 +529,11 @@ The factory reads readiness, selected source and current-event approval. V2
 also binds the repository's explicit cutoff, exact observation and verified
 factory association; the host checks their platform identities without parsing
 contract Markdown. [Body-backed triage contracts](body-contracts.md) explains
-publication mode, automatic freshness reevaluation and migration recovery. A result in another format, including an earlier line without
+publication mode, automatic freshness reevaluation and migration recovery.
+For v5 the host uses `contractResult.author` and checks the grant's current
+ready application and source observation against live facts. Map
+`labels.wontfix` to `wontfix` to treat that label as a stop.
+A result in another format, including an earlier line without
 `format`, holds the issue with a hold comment until the validator and the
 factory share a format.
 

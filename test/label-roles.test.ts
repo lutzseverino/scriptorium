@@ -86,7 +86,13 @@ test("versions require and accept their own roles", () => {
   ]);
   assert.deepEqual(required(3), ["ready", "running", "failed", "paused"]);
   assert.ok(!versionRoles(3).some(([name]) => name === "needsInput"));
-  assert.equal(versionRoles(3).length, 17);
+  assert.equal(versionRoles(3).length, 18);
+  for (const version of [2, 3] as const)
+    assert.ok(
+      versionRoles(version).some(
+        ([name, need]) => name === "wontfix" && need === "optional",
+      ),
+    );
 });
 
 test("transitions write the configured names and claims carry their labels", () => {
@@ -173,4 +179,20 @@ test("a carried label excludes every continuation with its own quiet reason", ()
       exclusionReason(["settled-elsewhere"], v3, continuing),
       "carried by another record or ticket",
     );
+});
+
+test("the optional wontfix role excludes every continuation", () => {
+  for (const continuing of [
+    "triage",
+    "fresh",
+    "retry",
+    "merge",
+    "resume",
+  ] as const) {
+    assert.equal(exclusionReason(["declined"], v3, continuing), null);
+    assert.equal(
+      exclusionReason(["declined"], { ...v3, wontfix: "declined" }, continuing),
+      "labelled declined",
+    );
+  }
 });
