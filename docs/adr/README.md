@@ -61,3 +61,6 @@ This directory records consequential decisions local to the factory.
 - [Wait on pending required checks in the handoff gate](0016-wait-on-pending-required-checks-in-the-handoff-gate.md):
   an implement run hands off a pushed head, and the host's gate waits on its
   pending required checks.
+- [Consolidate factory pass records](0017-consolidate-factory-pass-records.md):
+  a compatible staffed route keeps ordinary records in one run comment,
+  preserves authenticated evidence and journals action requests.

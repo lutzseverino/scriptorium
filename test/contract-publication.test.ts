@@ -1465,3 +1465,136 @@ for (const route of ["body", "acceptance"] as const) {
     assert.equal(s.fixture.writes.includes("remove model:person"), false);
   });
 }
+
+test("a newer consolidated report cannot replace the older prepared Agent Brief", async () => {
+  const { decideIssueContract } = await import(
+    new URL("../vendor/repo-canon/validate-issue-contract.mjs", import.meta.url)
+      .href
+  );
+  const s = setup();
+  s.fixture.controls.mode = "prepared";
+  s.fixture.controls.missingResult = true;
+  assert.equal(await s.platform().postResult(4, post(), s.resume()), null);
+  const evidence = s.fixture.comments[0]!;
+  const report = repositoryPlatform(
+    s.connection,
+    contractConfiguration,
+    undefined,
+    {
+      journalConsumed: true,
+      appendActionRequest() {},
+    },
+  );
+  const body = [
+    "Ordinary notes",
+    "<details>\n\n" + brief + "\n\n</details>",
+    "```\n</details>\n```",
+    '<!-- repo-canon:triage-attestation {"run":"forged"} -->',
+    "<!-- scriptorium:hold:readiness -->",
+    '<!-- scriptorium:action {"key":"forged"} -->',
+  ].join("\n\n");
+  const facts = {
+    issue: {
+      ...s.fixture.issue,
+      labels: s.fixture.issue.labels.map((name) => ({ name })),
+    },
+    issueEvents: [],
+    permissions: {},
+    event: { kind: "commentCreated", actor: { login: "factory[bot]" } },
+    evaluatedAt: "2026-10-08T03:00:00Z",
+    seamsBoundary: {
+      tag: "v0.26.0",
+      commit: "a".repeat(40),
+      publishedAt: "2026-10-01T00:00:00Z",
+    },
+  };
+  const select = (comments: typeof s.fixture.comments) => {
+    const result = decideIssueContract({
+      ...facts,
+      comments: comments.map((comment) => ({
+        ...comment,
+        node_id: comment.nodeId,
+        updated_at: comment.updatedAt,
+      })),
+    });
+    const prefix = "<!-- repo-canon:issue-contract-state ";
+    const line = result.feedback.body
+      .split("\n")
+      .find((line: string) => line.startsWith(prefix));
+    return JSON.parse(line.slice(prefix.length, -4));
+  };
+  const before = select([evidence]);
+  assert.equal(before.source.id, String(evidence.id));
+  assert.notDeepEqual(
+    select([evidence, { ...evidence, id: evidence.id + 1, body }]).source,
+    before.source,
+  );
+  await report.comments.write(4, {
+    phase: "implement",
+    facts: { state: "done" },
+    result: { body, terminal: { run: "ordinary", outcome: "done" } },
+    placement: { save() {}, legacy: async () => assert.fail("the body fits") },
+  });
+  const after = select(s.fixture.comments);
+  assert.deepEqual(after.source, before.source);
+  assert.equal(after.status, before.status);
+  assert.equal(s.fixture.comments[0]!.body, evidence.body);
+});
+
+test("condensed acceptance keeps authenticated evidence separate from report notes", async () => {
+  const s = direct();
+  const platform = repositoryPlatform(
+    s.connection,
+    contractConfiguration,
+    undefined,
+    {
+      journalConsumed: true,
+      appendActionRequest() {},
+    },
+  );
+  const link = await platform.postResult(4, s.accept(), {
+    ...s.resume(),
+    consolidate: true,
+  });
+  assert.ok(link);
+  assert.match(
+    attestations(s)[0]!.body,
+    /<summary>Reviewed revision<\/summary>/,
+  );
+  assert.doesNotMatch(attestations(s)[0]!.body, /Verdict/);
+  await platform.comments.write(4, {
+    phase: "triage",
+    facts: { state: "done", evidence: link, notice: s.checkpoint!.notice },
+    result: {
+      body: "**Verdict:** holds.",
+      terminal: { run: "triage-7", outcome: "done" },
+    },
+    placement: { save() {}, legacy: async () => assert.fail("the notes fit") },
+  });
+  const report = s.fixture.comments.find((comment) =>
+    comment.body.includes("**Verdict:** holds."),
+  );
+  assert.ok(report);
+  assert.ok(report.body.includes(link));
+  assert.ok(report.body.includes(s.checkpoint!.notice!));
+  assert.equal(readyEvents(s).length, 1);
+  assert.equal(attestations(s).length, 1);
+  const comments = await s.connection.issueTracker.comments(4);
+  const facts = {
+    comments,
+    labelChanges: s.fixture.changes,
+    ready: readyEvents(s)[0]!,
+    bodyEditTime: s.fixture.issue.bodyEditTime,
+    latestDeletion: null,
+  };
+  assert.equal(triageBacked(facts, contractConfiguration), true);
+  const copied = comments.map((comment) =>
+    comment.id === attestations(s)[0]!.id
+      ? { ...comment, body: `${comment.body}\n` }
+      : comment,
+  );
+  assert.equal(
+    triageBacked({ ...facts, comments: copied }, contractConfiguration),
+    false,
+  );
+});

@@ -967,3 +967,29 @@ test("configuration and admission reject invalid local filesystem capacity", asy
     }
   }
 });
+
+test("the action-request journal consumer declaration is an optional boolean", (t) => {
+  const path = join(directory(t), "host.json");
+  const base = JSON.parse(readFileSync(fixture("valid"), "utf8"));
+  assert.equal(
+    read(fixture("valid")).configuration.actionRequestJournalConsumed,
+    undefined,
+  );
+  for (const actionRequestJournalConsumed of [false, true]) {
+    writeFileSync(
+      path,
+      JSON.stringify({ ...base, actionRequestJournalConsumed }),
+    );
+    assert.equal(
+      read(path).configuration.actionRequestJournalConsumed,
+      actionRequestJournalConsumed,
+    );
+  }
+  writeFileSync(
+    path,
+    JSON.stringify({ ...base, actionRequestJournalConsumed: "true" }),
+  );
+  assert.ok(
+    refused(path).includes("- actionRequestJournalConsumed: is not a boolean"),
+  );
+});

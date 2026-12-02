@@ -1,4 +1,4 @@
-// The factory's issue comments other than its holds, through one writer. A
+// The factory's pass, action, hold and parent-close comments. A
 // run comment covers one pass through the pipeline, from its first launch to
 // merge or failure, and is edited in place: its marker line holds each
 // phase's facts, so each write merges into what the issue was already told,
@@ -16,17 +16,25 @@ import {
 } from "./comment-template.ts";
 import type { PlatformConventions } from "./factory-configuration.ts";
 import { standInReason, type IssueId, type StandIn } from "./factory.ts";
-import { isHoldComment, upsert } from "./hold-comments.ts";
+import {
+  isHoldComment,
+  reconcileHolds as reconcileHoldNotices,
+  upsert,
+  type Hold,
+} from "./hold-comments.ts";
 import { roleNames, type Labels, type RoleName } from "./label-roles.ts";
 import type { InputResume } from "./platform.ts";
 import {
   contain,
+  issueCommentLimit,
+  literalResult,
   parseTerminalResult,
   type RunResult,
   type TerminalResult,
 } from "./run-result.ts";
 import { reference } from "./readiness.ts";
 import { contractEvidenceIds } from "./contract-protocol.ts";
+import type { ActionRequest } from "./action-requests.ts";
 
 const phases = ["triage", "implement", "review", "merge"] as const;
 export type Phase = (typeof phases)[number];
@@ -63,6 +71,8 @@ export type PhaseFacts = {
   attempt?: number;
   round?: number;
   link?: string;
+  evidence?: string;
+  notice?: string;
   summary?: string;
   waits?: string;
   unpushable?: string[];
@@ -485,9 +495,27 @@ export type RunUpdate = {
     terminal?: TerminalResult;
     withdrawn?: string;
   };
+  placement?: {
+    selected?: ResultPlacement;
+    save(placement: ResultPlacement): void;
+    legacy(): Promise<string>;
+  };
+  holds?: string[];
   final?: true;
   resume?: InputResume;
 };
+
+export type ResultPlacement = "inline" | "linked";
+
+type PassEntry = { run: string; phase: Phase; link?: string };
+
+export type CommentPublication = {
+  tracker: string;
+  journalConsumed: boolean;
+  appendActionRequest(request: ActionRequest): void;
+};
+
+export class CommentPublicationHold extends Error {}
 
 // An occasion a person must act on: its key, unique within its pass, the
 // label that names it, for a stop the labels of its asked and answering
@@ -550,6 +578,12 @@ type State = {
   withdrawnResults?: string[];
   final?: true;
   resume?: InputResume;
+  entries?: PassEntry[];
+  holds?: string[];
+  holdHistory?: { phase: Phase; reason: string }[];
+  phase?: Phase;
+  action?: true;
+  questionRun?: string;
 };
 
 const runMarker = /^<!-- scriptorium:run (\{.*\}) -->$/;
@@ -563,6 +597,30 @@ const encode = (value: unknown) =>
   JSON.stringify(value).replace(/[<>]/g, (character) =>
     character === "<" ? "\\u003c" : "\\u003e",
   );
+
+const safeLine = (text: string | undefined) =>
+  text?.replaceAll("<", "&lt;").replace(/\r\n?|\n/g, " ");
+const entryBlock = (body: string) =>
+  `<!-- scriptorium:phase-body -->\n${literalResult(body)}`;
+const displayPhase = (phase: Phase) => phase[0]!.toUpperCase() + phase.slice(1);
+const actionStart = "<!-- scriptorium:answer -->\n";
+const actionEnd = "\n<!-- /scriptorium:answer -->";
+
+function inlineBodies(comment?: Comment): string[] {
+  return [
+    ...(comment?.body.matchAll(
+      /^<!-- scriptorium:phase-body -->\n(`{3,}|~{3,})\n([\s\S]*?)\n\1$/gm,
+    ) ?? []),
+  ].map((match) => match[2]!);
+}
+
+function retainedAction(comment?: Comment): string | undefined {
+  const body = comment?.body;
+  const start = body?.indexOf(actionStart) ?? -1;
+  const end = body?.indexOf(actionEnd, start) ?? -1;
+  if (start >= 0 && end >= 0)
+    return body!.slice(start + actionStart.length, end);
+}
 
 // The run comment's owned state, independent of transport author selection.
 function readState(body: string): State | null {
@@ -657,8 +715,13 @@ export function issueComments(
   evidenceIds?: (issue: number, comments: Comment[]) => Promise<Set<string>>,
   now: () => Date = () => new Date(),
   repositoryOwner?: () => Promise<string | undefined>,
+  publication?: CommentPublication,
 ) {
   const templates = configuration.comments;
+  const consolidates =
+    publication?.journalConsumed === true &&
+    templates?.run === undefined &&
+    templates?.action === undefined;
   // The `@login`s on one line, or nothing when nobody can be named: a bot
   // author, an organization owner, or a read that failed.
   async function mention(
@@ -670,9 +733,10 @@ export function issueComments(
     try {
       if (who === "author") {
         const { author } = await tracker.issue(issue);
-        logins = [author && !author.bot ? author.login : undefined];
+        logins = [author?.bot === false ? author.login : undefined];
       } else logins = templates?.mention ?? [await repositoryOwner?.()];
-    } catch {
+    } catch (error) {
+      if (consolidates && who === "author") throw error;
       return undefined;
     }
     const named = logins.flatMap((login) =>
@@ -715,12 +779,16 @@ export function issueComments(
         phases
           .slice(0, phases.indexOf(name))
           .some((earlier) => (state.phases[earlier]?.round ?? 0) > round);
-      const outcome = [facts?.summary, facts?.reason]
+      const summary = state.entries ? safeLine(facts?.summary) : facts?.summary;
+      const reason = state.entries ? safeLine(facts?.reason) : facts?.reason;
+      const outcome = [summary, reason]
         .filter((text) => text !== undefined && text !== "")
         .join(" · ");
       return {
         ...unset,
         ...facts,
+        summary,
+        reason,
         icon: look(name, facts, configuration.labels, handedBack).icon,
         standIn: facts && standInText(facts),
         outcome: outcome || undefined,
@@ -732,7 +800,7 @@ export function issueComments(
       ...values(phase),
       ...look(phase, current, configuration.labels, false),
       mention: state.mention,
-      failure: current?.state === "failed" ? current.reason : undefined,
+      failure: current?.state === "failed" ? values(phase).reason : undefined,
       pause:
         current?.state === "paused"
           ? [current.reason, current.reset && `resumes at ${current.reset}`]
@@ -745,130 +813,354 @@ export function issueComments(
     });
   }
 
-  return {
-    async write(
-      issue: number,
-      update: RunUpdate,
-      action?: Action,
-      options?: { cached: true },
-    ): Promise<void> {
-      const cached = options?.cached ? remembered.get(issue) : undefined;
-      if (options?.cached && !cached)
-        throw new Error("the run comment has no cached observation");
-      const comments = cached?.comments ?? (await tracker.comments(issue));
-      const evidence =
-        cached?.evidence ??
-        (evidenceIds
-          ? await evidenceIds(issue, comments)
-          : contractEvidenceIds(comments, configuration.contractResult));
-      const latest = latestPass(
-        comments.filter((comment) => !evidence.has(String(comment.id))),
-      );
-      const pass =
-        latest && (!latest.state.final || update.final) ? latest : undefined;
-      const results = [...(pass?.state.results ?? [])];
-      const withdrawn = new Set(pass?.state.withdrawnResults ?? []);
-      if (update.result?.withdrawn) withdrawn.add(update.result.withdrawn);
-      // A phase whose result was linked before summaries were kept reads its
-      // summary from that result's comment.
-      const phasesBefore = Object.fromEntries(
-        Object.entries(pass?.state.phases ?? {}).map(([name, facts]) => {
-          if (facts.summary !== undefined)
-            return [
-              name,
-              {
-                ...facts,
-                summary:
-                  pass?.state.summaryVersion === 2
-                    ? facts.summary
-                    : summaryText(facts.summary, true),
-              },
-            ];
-          if (facts.link === undefined) return [name, facts];
-          const linked = comments.find((comment) => comment.url === facts.link);
-          const body = linked && resultBody(linked.body);
-          return [name, { ...facts, summary: body && summaryLine(body) }];
-        }),
-      );
-      const terminal = update.result?.terminal;
-      if (terminal && !results.some((entry) => entry.run === terminal.run))
-        results.push(terminal);
-      const state: State = {
-        phases: {
-          ...phasesBefore,
-          [update.phase]: {
-            ...phasesBefore[update.phase],
+  async function write(
+    issue: number,
+    update: RunUpdate,
+    action?: Action,
+    options?: { cached: true },
+  ): Promise<void> {
+    const cached = options?.cached ? remembered.get(issue) : undefined;
+    if (options?.cached && !cached)
+      throw new Error("the run comment has no cached observation");
+    const comments = cached?.comments ?? (await tracker.comments(issue));
+    const evidence =
+      cached?.evidence ??
+      (evidenceIds
+        ? await evidenceIds(issue, comments)
+        : contractEvidenceIds(comments, configuration.contractResult));
+    const latest = latestPass(
+      comments.filter((comment) => !evidence.has(String(comment.id))),
+    );
+    const pass =
+      latest && (!latest.state.final || update.final) ? latest : undefined;
+    const results = [...(pass?.state.results ?? [])];
+    const withdrawn = new Set(pass?.state.withdrawnResults ?? []);
+    if (update.result?.withdrawn) withdrawn.add(update.result.withdrawn);
+    // A phase whose result was linked before summaries were kept reads its
+    // summary from that result's comment.
+    const phasesBefore = Object.fromEntries(
+      Object.entries(pass?.state.phases ?? {}).map(([name, facts]) => {
+        if (facts.summary !== undefined)
+          return [
+            name,
+            {
+              ...facts,
+              summary:
+                pass?.state.summaryVersion === 2
+                  ? facts.summary
+                  : summaryText(facts.summary, true),
+            },
+          ];
+        if (facts.link === undefined) return [name, facts];
+        const linked = comments.find((comment) => comment.url === facts.link);
+        const body = linked && resultBody(linked.body);
+        return [name, { ...facts, summary: body && summaryLine(body) }];
+      }),
+    );
+    const terminal = update.result?.terminal;
+    if (terminal && !results.some((entry) => entry.run === terminal.run))
+      results.push(terminal);
+    const holdHistory = [...(pass?.state.holdHistory ?? [])];
+    for (const reason of update.holds ?? [])
+      if (
+        !holdHistory.some(
+          (hold) => hold.phase === update.phase && hold.reason === reason,
+        )
+      )
+        holdHistory.push({ phase: update.phase, reason });
+    const state: State = {
+      phases: {
+        ...phasesBefore,
+        [update.phase]: {
+          ...phasesBefore[update.phase],
+          reason: undefined,
+          reset: undefined,
+          waits: undefined,
+          unpushable: undefined,
+          ...(update.result && { summary: summaryLine(update.result.body) }),
+          ...update.facts,
+        },
+      },
+      summaryVersion: 2,
+      ...(results.length && {
+        results: results.filter((entry) => !withdrawn.has(entry.run)),
+      }),
+      ...(withdrawn.size && { withdrawnResults: [...withdrawn] }),
+      ...(update.final && { final: true }),
+      ...(update.resume && { resume: update.resume }),
+      ...(pass?.state.entries && { entries: [...pass.state.entries] }),
+      ...((update.holds ?? pass?.state.holds)?.length && {
+        holds: update.holds ?? pass?.state.holds,
+      }),
+      ...(holdHistory.length && { holdHistory }),
+      ...((consolidates || pass?.state.entries || update.placement) && {
+        phase: update.phase,
+      }),
+    };
+    const addressed = await mention(issue, update.mention);
+    if (update.holds !== undefined) state.mention = pass?.state.mention;
+    if (addressed) state.mention = addressed;
+    // A phase that starts, or a merge, finishes the earlier phases.
+    if (update.facts.state === "running" || update.facts.state === "merged")
+      for (const name of phases.slice(0, phases.indexOf(update.phase))) {
+        const facts = state.phases[name];
+        if (facts?.state && "unfinished" in states[facts.state])
+          state.phases[name] = {
+            ...facts,
+            state: "done",
             reason: undefined,
             reset: undefined,
             waits: undefined,
-            unpushable: undefined,
-            ...(update.result && { summary: summaryLine(update.result.body) }),
-            ...update.facts,
-          },
-        },
-        summaryVersion: 2,
-        ...(results.length && {
-          results: results.filter((entry) => !withdrawn.has(entry.run)),
-        }),
-        ...(withdrawn.size && { withdrawnResults: [...withdrawn] }),
-        ...(update.final && { final: true }),
-        ...(update.resume && { resume: update.resume }),
+          };
+      }
+    const previous = pass?.comment.body;
+    const start = previous?.indexOf(bodyStart) ?? -1;
+    const end = previous?.indexOf(bodyEnd, start) ?? -1;
+    const result =
+      update.result?.body ??
+      (start !== -1 && end !== -1
+        ? previous!.slice(start + bodyStart.length, end)
+        : undefined);
+    const entries = (state.entries ??=
+      consolidates || update.placement ? [] : undefined);
+    const previousBodies = pass?.state.entries
+      ? inlineBodies(pass.comment)
+      : [];
+    const previousQuestion = pass?.state.questionRun;
+    const previousInline = entries?.filter((entry) => !entry.link) ?? [];
+    const inlineOrder = [
+      ...previousInline.filter((entry) => entry.run === previousQuestion),
+      ...previousInline.filter((entry) => entry.run !== previousQuestion),
+    ];
+    if (previousBodies.length !== inlineOrder.length)
+      throw new CommentPublicationHold(
+        "The previous inline phase records could not be recovered",
+      );
+    const bodies = new Map(
+      inlineOrder.map((entry, index) => [entry.run, previousBodies[index]!]),
+    );
+    let activeAction: string | undefined;
+    if (entries && action) {
+      activeAction = contain(
+        renderComment("action", undefined, {
+          ...action,
+          mention:
+            addressed ??
+            (update.mention === "author"
+              ? "The issue author"
+              : action.owner || action.grill
+                ? "The owner"
+                : "A maintainer"),
+          summary: safeLine(state.phases[update.phase]?.summary),
+        }).trim(),
+      );
+      if (action.stopped || action.failed)
+        state.questionRun = entries.findLast(
+          (entry) => entry.phase === update.phase,
+        )?.run;
+    } else if (
+      entries &&
+      pass?.state.action &&
+      !update.result &&
+      (update.holds !== undefined ||
+        (update.facts.state !== "running" && update.facts.state !== "merged"))
+    ) {
+      activeAction = retainedAction(pass.comment);
+      if (!activeAction)
+        throw new CommentPublicationHold(
+          "The previous answer path could not be recovered",
+        );
+      state.questionRun = previousQuestion;
+    }
+    if (activeAction) state.action = true;
+
+    const entryText = (entry: PassEntry) =>
+      entry.link
+        ? `[Result](${entry.link})`
+        : entryBlock(bodies.get(entry.run)!);
+    function phaseEvidence() {
+      return phases
+        .flatMap((phase) => {
+          const items = (entries ?? []).filter(
+            (entry) => entry.phase === phase,
+          );
+          const facts = state.phases[phase];
+          const evidence =
+            facts?.evidence &&
+            !items.some((entry) => entry.link === facts.evidence)
+              ? `[Contract evidence](${facts.evidence})`
+              : undefined;
+          const notice = facts?.notice && `[Validator notice](${facts.notice})`;
+          const content = [
+            evidence,
+            notice,
+            ...holdHistory
+              .filter((hold) => hold.phase === phase)
+              .map((hold) => `- Hold observed: ${safeLine(hold.reason)}`),
+            ...items.map((entry) =>
+              entry.run === state.questionRun
+                ? "See the current request above."
+                : entryText(entry),
+            ),
+          ].filter(Boolean);
+          if (!content.length) return [];
+          return [
+            `<details>\n<summary>${displayPhase(phase)} results</summary>\n\n${content.join("\n\n")}\n\n</details>`,
+          ];
+        })
+        .join("\n\n");
+    }
+    // A write that changes nothing keeps the time the comment was updated.
+    const body = (updated: string) => {
+      const question = entries?.find(
+        (entry) => entry.run === state.questionRun,
+      );
+      const detail =
+        entries &&
+        [
+          activeAction && `${actionStart}${activeAction}${actionEnd}`,
+          question && entryText(question),
+          state.holds?.map((reason) => `- ${contain(reason)}`).join("\n"),
+          phaseEvidence(),
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+      return `${render(state, update.phase, result, updated)}${detail ? `\n\n${detail}` : ""}\n<!-- scriptorium:run ${encode({ ...state, updated })} -->`;
+    };
+    const updated = timeOfDay(now());
+    const fits = () => [...body(updated)].length <= issueCommentLimit;
+    const retained =
+      entries &&
+      terminal &&
+      entries.find((entry) => entry.run === terminal.run);
+    if (retained) {
+      state.phases[update.phase]!.link = retained.link;
+    } else if (entries && terminal) {
+      const entry: PassEntry = {
+        run: terminal.run,
+        phase: update.phase,
+        link: update.facts.link,
       };
-      const addressed = await mention(issue, update.mention);
-      if (addressed) state.mention = addressed;
-      // A phase that starts, or a merge, finishes the earlier phases.
-      if (update.facts.state === "running" || update.facts.state === "merged")
-        for (const name of phases.slice(0, phases.indexOf(update.phase))) {
-          const facts = state.phases[name];
-          if (facts?.state && "unfinished" in states[facts.state])
-            state.phases[name] = {
-              ...facts,
-              state: "done",
-              reason: undefined,
-              reset: undefined,
-              waits: undefined,
-            };
+      entries.push(entry);
+      entries.sort((a, b) => phases.indexOf(a.phase) - phases.indexOf(b.phase));
+      if (!entry.link) {
+        const placement = update.placement;
+        if (!placement)
+          throw new Error(
+            "Consolidated result requires a legacy publication path",
+          );
+        bodies.set(entry.run, update.result!.body);
+        const selected = placement.selected ?? (fits() ? "inline" : "linked");
+        placement.save(selected);
+        if (selected === "linked") {
+          bodies.delete(entry.run);
+          entry.link = await placement.legacy();
+          state.phases[update.phase]!.link = entry.link;
         }
-      const previous = pass?.comment.body;
-      const start = previous?.indexOf(bodyStart) ?? -1;
-      const end = previous?.indexOf(bodyEnd, start) ?? -1;
-      const result =
-        update.result?.body ??
-        (start !== -1 && end !== -1
-          ? previous!.slice(start + bodyStart.length, end)
-          : undefined);
-      // A write that changes nothing keeps the time the comment was updated.
-      const body = (updated: string) =>
-        `${render(state, update.phase, result, updated)}\n<!-- scriptorium:run ${encode({ ...state, updated })} -->`;
-      const kept = pass?.state.updated && body(pass.state.updated);
-      const run = await upsert(
-        tracker,
-        issue,
-        pass?.comment,
-        kept && kept === pass.comment.body ? kept : body(timeOfDay(now())),
+      }
+    }
+    if (entries && !fits())
+      throw new CommentPublicationHold(
+        "The complete run comment exceeds 65,536 characters; recover capacity and retry the retained publication",
       );
-      remembered.set(issue, {
-        comments: [...comments.filter((comment) => comment.id !== run.id), run],
-        evidence,
+    const kept = pass?.state.updated && body(pass.state.updated);
+    const run = await upsert(
+      tracker,
+      issue,
+      pass?.comment,
+      kept && kept === pass.comment.body ? kept : body(updated),
+    );
+    remembered.set(issue, {
+      comments: [...comments.filter((comment) => comment.id !== run.id), run],
+      evidence,
+    });
+    if (!action) return;
+    const { key, ...values } = action;
+    const recipient = action.reporter
+      ? "reporter"
+      : action.owner || action.grill
+        ? "owner"
+        : "maintainers";
+    const requestKey =
+      publication &&
+      encode([publication.tracker, issue, run.id, key, recipient]);
+    const recordRequest = () => {
+      if (!publication || !requestKey || recipient === "reporter") return;
+      publication.appendActionRequest({
+        version: 1,
+        key: requestKey,
+        recipient,
+        permalink: run.url,
+        time: run.updatedAt,
       });
-      if (!action) return;
-      const { key, ...values } = action;
-      const marker = `<!-- scriptorium:action ${encode({ run: run.id, occasion: key })} -->`;
-      if (
-        comments.some(
-          (comment) => comment.author?.bot && lastLine(comment) === marker,
-        )
+    };
+    if (consolidates && recipient !== "reporter") {
+      recordRequest();
+      return;
+    }
+    if (consolidates && !addressed) return;
+    const marker = `<!-- scriptorium:action ${encode({ run: run.id, occasion: key })} -->`;
+    const keyedMarker =
+      requestKey &&
+      `<!-- scriptorium:action ${encode({ key: requestKey })} -->`;
+    if (
+      comments.some(
+        (comment) =>
+          comment.author?.bot &&
+          (lastLine(comment) === marker || lastLine(comment) === keyedMarker),
       )
-        return;
-      await tracker.createComment(
-        issue,
-        `${renderComment("action", templates?.action, {
-          ...values,
-          mention: state.mention,
-          summary: state.phases[update.phase]?.summary,
-          link: run.url,
-        })}\n${marker}`,
+    ) {
+      recordRequest();
+      return;
+    }
+    await tracker.createComment(
+      issue,
+      consolidates
+        ? `${addressed}, please reply to this issue after reading [the factory's question](${run.url}).\n${keyedMarker}`
+        : `${renderComment("action", templates?.action, {
+            ...values,
+            mention: state.mention,
+            summary: state.phases[update.phase]?.summary,
+            link: run.url,
+          })}\n${marker}`,
+    );
+    recordRequest();
+  }
+
+  return {
+    consolidates,
+    write,
+    async reconcileHolds(issue: number, holds: Hold[]): Promise<void> {
+      if (!consolidates) return reconcileHoldNotices(tracker, issue, holds);
+      const comments = await tracker.comments(issue);
+      const evidence = evidenceIds
+        ? await evidenceIds(issue, comments)
+        : contractEvidenceIds(comments, configuration.contractResult);
+      const pass = latestPass(
+        comments.filter((comment) => !evidence.has(String(comment.id))),
       );
+      if (!pass || pass.state.final)
+        return reconcileHoldNotices(tracker, issue, holds, true, comments);
+      const reasons = holds.map((hold) => hold.reason);
+      if (JSON.stringify(reasons) !== JSON.stringify(pass.state.holds ?? [])) {
+        const phase =
+          pass.state.phase ??
+          phases.findLast((name) => pass.state.phases[name]) ??
+          "implement";
+        remembered.set(issue, { comments, evidence });
+        await write(
+          issue,
+          {
+            phase,
+            facts: pass.state.phases[phase] ?? {},
+            resume: pass.state.resume,
+            holds: reasons,
+          },
+          undefined,
+          { cached: true },
+        );
+      }
+      await reconcileHoldNotices(tracker, issue, [], true, comments);
     },
 
     async close(issue: number, tickets: IssueId[]): Promise<void> {

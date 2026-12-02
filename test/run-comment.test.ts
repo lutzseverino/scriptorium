@@ -4,6 +4,8 @@ import type { Account, Comment, IssueTracker } from "@lutzseverino/postern";
 import {
   isFactoryComment,
   issueComments,
+  CommentPublicationHold,
+  stopAction,
   passContinuation,
   summaryLine,
   type RunUpdate,
@@ -1344,4 +1346,258 @@ test("a custom template reads the update time, which a write that changes nothin
   assert.equal(fake.comments[0].body.split("\n")[0], "Implementing at 09:05Z");
   await write(4, { phase: "implement", facts: { state: "done" } });
   assert.equal(fake.comments[0].body.split("\n")[0], "Implemented at 23:40Z");
+});
+
+test("a consolidated pass retains the first inline result and links an overflowing result", async () => {
+  const fixture = tracker();
+  const writer = issueComments(
+    fixture.tracker,
+    configuration,
+    undefined,
+    undefined,
+    undefined,
+    {
+      tracker: "github:owner/repository",
+      journalConsumed: true,
+      appendActionRequest() {},
+    },
+  );
+  const first = "a".repeat(40_000);
+  const second = "b".repeat(40_000);
+  const linked = "https://platform.test/c/overflow";
+  async function publish(run: string, phase: RunUpdate["phase"], body: string) {
+    await writer.write(1, {
+      phase,
+      facts: { state: "done" },
+      result: { body, terminal: { run, outcome: "done" } },
+      placement: {
+        save() {},
+        async legacy() {
+          return linked;
+        },
+      },
+    });
+  }
+  await publish("first", "implement", first);
+  const id = fixture.comments[0]!.id;
+  await publish("second", "review", second);
+  assert.equal(fixture.comments.length, 1);
+  assert.equal(fixture.comments[0]!.id, id);
+  assert.ok(fixture.comments[0]!.body.includes(first));
+  assert.ok(fixture.comments[0]!.body.includes(linked));
+  assert.ok(!fixture.comments[0]!.body.includes(second));
+});
+
+const consumedJournal = {
+  tracker: "github.test/owner/repository",
+  journalConsumed: true,
+  appendActionRequest() {},
+};
+
+function consolidatedWriter(fixture: ReturnType<typeof tracker>) {
+  return issueComments(
+    fixture.tracker,
+    configuration,
+    undefined,
+    undefined,
+    undefined,
+    consumedJournal,
+  );
+}
+
+for (const excess of [0, 1]) {
+  test(`result at the complete comment capacity plus ${excess} character(s) uses the expected placement`, async () => {
+    async function publish(padding: number) {
+      const fixture = tracker();
+      const writer = consolidatedWriter(fixture);
+      const published: string[] = [];
+      for (const [phase, run, body] of [
+        ["implement", "first", `First\n\n${"a".repeat(30_000)}`],
+        ["review", "second", `Second\n\n${"b".repeat(30_000 + padding)}`],
+      ] as const) {
+        await writer.write(1, {
+          phase,
+          facts: { state: "done" },
+          result: { body, terminal: { run, outcome: "done" } },
+          placement: {
+            save: (placement) => published.push(placement),
+            legacy: async () => "https://platform.test/c/legacy",
+          },
+        });
+      }
+      return { size: [...fixture.comments[0]!.body].length, published };
+    }
+    const { size } = await publish(0);
+    const final = await publish(65_536 - size + excess);
+    assert.deepEqual(final.published, ["inline", excess ? "linked" : "inline"]);
+    if (!excess) assert.equal(final.size, 65_536);
+  });
+}
+
+test("a linked-form hold retains the selected placement and previous inline result across restart", async () => {
+  const fixture = tracker();
+  const body = "a".repeat(60_000);
+  await consolidatedWriter(fixture).write(1, {
+    phase: "implement",
+    facts: { state: "done" },
+    result: { body, terminal: { run: "first", outcome: "done" } },
+    placement: { save() {}, legacy: async () => assert.fail("the body fits") },
+  });
+  const savedBody = fixture.comments[0]!.body;
+  let selected: "inline" | "linked" | undefined;
+  async function publish(legacy: string, text: string) {
+    await consolidatedWriter(fixture).write(1, {
+      phase: "review",
+      facts: { state: "done", reason: text },
+      result: {
+        body: "b".repeat(45_000),
+        terminal: { run: "second", outcome: "done" },
+      },
+      placement: {
+        selected,
+        save: (placement) => {
+          selected = placement;
+        },
+        legacy: async () => legacy,
+      },
+    });
+  }
+  const link = `https://platform.test/c/${"x".repeat(1050)}`;
+  await assert.rejects(
+    publish(link, "R".repeat(1_000)),
+    CommentPublicationHold,
+  );
+  assert.equal(selected, "linked");
+  assert.equal(fixture.comments[0]!.body, savedBody);
+  await publish(link, "");
+  assert.ok(fixture.comments[0]!.body.includes(body));
+  assert.ok(fixture.comments[0]!.body.includes(link));
+});
+
+test("pre-claim notices are reused and in-pass holds keep the report and its active action", async () => {
+  const fixture = tracker();
+  const writer = consolidatedWriter(fixture);
+  await writer.reconcileHolds(1, [
+    { key: "model-label", reason: "Choose an available model" },
+  ]);
+  const notice = fixture.comments[0]!.id;
+  await writer.reconcileHolds(1, [
+    { key: "readiness", reason: "Refresh the ready label" },
+    { key: "parent-readiness", reason: "Approve the parent" },
+  ]);
+  assert.equal(fixture.comments.length, 1);
+  assert.equal(fixture.comments[0]!.id, notice);
+  assert.match(
+    fixture.comments[0]!.body,
+    /Refresh the ready label.*Approve the parent/,
+  );
+  await writer.write(
+    1,
+    { phase: "implement", facts: { state: "stopped" }, mention: "maintainers" },
+    { key: "gate", gate: "gate:owner-review" },
+  );
+  const report = fixture.comments[1]!.id;
+  const restarted = consolidatedWriter(fixture);
+  await restarted.reconcileHolds(1, [
+    { key: "readiness", reason: "Refresh the ready label" },
+  ]);
+  assert.equal(fixture.comments.length, 2);
+  assert.equal(fixture.comments[1]!.id, report);
+  assert.match(fixture.comments[0]!.body, /Resolved/);
+  assert.match(fixture.comments[1]!.body, /Remove it|remove it/);
+  assert.match(fixture.comments[1]!.body, /Refresh the ready label/);
+  await restarted.reconcileHolds(1, []);
+  const settled = fixture.comments[1]!.body;
+  assert.doesNotMatch(
+    settled.split("<details>")[0]!,
+    /Refresh the ready label/,
+  );
+  assert.match(settled, /Hold observed: Refresh the ready label/);
+});
+
+test("a reporter pointer is addressed only to the verified issue author and deduplicated across writer restarts", async () => {
+  const fixture = tracker();
+  const labels = { ...configuration.labels, reporter: "state:reporter" };
+  const action = stopAction("ask-1", labels.reporter, labels, { triage: true });
+  const update = {
+    phase: "triage",
+    facts: { state: "stopped" },
+    mention: "author",
+  } as const;
+  await consolidatedWriter(fixture).write(1, update, action);
+  const first = fixture.comments[0]!;
+  await consolidatedWriter(fixture).write(1, update, action);
+  assert.equal(fixture.comments.length, 2);
+  assert.match(fixture.comments[1]!.body.split("\n")[0]!, /^@reporter,.*reply/);
+  assert.ok(fixture.comments[1]!.body.includes(first.url));
+  await consolidatedWriter(fixture).write(1, update, {
+    ...action,
+    key: "ask-2",
+  });
+  fixture.issue.author = { login: "automation[bot]", bot: true };
+  await consolidatedWriter(fixture).write(1, update, {
+    ...action,
+    key: "ask-3",
+  });
+  assert.equal(fixture.comments.length, 3);
+  assert.ok(
+    !fixture.comments.some((comment) => comment.body.includes("@automation")),
+  );
+});
+
+test("a host declaring a consumed journal keeps configured run and action template inputs", async () => {
+  const fixture = tracker();
+  const records = new Map<string, string>();
+  const writer = () =>
+    issueComments(
+      fixture.tracker,
+      {
+        ...configuration,
+        comments: {
+          run: "{#implement}[Phase]({link}){/implement}\n{result}",
+          action: "Act on {link}",
+        },
+      },
+      undefined,
+      undefined,
+      undefined,
+      {
+        ...consumedJournal,
+        appendActionRequest(record) {
+          assert.ok(
+            fixture.comments.some((comment) =>
+              comment.body.startsWith("Act on"),
+            ),
+          );
+          records.set(record.key, JSON.stringify(record));
+        },
+      },
+    );
+  const result = "Why is this failing?";
+  const url = "https://platform.test/results/4";
+  const update = {
+    phase: "implement",
+    facts: { state: "stopped", link: url },
+    result: { body: result },
+  } as const;
+  const action = {
+    key: "request",
+    owner: "state:owner",
+    stopped: "state:owner",
+  };
+  await writer().write(1, update, action);
+  const [report, pointer] = fixture.comments;
+  assert.equal(writer().consolidates, false);
+  assert.ok(report!.body.includes(`[Phase](${url})`));
+  assert.ok(
+    report!.body.includes(
+      `<!-- scriptorium:run-body -->\n${result}\n<!-- /scriptorium:run-body -->`,
+    ),
+  );
+  assert.ok(pointer!.body.startsWith(`Act on ${report!.url}`));
+  await writer().write(1, update, action);
+  await writer().write(1, update, { ...action, key: "second request" });
+  assert.equal(fixture.comments.length, 3);
+  assert.equal(records.size, 2);
+  assert.ok([...records.values()].every((record) => !record.includes(result)));
 });

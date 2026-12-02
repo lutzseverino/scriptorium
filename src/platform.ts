@@ -11,8 +11,8 @@ import {
   type PullRequest,
 } from "@lutzseverino/postern";
 import type { PlatformConventions } from "./factory-configuration.ts";
-import { reconcileHolds, type HoldKey } from "./hold-comments.ts";
 import {
+  issueCommentLimit,
   postResultComment,
   postResultLabels,
   type ResultPost,
@@ -22,6 +22,8 @@ import { filingRun } from "./triggers.ts";
 import type { Actor, ReadinessHold } from "./readiness.ts";
 import {
   issueComments,
+  CommentPublicationHold,
+  type CommentPublication,
   passContinuation,
   isRunComment,
 } from "./run-comment.ts";
@@ -95,6 +97,7 @@ export function repositoryPlatform(
   connection: ConnectionWithLinkAdditions,
   configuration: PlatformConventions,
   now?: () => Date,
+  publication?: Omit<CommentPublication, "tracker">,
 ) {
   const { labels } = configuration;
   const { issueTracker, pullRequests, access } = connection;
@@ -110,6 +113,10 @@ export function repositoryPlatform(
     evidenceIds,
     now,
     repositoryOwner,
+    publication && {
+      ...publication,
+      tracker: `${connection.repository.host.toLowerCase()}/${path.toLowerCase()}`,
+    },
   );
   // An issue as the decision core identifies it: its number in this
   // repository, or `<path>#<n>` in another.
@@ -480,6 +487,11 @@ export function repositoryPlatform(
       cursors.add(cursor);
       after = cursor;
     }
+  }
+
+  async function finishResultLabels(issue: number, post: ResultPost) {
+    await postResultLabels(issueTracker, issue, post);
+    for (const label of post.remove) await remove(issue, label);
   }
 
   return {
@@ -942,13 +954,18 @@ export function repositoryPlatform(
       await transition(issue, "closed");
     },
 
-    reconcileHolds: (
-      issue: number,
-      holds: { key: HoldKey; reason: string }[],
-    ) => reconcileHolds(issueTracker, issue, holds),
+    reconcileHolds: comments.reconcileHolds,
 
     // The run, action and parent-close comments' one writer.
     comments,
+    finishResultLabels,
+    postLegacyResult(issue: number, post: ResultPost) {
+      if ([...post.comment].length > issueCommentLimit)
+        throw new CommentPublicationHold(
+          "The contained legacy result exceeds 65,536 characters",
+        );
+      return postResultComment(issueTracker, issue, post);
+    },
 
     // A run result's comment, then its labels, so readiness a triage result
     // applies finds its brief. Resolves the comment's link.
@@ -970,8 +987,7 @@ export function repositoryPlatform(
         if (published !== undefined) return published;
       }
       const link = await postResultComment(issueTracker, issue, post);
-      await postResultLabels(issueTracker, issue, post);
-      for (const label of post.remove) await remove(issue, label);
+      await finishResultLabels(issue, post);
       return link;
     },
 

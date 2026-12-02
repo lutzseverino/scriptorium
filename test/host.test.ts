@@ -15003,3 +15003,137 @@ for (const [cause, files, imageFailures, skipped] of [
     await run.drain();
     assert.deepEqual(ran(), ["pr-metadata", "image build", "check-command"]);
   });
+
+test("a staffed action is journaled only after the consolidated question and survives host restart", async (t) => {
+  const question = "Which database should the test use?";
+  let rejectQuestion = true;
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: ["state:triage"] }] },
+    remotes: { "acme/widgets": remote(t, kindsFiles) },
+    configuration: { actionRequestJournalConsumed: true },
+    wrapConnection(connection) {
+      return {
+        ...connection,
+        issueTracker: {
+          ...connection.issueTracker,
+          async updateComment(id, body) {
+            if (rejectQuestion && body.includes(question))
+              throw new Error("comment temporarily unavailable");
+            return connection.issueTracker.updateComment(id, body);
+          },
+        },
+      };
+    },
+  });
+  run.github.owners["acme/widgets"] = { type: "User" };
+  await run.tick();
+  const issue = run.github.find("acme/widgets", 4);
+  run.launched[0]!.finish(undefined, undefined, {
+    outcome: "stop",
+    state: "state:owner",
+    body: question,
+  });
+  await run.drain();
+  await run.tick();
+  const journal = join(run.state, "action-requests.jsonl");
+  assert.equal(existsSync(journal), false);
+  assert.doesNotMatch(runComment(issue), /Which database/);
+  rejectQuestion = false;
+  const restarted = run.restart();
+  await restarted.tick();
+  assert.equal(runComments(issue).length, 1);
+  assert.match(runComment(issue), /Which database.*state:owner/s);
+  assert.match(runComment(issue), /apply `state:triage`/);
+  assert.deepEqual(actions(issue), []);
+  assert.equal(
+    issue.comments.filter((comment) => comment.includes(question)).length,
+    1,
+  );
+  const records = readFileSync(journal, "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(records.length, 1);
+  assert.deepEqual(Object.keys(records[0]).sort(), [
+    "key",
+    "permalink",
+    "recipient",
+    "time",
+    "version",
+  ]);
+  assert.equal(records[0].recipient, "owner");
+  assert.equal(records[0].permalink, "https://platform.test/comment");
+  assert.ok(!readFileSync(journal, "utf8").includes(question));
+  await restarted.tick();
+  assert.equal(readFileSync(journal, "utf8").trimEnd().split("\n").length, 1);
+});
+
+test("the host reuses a legacy overflow result when its link write is interrupted", async (t) => {
+  let rejectLink = false;
+  const first = `First question\n\n${"a".repeat(39_980)}`;
+  const second = `Second question\n\n${"b".repeat(39_980)}`;
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: ["state:triage"] }] },
+    remotes: { "acme/widgets": remote(t, kindsFiles) },
+    configuration: { actionRequestJournalConsumed: true },
+    wrapConnection(connection) {
+      return {
+        ...connection,
+        issueTracker: {
+          ...connection.issueTracker,
+          async updateComment(id, body) {
+            if (rejectLink && body.includes("Second question"))
+              throw new Error("lost report write");
+            return connection.issueTracker.updateComment(id, body);
+          },
+        },
+      };
+    },
+  });
+  await run.tick();
+  const issue = run.github.find("acme/widgets", 4);
+  run.launched[0]!.finish(undefined, undefined, {
+    outcome: "stop",
+    state: "state:owner",
+    body: first,
+  });
+  await run.drain();
+  await run.tick();
+  assert.ok(runComment(issue).includes(first));
+  issue.labels = ["state:ready"];
+  issue.timeline.push({
+    event: "labeled",
+    label: "state:ready",
+    actor: "owner",
+    at: "2026-10-09T12:00:00Z",
+  });
+  await run.tick();
+  assert.equal(run.launched.length, 2);
+  run.launched[1]!.finish(undefined, undefined, {
+    outcome: "stop",
+    state: "state:owner",
+    body: second,
+  });
+  await run.drain();
+  rejectLink = true;
+  await run.tick();
+  assert.ok(runComment(issue).includes(first));
+  assert.equal(
+    issue.comments.filter((comment) => comment.includes(second)).length,
+    1,
+  );
+  assert.ok(!issue.labels.includes("state:owner"));
+  rejectLink = false;
+  await run.restart().tick();
+  assert.equal(runComments(issue).length, 1);
+  assert.ok(runComment(issue).includes(first));
+  assert.ok(!runComment(issue).includes(second));
+  assert.ok(
+    runComment(issue).includes("[Result](https://platform.test/comment)"),
+  );
+  assert.equal(
+    issue.comments.filter((comment) => comment.includes(second)).length,
+    1,
+  );
+  assert.ok(issue.labels.includes("state:owner"));
+});
