@@ -13573,8 +13573,14 @@ for (const [condition, result, repair] of [
     await restarted.tick();
     assert.deepEqual(holds(), [hold]);
     assert.equal(run.launched.length, 1);
+    // Settlement after the time limit must not turn the exited run into a timeout.
+    run.clock.now = new Date("2026-10-09T17:00:00Z");
     protocol.controls.result = {};
     await restarted.tick();
+    const record = recordOf(run.state, 4, 1);
+    assert.equal(record.settled, true);
+    assert.equal(record.ended.timedOut, false);
+    assert.equal(record.stopped, false);
     assert.ok(protocol.issue.labels.includes("state:ready"));
     assert.ok(!protocol.issue.labels.includes("state:owner"));
     assert.ok(!protocol.issue.labels.includes("factory:running"));
