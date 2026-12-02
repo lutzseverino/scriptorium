@@ -1601,3 +1601,49 @@ test("a host declaring a consumed journal keeps configured run and action templa
   assert.equal(records.size, 2);
   assert.ok([...records.values()].every((record) => !record.includes(result)));
 });
+
+test("a journal append interrupted after its question is published is retried with the same key", async () => {
+  const fixture = tracker();
+  const records: string[] = [];
+  let failing = true;
+  const writer = () =>
+    issueComments(
+      fixture.tracker,
+      configuration,
+      undefined,
+      undefined,
+      undefined,
+      {
+        ...consumedJournal,
+        appendActionRequest(record) {
+          assert.ok(fixture.comments[0]!.body.includes(question));
+          if (failing) throw new Error("journal append interrupted");
+          records.push(record.key);
+        },
+      },
+    );
+  const question = "Which database should the test use?";
+  const update = {
+    phase: "implement",
+    facts: { state: "stopped", waits: "state:owner" },
+    result: { body: question, terminal: { run: "ask", outcome: "stop" } },
+    placement: {
+      selected: "inline",
+      save() {},
+      legacy: async () => assert.fail("the question fits"),
+    },
+  } as const;
+  const action = {
+    key: "request",
+    owner: "state:owner",
+    stopped: "state:owner",
+  };
+  await assert.rejects(writer().write(1, update, action), /interrupted/);
+  assert.deepEqual(records, []);
+  failing = false;
+  await writer().write(1, update, action);
+  await writer().write(1, update, action);
+  assert.equal(fixture.comments.length, 1);
+  assert.equal(records.length, 2);
+  assert.equal(new Set(records).size, 1);
+});
