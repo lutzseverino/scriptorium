@@ -998,6 +998,7 @@ export function repositoryPlatform(
     // its running and paused labels it carries, and a closed issue also
     // without a pending question's.
     transition,
+    removeIssueLabel: remove,
 
     async complete(issue: number) {
       // Clear failure before closure: closed-claim reconciliation can finish

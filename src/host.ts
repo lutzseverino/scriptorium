@@ -157,6 +157,8 @@ import {
   type EntryPointResult,
 } from "./runner.ts";
 import { githubRunnerReads } from "./runner-github.ts";
+import { reconcilePublicationHold } from "./hold-comments.ts";
+import { silentWaitMilliseconds, silentWaitMinutes } from "./wait.ts";
 
 export type HostPorts = {
   // Connects to the hosting platform of the repository at the remote URL,
@@ -230,6 +232,14 @@ type HostRun = Run & {
   // The quota pause's label and cached run notice were written successfully.
   quotaNotified?: true;
   publication?: Publication;
+  // The host's wait for this result, including the stop it applied, if any.
+  publicationWait?: {
+    since: string;
+    reason: string;
+    stopped?: true;
+    ownerLabelAdded?: string;
+    readyAtStop?: true;
+  };
   // PR/head pairs whose automatic merge recovery has already launched.
   mergeRelaunchHeads?: string[];
   launchResult?: LaunchResult;
@@ -810,20 +820,71 @@ export function createHost(
       run.holdObserved = observeHolds(run.holdObserved, pass);
       record(run);
     }
+    const tracker = observed.issueTracker;
+    const { labels, contractResult } = pass.configuration;
+    const { owner, ready } = labels;
+    async function reportPublicationWait(
+      run: HostRun,
+      issue: Issue,
+      reason: string,
+    ) {
+      const now = ports.now();
+      const wait = (run.publicationWait ??= {
+        since: now.toISOString(),
+        reason,
+      });
+      wait.reason = reason;
+      const stopped =
+        owner &&
+        (wait.stopped ||
+          now.getTime() - Date.parse(wait.since) > silentWaitMilliseconds);
+      const facts = {
+        reason,
+        evidence: run.publication?.evidence?.url,
+        notice: run.publication?.notice,
+      };
+      if (!stopped) {
+        record(run);
+        report(`${name}#${run.issue} ${reason}`);
+        await tell(pass, issue, {
+          phase: phaseOf(run),
+          facts: { ...facts, state: "running" },
+        });
+        return;
+      }
+
+      const addOwner = !issue.labels.includes(owner);
+      wait.stopped = true;
+      if (addOwner) {
+        wait.ownerLabelAdded = owner;
+        if (issue.labels.includes(ready) && run.publication?.readyRequested)
+          wait.readyAtStop = true;
+      }
+      record(run);
+      if (addOwner) {
+        await tracker.addLabels(run.issue, [owner]);
+        issue.labels.push(owner);
+      }
+      const stopReason = `${reason} (still held past ${silentWaitMinutes} minutes). Repair the reported reason so the factory can retry the retained result`;
+      await reconcilePublicationHold(tracker, run.issue, stopReason);
+      await platform.comments.write(run.issue, {
+        phase: phaseOf(run),
+        facts: { ...facts, state: "stopped", reason: stopReason, waits: owner },
+        mention: "maintainers",
+      });
+      const released = transition(labels, "release").remove;
+      if (released.some((label) => issue.labels.includes(label))) {
+        await platform.transition(run.issue, "release");
+        issue.labels = issue.labels.filter(
+          (label) => !released.includes(label),
+        );
+      }
+    }
+
+    let observedIssues:
+      Awaited<ReturnType<typeof platform.readIssues>> | undefined;
     try {
-      const open = await platform.readIssues(ports.now());
-      const owner =
-        pass.configuration.version === 3
-          ? pass.configuration.labels.owner
-          : undefined;
-      if (owner !== undefined)
-        pass.ownerWaits = {
-          label: owner,
-          issues: open
-            .filter((issue) => issue.labels.includes(owner))
-            .sort((a, b) => a.number - b.number)
-            .map(({ number, title, url }) => ({ number, title, url })),
-        };
+      const open = (observedIssues = await platform.readIssues(ports.now()));
       const root = directory(name).runClones;
       // Temporary siblings from interrupted creation or removal count too.
       const retained = existsSync(root)
@@ -986,6 +1047,30 @@ export function createHost(
             "Publication waits for the configured validator's matching notice; restore automatic evaluation and retry the retained result";
           if (link === null)
             try {
+              // The validator can supersede an earlier readiness request when
+              // our owner stop lands. A repaired notice can authorize another
+              // request through the same publication checkpoints.
+              const wait = run.publicationWait;
+              if (
+                wait?.readyAtStop &&
+                run.publication?.readyRequested &&
+                wait.ownerLabelAdded &&
+                issue.labels.includes(wait.ownerLabelAdded) &&
+                !issue.labels.includes(ready)
+              ) {
+                const change = (await tracker.labelChanges(run.issue)).findLast(
+                  (change) => change.label === ready,
+                );
+                if (
+                  change?.action === "removed" &&
+                  change.actor?.login?.toLowerCase() ===
+                    contractResult.author.toLowerCase()
+                ) {
+                  delete run.publication.readyRequested;
+                  delete wait.readyAtStop;
+                  record(run);
+                }
+              }
               link = await platform.postResult(run.issue, post, {
                 state: run.publication,
                 now: ports.now,
@@ -1021,17 +1106,14 @@ export function createHost(
               } else throw error;
             }
           if (link === null) {
-            record(run);
-            report(`${name}#${run.issue} ${waiting}`);
-            await tell(pass, issue, {
-              phase: phaseOf(run),
-              facts: {
-                state: "running",
-                reason: waiting,
-                evidence: run.publication?.evidence?.url,
-                notice: run.publication?.notice,
-              },
-            });
+            try {
+              await reportPublicationWait(run, issue, waiting);
+            } catch (error) {
+              if (repositoryWide(error)) throw error;
+              report(
+                `${name}#${run.issue} publication wait report failed; a later pass retries it: ${error}`,
+              );
+            }
             continue;
           }
           if (link !== undefined) {
@@ -1043,6 +1125,18 @@ export function createHost(
             !run.withdrawnResultId && run.publication?.condensedAcceptance;
           if (consolidatedAcceptance) consolidated = true;
           try {
+            if (run.publicationWait) {
+              const { stopped, ownerLabelAdded } = run.publicationWait;
+              if (ownerLabelAdded && issue.labels.includes(ownerLabelAdded)) {
+                await platform.removeIssueLabel(run.issue, ownerLabelAdded);
+                issue.labels = issue.labels.filter(
+                  (label) => label !== ownerLabelAdded,
+                );
+              }
+              if (stopped) await reconcilePublicationHold(tracker, run.issue);
+              run.publicationWait = undefined;
+              record(run);
+            }
             await tell(pass, issue, {
               phase: phaseOf(run),
               facts: {
@@ -1151,6 +1245,15 @@ export function createHost(
           removeRunClone({ repository: name, issue: number });
     } catch (error) {
       pause(`its platform reads failed: ${error}`, "host");
+    } finally {
+      if (observedIssues && owner !== undefined)
+        pass.ownerWaits = {
+          label: owner,
+          issues: observedIssues
+            .filter((issue) => issue.labels.includes(owner))
+            .sort((a, b) => a.number - b.number)
+            .map(({ number, title, url }) => ({ number, title, url })),
+        };
     }
     if (pass.read) recent.set(name, pass);
     return pass;
@@ -1511,6 +1614,7 @@ export function createHost(
           exitedAt: new Date(recorded.exitedAt ?? ports.now()),
           ended:
             (recorded.publication ||
+              recorded.publicationWait ||
               recorded.resultLink ||
               recorded.resultPlacement) &&
             !recorded.resultPosted
@@ -2401,6 +2505,16 @@ export function createHost(
                   : null),
               pass: passHealth.get(pass.name)!,
               ownerWaits: pass.ownerWaits,
+              publicationHolds: runs.flatMap((run) =>
+                run.repository === pass.name && run.publicationWait
+                  ? [
+                      {
+                        issue: run.issue,
+                        reason: redactor.redact(run.publicationWait.reason),
+                      },
+                    ]
+                  : [],
+              ),
             };
           }),
           decisions,
