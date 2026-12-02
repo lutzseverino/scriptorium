@@ -8,9 +8,11 @@
 </div>
 
 Scriptorium is a factory: one process on a host serves every repository its
-host configuration lists. An issue can be picked up when the issue-contract
-validator's current result approves its latest ready-label event and the host's
-other readiness checks pass. The factory runs each admitted issue's agent in
+host configuration lists. The issue-contract validator is the served
+repository's workflow that publishes whether readiness is bound to the issue's
+current contract. An issue can be picked up when the issue-contract validator's
+current result approves its latest ready-label event and the host's other
+readiness checks pass. The factory runs each admitted issue's agent in
 a sandbox, a container built from the repository's own
 toolchain image with the factory's agent layer of Git, the GitHub CLI and the
 agent CLIs on top. A provider is an agent CLI and the subscription behind it,
