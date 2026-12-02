@@ -110,6 +110,7 @@ export function resultCommentTerminal(
 }
 
 // GitHub keeps a comment's body within 65,536 characters, frame included.
+export const issueCommentLimit = 65_536;
 const bodyLimit = 60_000;
 const reasonLimit = 300;
 // The run-result comment lists every finding within that limit, and GitHub
@@ -120,6 +121,19 @@ const titleLimit = 256;
 // Model text cannot open an HTML comment, so no marker it writes is read as
 // the factory's or the validator's.
 export const contain = (text: string) => text.replaceAll("<!--", "&lt;!--");
+
+// Keep ordinary evidence literal for both Markdown readers and marker readers.
+export function literalResult(body: string): string {
+  const text = contain(body);
+  let ticks = 3;
+  let tildes = 3;
+  for (const [, run] of text.matchAll(/^ {0,3}(`+|~+)/gm)) {
+    if (run![0] === "`") ticks = Math.max(ticks, run!.length + 1);
+    else tildes = Math.max(tildes, run!.length + 1);
+  }
+  const fence = ticks <= tildes ? "`".repeat(ticks) : "~".repeat(tildes);
+  return `${fence}\n${text}\n${fence}`;
+}
 
 // Model text with its filing citation lines removed, then contained. Only the
 // host cites a filing run, so whole citation lines go before containment,
@@ -448,6 +462,7 @@ export function resultPost(
   result: RunResult,
   run: RunFacts,
   configuration: FactoryConfiguration,
+  options?: { literalStandalone: true },
 ): ResultPost {
   const { comments, labels } = configuration;
   const triage = run.kind === "triage";
@@ -465,9 +480,13 @@ export function resultPost(
     ? `, stand-in for ${run.standIn.chosen}: ${standInReason(run.standIn.reason)}`
     : "";
   const footer = `<sub>${disclaimer} · ${run.kind}, \`${run.provider}/${run.model}@${run.effort}\`${standIn}, attempt ${run.attempt}, ${result.outcome}${result.reason ? `: ${result.reason}` : ""}</sub>`;
-  const framed = `${result.body}\n\n${footer}`;
+  const body = options?.literalStandalone
+    ? literalResult(result.body)
+    : result.body;
+  const framed = `${body}\n\n${footer}`;
   const name =
     (triage &&
+      !options?.literalStandalone &&
       configuration.version === 3 &&
       configuration.triageResult?.marker) ||
     resultMarker;
@@ -492,6 +511,7 @@ export function resultPost(
           ? [labels.triage]
           : [],
     ...(triage &&
+      !options?.literalStandalone &&
       result.outcome === "done" && {
         triage: {
           run: run.id,

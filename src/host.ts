@@ -142,11 +142,14 @@ import { credentialHealth, readCredentialObservations } from "./credentials.ts";
 import { createUsage } from "./usage.ts";
 import { createQuota, permissionRefusal, QuotaHeld } from "./quota.ts";
 import {
+  CommentPublicationHold,
   stopAction,
   type Action,
   type Phase,
+  type ResultPlacement,
   type RunUpdate,
 } from "./run-comment.ts";
+import { createActionRequests } from "./action-requests.ts";
 import { createEvents, providerStatus } from "./events.ts";
 import {
   createRunner,
@@ -219,6 +222,7 @@ type HostRun = Run & {
   // Its run result's comment and labels landed; retain the link while the
   // run report retries, including across a restart.
   resultLink?: string;
+  resultPlacement?: ResultPlacement;
   // Its run result and report are published completely.
   resultPosted?: true;
   // What became of each of its run result's findings, in order.
@@ -368,6 +372,7 @@ export function createHost(
   const statusPath = join(configuration.stateDirectory, "status.json");
   const pending = new Set<Promise<void>>();
   const events = createEvents(configuration.stateDirectory);
+  const actionRequests = createActionRequests(configuration.stateDirectory);
   let providerReadings: Snapshot["usage"] = {};
   let providerHolds: Snapshot["holds"] = {};
   const settings: Settings = {
@@ -431,6 +436,7 @@ export function createHost(
       !hold ||
       pausedEnding(run)?.paused.cause === "GitHub rate limit" ||
       run.resultLink !== undefined ||
+      run.resultPlacement !== undefined ||
       run.withdrawnResultId !== undefined ||
       run.resultPosted
     )
@@ -733,6 +739,10 @@ export function createHost(
       observed,
       pass.configuration,
       ports.now,
+      {
+        journalConsumed: configuration.actionRequestJournalConsumed === true,
+        appendActionRequest: actionRequests.append,
+      },
     );
     pass.platform = platform;
     // Runner delivery reads count toward the repository's quota hold.
@@ -948,21 +958,30 @@ export function createHost(
               continue;
             }
           }
-          const result = withFindings(run.result, run.findingRecords ?? []);
-          const post = resultPost(
-            result,
-            {
-              ...run,
-              id: terminalIdentity(run),
-              kind: run.continuation.runKind ?? "implement",
-              attempt: run.continuation.attempt,
-            },
-            run.configuration,
-          );
-          // Undefined once publication stopped the result.
-          let link: string | null | undefined = run.withdrawnResultId
-            ? undefined
-            : (run.resultLink ?? null);
+          let result = withFindings(run.result, run.findingRecords ?? []);
+          const frameResult = (options?: { literalStandalone: true }) =>
+            resultPost(
+              result,
+              {
+                ...run,
+                id: terminalIdentity(run),
+                kind: run.continuation.runKind ?? "implement",
+                attempt: run.continuation.attempt,
+              },
+              run.configuration,
+              options,
+            );
+          let post = frameResult();
+          let consolidated =
+            !post.triage &&
+            !run.resultLink &&
+            (platform.comments.consolidates ||
+              run.resultPlacement !== undefined);
+          // Ordinary consolidated results are written with their report.
+          let link: string | null | undefined =
+            run.withdrawnResultId || consolidated
+              ? undefined
+              : (run.resultLink ?? null);
           let waiting =
             "Publication waits for the configured validator's matching notice; restore automatic evaluation and retry the retained result";
           if (link === null)
@@ -970,6 +989,7 @@ export function createHost(
               link = await platform.postResult(run.issue, post, {
                 state: run.publication,
                 now: ports.now,
+                consolidate: platform.comments.consolidates,
                 ...(isRunner(name) && {
                   evaluate: (issue: number) => runner.request(name, issue),
                 }),
@@ -992,6 +1012,9 @@ export function createHost(
                 run.withdrawnResultId = terminalIdentity(run);
                 run.resultId = randomUUID();
                 run.result = { ...done, outcome: "stop", state, reason };
+                result = withFindings(run.result, run.findingRecords ?? []);
+                post = frameResult();
+                consolidated = platform.comments.consolidates;
                 issue.labels = [...new Set([...issue.labels, state])];
                 record(run);
                 report(`${name}#${run.issue} ${reason}`);
@@ -1002,7 +1025,12 @@ export function createHost(
             report(`${name}#${run.issue} ${waiting}`);
             await tell(pass, issue, {
               phase: phaseOf(run),
-              facts: { state: "running", reason: waiting },
+              facts: {
+                state: "running",
+                reason: waiting,
+                evidence: run.publication?.evidence?.url,
+                notice: run.publication?.notice,
+              },
             });
             continue;
           }
@@ -1011,6 +1039,9 @@ export function createHost(
             record(run);
             issue.labels = postedLabels(issue.labels, post);
           }
+          const consolidatedAcceptance =
+            !run.withdrawnResultId && run.publication?.condensedAcceptance;
+          if (consolidatedAcceptance) consolidated = true;
           try {
             await tell(pass, issue, {
               phase: phaseOf(run),
@@ -1019,7 +1050,11 @@ export function createHost(
                 reason: run.result.reason,
                 waits:
                   run.result.outcome === "stop" ? run.result.state : undefined,
-                link: link ?? run.publication?.evidence?.url,
+                link: consolidated
+                  ? undefined
+                  : (link ?? run.publication?.evidence?.url),
+                evidence: run.publication?.evidence?.url,
+                notice: run.publication?.notice,
               },
               result: {
                 ...result,
@@ -1029,15 +1064,40 @@ export function createHost(
                 },
                 withdrawn: run.withdrawnResultId,
               },
+              ...(consolidated && {
+                placement: {
+                  selected: run.resultPlacement,
+                  save(placement: ResultPlacement) {
+                    run.resultPlacement = placement;
+                    record(run);
+                  },
+                  legacy: () =>
+                    platform.postLegacyResult(
+                      run.issue,
+                      frameResult({ literalStandalone: true }),
+                    ),
+                },
+              }),
             });
+            if (consolidated && !consolidatedAcceptance) {
+              await platform.finishResultLabels(run.issue, post);
+              issue.labels = postedLabels(issue.labels, post);
+            }
           } catch (error) {
             if (repositoryWide(error)) throw error;
             // An issue-local failure stays with its run, which keeps its
             // publication progress and retries only this report.
             record(run);
-            report(
-              `${name}#${run.issue} terminal report was not written; a later pass retries it: ${error}`,
-            );
+            const reason =
+              error instanceof CommentPublicationHold
+                ? `Publication held: ${error.message}`
+                : `Terminal report was not written; a later pass retries it: ${error}`;
+            report(`${name}#${run.issue} ${reason}`);
+            if (error instanceof CommentPublicationHold)
+              await tell(pass, issue, {
+                phase: phaseOf(run),
+                facts: { state: "running", reason },
+              });
             continue;
           }
           run.resultPosted = true;
@@ -1450,7 +1510,9 @@ export function createHost(
           exited: true,
           exitedAt: new Date(recorded.exitedAt ?? ports.now()),
           ended:
-            (recorded.publication || recorded.resultLink) &&
+            (recorded.publication ||
+              recorded.resultLink ||
+              recorded.resultPlacement) &&
             !recorded.resultPosted
               ? null
               : recorded.interrupted
@@ -2167,6 +2229,13 @@ export function createHost(
     // Finish any earlier append and policy write before loading policy or
     // making a new observation. Persistence failure prevents this pass.
     events.recover();
+    try {
+      actionRequests.recover();
+    } catch (error) {
+      report(
+        `Action-request journal recovery failed; pending requests will retry: ${error}`,
+      );
+    }
     if (!started) {
       start();
       started = true;

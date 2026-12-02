@@ -11,6 +11,7 @@ export const holdKeys = {
   parentReadiness: "parent-readiness",
 } as const;
 export type HoldKey = (typeof holdKeys)[keyof typeof holdKeys];
+export type Hold = { key: HoldKey; reason: string };
 
 // A hold comment's marker line, keyed by its reason, and the wording of its
 // next line while the reason holds and once it is resolved.
@@ -21,13 +22,19 @@ const resolved = "Resolved: this reason no longer holds the issue.";
 export async function reconcileHolds(
   tracker: IssueTracker,
   issue: number,
-  holds: { key: HoldKey; reason: string }[],
+  holds: Hold[],
+  compact = false,
+  comments?: Comment[],
 ): Promise<void> {
-  const comments = await tracker.comments(issue);
+  const observed = comments ?? (await tracker.comments(issue));
+  const preClaim = "pre-claim";
   const pending = new Map<string, string>(
-    holds.map((hold) => [hold.key, hold.reason]),
+    compact && holds.length
+      ? [[preClaim, holds.map((hold) => hold.reason).join("; ")]]
+      : holds.map((hold) => [hold.key, hold.reason]),
   );
-  for (const comment of comments) {
+  for (const comment of observed) {
+    if (comment.author?.bot !== true || !isHoldComment(comment.body)) continue;
     const match = markerLine.exec(comment.body);
     if (!match) continue;
     const key = match[1];

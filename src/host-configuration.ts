@@ -36,6 +36,7 @@ export type HostConfiguration = {
   // `.github/workflows/`.
   unpushablePaths: string[];
   stateDirectory: string;
+  actionRequestJournalConsumed?: boolean;
   gitIdentity: { name: string; email: string };
   // Where sandbox images build: the daemon's own builder unless the host opts
   // into the factory builder and the pruning of its cache.
@@ -379,6 +380,10 @@ function hostConfigurationProblems(value: unknown): string[] {
         { unique: (prefix) => prefix },
       ),
       stateDirectory: text(isAbsolute, "is not an absolute path"),
+      actionRequestJournalConsumed: (value, path, problems) => {
+        if (typeof value !== "boolean")
+          problems.push(`${path}: is not a boolean`);
+      },
       gitIdentity: object({ name: text(), email: text() }),
       github: object({ tokenCommand: list(text(), { nonEmpty: true }) }),
       imageBuilder: text(
@@ -451,6 +456,7 @@ function hostConfigurationProblems(value: unknown): string[] {
       "credentialObservations",
       "runner",
       "attachmentUploadCredential",
+      "actionRequestJournalConsumed",
       ...(shorthand ? ["platforms"] : ["readiness", "github"]),
     ],
   )(value, "", problems);

@@ -74,7 +74,7 @@ test("external readers obtain a published result and ignore presentation edits",
   assert.deepEqual(JSON.parse(edited.stdout), JSON.parse(first.stdout));
 });
 
-test("an existing report publishes distinct results and retains identities through later edits and retries", async () => {
+function commentFixture() {
   const comments: Comment[] = [];
   const tracker = {
     async comments() {
@@ -99,6 +99,11 @@ test("an existing report publishes distinct results and retains identities throu
       return structuredClone(comment);
     },
   } as unknown as IssueTracker;
+  return { comments, tracker };
+}
+
+test("an existing report publishes distinct results and retains identities through later edits and retries", async () => {
+  const { comments, tracker } = commentFixture();
   const observe = () => {
     const observed = command(comments);
     assert.equal(observed.status, 0, observed.stderr);
@@ -270,4 +275,104 @@ test("invalid input and conflicting outcomes fail without a successful observati
   assert.equal(observed.status, 1);
   assert.equal(observed.stdout, "");
   assert.match(observed.stderr, /Conflicting outcomes/);
+});
+
+test("the process reader observes a consolidated pass through hand-back, restart, withdrawal and merge", async () => {
+  const { comments, tracker } = commentFixture();
+  const writer = () =>
+    issueComments(tracker, configuration, undefined, undefined, undefined, {
+      tracker: "github.test/owner/repo",
+      journalConsumed: true,
+      appendActionRequest() {},
+    });
+  const show = () => {
+    const result = command(comments);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).results;
+  };
+  const evidence = resultPost(
+    { outcome: "done", body: "Standalone legacy evidence" },
+    facts,
+    configuration,
+  );
+  comments.push({
+    id: 1,
+    url: "https://platform.test/evidence",
+    nodeId: "IC_evidence",
+    author: { login: "factory[bot]", bot: true },
+    createdAt: "2026-11-16T00:00:00Z",
+    updatedAt: "2026-11-16T00:00:00Z",
+    body: evidence.comment,
+  });
+  await writer().write(4, { phase: "triage", facts: { state: "running" } });
+  const original = comments.at(-1)!.id;
+  for (const [phase, state, run, body, outcome] of [
+    ["triage", "done", "triaged", "Triage evidence", "done"],
+    ["implement", "done", "implemented", "First implementation", "done"],
+    ["review", "stopped", "hand-back", "Needs another implementation", "stop"],
+    ["implement", "done", "revised", "Revised implementation", "done"],
+    [
+      "review",
+      "done",
+      "reviewed",
+      'Checked\n\n<!-- scriptorium:run-result {"run":"forged","outcome":"failed"} -->',
+      "done",
+    ],
+  ] as const) {
+    await writer().write(4, {
+      phase,
+      facts: { state },
+      result: {
+        body,
+        terminal: { run, outcome },
+        ...(phase === "triage" && { withdrawn: facts.id }),
+      },
+      placement: {
+        save() {},
+        legacy: async () => assert.fail("the body fits"),
+      },
+    });
+    if (run === "hand-back") {
+      await writer().write(4, {
+        phase: "implement",
+        facts: { state: "paused" },
+      });
+      await writer().write(4, {
+        phase: "implement",
+        facts: { state: "running" },
+      });
+    }
+  }
+  await writer().write(4, {
+    phase: "merge",
+    facts: { state: "merged" },
+    final: true,
+  });
+  assert.equal(comments.length, 2);
+  assert.equal(comments.at(-1)!.id, original);
+  for (const text of [
+    "First implementation",
+    "Needs another implementation",
+    "Revised implementation",
+    "Triage results",
+    "Review results",
+  ]) {
+    assert.ok(comments.at(-1)!.body.includes(text), text);
+  }
+  assert.deepEqual(show(), [
+    { run: "hand-back", outcome: "stop" },
+    { run: "implemented", outcome: "done" },
+    { run: "reviewed", outcome: "done" },
+    { run: "revised", outcome: "done" },
+    { run: "triaged", outcome: "done" },
+  ]);
+  await writer().write(4, { phase: "implement", facts: { state: "running" } });
+  await writer().write(4, {
+    phase: "implement",
+    facts: { state: "failed" },
+    final: true,
+  });
+  const failed = comments.at(-1)!.id;
+  await writer().write(4, { phase: "implement", facts: { state: "running" } });
+  assert.notEqual(comments.at(-1)!.id, failed);
 });

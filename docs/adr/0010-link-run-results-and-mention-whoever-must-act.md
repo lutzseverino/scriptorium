@@ -1,5 +1,10 @@
 # Link run results and mention whoever must act
 
+The compatible staffed route follows
+[ADR 0017](0017-consolidate-factory-pass-records.md) for ordinary results and
+action requests. This decision still governs legacy publication and custom
+template compatibility.
+
 The default run comment no longer copies the latest run result. It shows a
 lead line (a status marker, the pass's state, and who must act when a person
 must), one line of phase states, and one line per finished phase with its

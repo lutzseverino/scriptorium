@@ -71,7 +71,7 @@ host configuration itself.
 
 The host configuration is one JSON file. Every field is required except
 `providers.claude-code.usageCredential`, `implement`, `imageBuilder`, `imageRetention`, `imageStorage`,
-`credentialObservations`, `runner` and the fields whose default the table below gives. Unknown fields are refused,
+`credentialObservations`, `runner`, `actionRequestJournalConsumed` and the fields whose default the table below gives. Unknown fields are refused,
 and nothing comes from environment variables.
 
 ```json
@@ -807,6 +807,13 @@ Refused readiness is a skip with its reason in the process log and the
 
 ### Hold comments
 
+With [consolidated run comments](#consolidated-comments-and-rollout), an
+active pass shows its current holds in the run comment and keeps earlier
+holds with the phase that observed them. Before a pass starts, one notice
+holds all current actionable reasons. The factory edits it in place when
+those reasons change and when they clear. The rules below describe the
+legacy route and which holds warrant publication on either route.
+
 The factory comments on actionable holds: refused readiness (the actor, a
 missing role, a parent's edit after readiness, or a missing, unknown-format,
 unreadable or non-approving contract result),
@@ -1161,6 +1168,52 @@ requests.
 
 ## Run comments
 
+### Consolidated comments and rollout
+
+The host supports one ordinary record per pass through triage, implementation,
+review and merge. The current action shows the recipient, question and answer
+path. Collapsed phase sections keep the full ordinary result bodies as literal
+text and record holds. Stops, resumes, review hand-backs and restarts keep
+editing that comment. A pass after terminal failure starts a new comment.
+
+Placement is fixed when each result first publishes. If the complete comment
+with a new result would exceed 65,536 characters, the factory publishes that
+result through the legacy result writer and links it from the phase. It keeps
+already-inline results where they were published. If the complete linked form
+also exceeds the limit, publication enters a hold and retries the retained
+result. The process log names this hold. Keep the saved placement and the run
+record across recovery. [The result reader](terminal-results.md) observes both
+placements through its version 1 interface.
+
+The selected prepared Agent Brief, the configured validator's notice, the
+factory's Accept-mode attestation and exact-body publication proof stay
+separate because trust checks authenticate their author, identity or unedited
+revision. The run comment links these records. Ready-label events, pull request
+reviews, threads and check outcomes keep their existing authority.
+
+Set the optional host setting `actionRequestJournalConsumed` to `true` only
+when a staffed consumer is handling the [action-request journal](#action-request-journal)
+and all repositories using the consolidated route have compatible installed
+rules. Omission or `false` keeps the legacy comment route and separate fresh
+owner and maintainer action comments. Repositories with custom `comments.run`
+or `comments.action` templates keep the legacy route, with the same `{result}`
+and phase and action `{link}` inputs. A verified human reporter still gets one
+fresh pointer per request and replies on the issue through the existing route.
+
+Existing hosts and installed rules can continue together. Upgrade the host
+with the switch off while compatible installed rules and consumers are being
+verified. Before wider activation, adopt the capacity follow-up under
+[Repo Canon #1345](https://github.com/lutzseverino/repo-canon/issues/1345),
+deploy the staffed consumer with its own checkpoint and complete the
+[controlled pilot in #332](https://github.com/lutzseverino/scriptorium/issues/332).
+The pilot covers a real staffed handoff, a fresh reporter pointer and reply,
+an edit with unchanged labels, restart and delivery deduplication, and an
+actual overflow publication. Activate the switch for the pilot within that
+scope. Deployments without a verified staffed route keep the legacy default.
+The source merge and fixture tests supply no live pilot evidence.
+
+### Run comment layout
+
 Each pass through the pipeline has one run comment on its issue, or on the
 pull request of an independent review, from its first launch, triage or
 implement on readiness, to merge or failure. Every run kind, stop and resume
@@ -1295,13 +1348,17 @@ process redacted its own logs as it wrote them.
 
 ## State directory
 
-The process owns everything under `stateDirectory`:
+The process owns everything under `stateDirectory`. The two
+[action-request journal](#action-request-journal) files stay together across
+restart, separately from the operational event stream.
 
 | Path                                                | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `status.json`                                       | The status file.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `events.jsonl`                                      | The append-only [operational event stream](#operational-events) for external delivery.                                                                                                                                                                                                                                                                                                                                                            |
 | `events-state.json`                                 | The process-owned event checkpoint and pending append, including its related usage or owner policy write. Keep it with the event stream across restarts.                                                                                                                                                                                                                                                                                          |
+| `action-requests.jsonl`                             | The append-only [action-request journal](#action-request-journal) for a staffed consumer.                                                                                                                                                                                                                                                                                                                                                         |
+| `action-requests-state.json`                        | The process-owned journal checkpoint and pending append. Keep it with the journal across restarts.                                                                                                                                                                                                                                                                                                                                                |
 | `repositories/<owner>/<name>/clone/`                | The shared clone. Each pass resets it to the remote's default branch; sandboxes never mount it.                                                                                                                                                                                                                                                                                                                                                   |
 | `repositories/<owner>/<name>/clone/.sandcastle/`    | Legacy Sandcastle linked worktrees kept after upgrade for inspection; first-launch recovery copies their work into run clones and leaves them untouched.                                                                                                                                                                                                                                                                                          |
 | `repositories/<owner>/<name>/run-clones/issue-<n>/` | The claim's private run clone, made with `git clone --no-hardlinks`, without alternates or shared objects. The sandbox works directly in this clone on `factory/issue-<n>` using Sandcastle's `head` strategy.                                                                                                                                                                                                                                    |
@@ -2883,6 +2940,29 @@ value can watch the status file directly. For homelab monitoring's `record`
 check, read the state directory's `status.json` with timestamp
 `credentials.observedAt`, field `credentials.health` and healthy value
 `healthy`.
+
+## Action-request journal
+
+Under `stateDirectory`, `action-requests.jsonl` is the version 1 producer
+interface for staffed owner and maintainer routes. The host writes the
+question to the issue before appending its request. Each complete line is
+one JSON object with these fields.
+
+| Field       | Value                                                                                                                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `version`   | `1`.                                                                                                                                                                                 |
+| `key`       | An opaque identity for the tracker and issue, run-comment ID, action occasion and recipient. Retries reuse it. A new request gets a new identity even when the labels stay the same. |
+| `recipient` | `owner` or `maintainers`.                                                                                                                                                            |
+| `permalink` | The run-comment URL where the recipient reads the question and its answer path.                                                                                                      |
+| `time`      | The tracker timestamp of the run-comment write.                                                                                                                                      |
+
+The stream contains routing data only. The question stays in the issue
+comment. The host stores a write-ahead checkpoint in
+`action-requests-state.json` and completes interrupted appends on recovery.
+Consumers read complete newline-terminated records and keep their own
+checkpoint and retry state. Scriptorium sends no notifications and makes no
+exactly-once delivery claim. `events.jsonl` continues to carry the separate
+operational event contract.
 
 ## Operational events
 

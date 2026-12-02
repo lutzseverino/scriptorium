@@ -61,6 +61,8 @@ export type Publication = {
     url: string;
   };
   evidenceIntent?: { body: string; after: number; deletion: string | null };
+  notice?: string;
+  condensedAcceptance?: true;
   // The revision and body source an acceptance attests, saved before its
   // attestation is posted as the evidence.
   accepted?: Pick<ReviewAttestationFacts, "revision" | "source">;
@@ -74,6 +76,7 @@ export type PublicationProgress = {
   // repository's runner, instead of dispatching its workflow.
   evaluate?(issue: number): void;
   now?(): Date;
+  consolidate?: boolean;
   save(state: Publication): void;
 };
 
@@ -103,6 +106,10 @@ export async function publishContract(
     state = {
       mode: mode.mode,
       ...(mode.mode === "body" && { cutoff: mode.cutoff }),
+      ...(progress.consolidate &&
+        post.triage.revision !== undefined && {
+          condensedAcceptance: true,
+        }),
     };
     save();
   }
@@ -160,6 +167,10 @@ export async function publishContract(
       throw error;
     }
     if (!notice) return null;
+    if (state.notice !== notice.comment.url) {
+      state.notice = notice.comment.url;
+      save();
+    }
     if (!state.readyRequested) {
       const issue = await tracker.issue(number);
       if (issue.labels.includes(ready))
@@ -476,6 +487,10 @@ export async function publishContract(
     })
   )
     return null;
+  if (state.notice !== proofNotice.comment.url) {
+    state.notice = proofNotice.comment.url;
+    save();
+  }
   const durable = await contractFile<SourceRecord>(
     connection,
     `issues/${number}.json`,
@@ -604,12 +619,15 @@ async function acceptContract(
       run: post.triage!.run,
       ...state.accepted,
     });
+    const report = state.condensedAcceptance
+      ? `✅ **Contract holds**\n\n<details>\n<summary>Reviewed revision</summary>\n\n\`${requested}\`\n\n</details>\n\n${post.triage!.footer}\n`
+      : post.comment.slice(0, -post.marker.length);
     await evidenceComment(
       connection,
       number,
       state,
       save,
-      `${post.comment.slice(0, -post.marker.length)}${line}\n${post.marker}`,
+      `${report}${line}\n${post.marker}`,
       post.marker,
       triage.author,
       configuration.contractResult,
@@ -660,6 +678,10 @@ async function acceptContract(
     throw new ContractPublicationHold(
       `${link} refuses the review attestation: ${review.refusal}`,
     );
+  if (state.notice !== notice.comment.url) {
+    state.notice = notice.comment.url;
+    save();
+  }
   const ready = configuration.labels.ready;
   if (!state.readyRequested) {
     // The first notice naming the attestation was published when its comment

@@ -46,7 +46,8 @@ retain it. Accepted results in that pass are retained unless withdrawn,
 including when a later result replaces the visible result body. Consumers reread current
 comment bodies instead of watching only new comment IDs. Standalone results
 using Scriptorium's default result marker are also readable and deduplicate
-against the run comment. Older reports without retained identities and older
+against the run comment. The same interface observes a result in a collapsed
+phase of a consolidated comment and a result linked after capacity overflow. Older reports without retained identities and older
 standalone triage results using a custom marker provide no readable guarantee.
 
 If the validator selects another contract source after a triage brief was

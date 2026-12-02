@@ -1,20 +1,9 @@
 // Durable operational transitions. A write-ahead record keeps each event's
 // identity, exact append bytes and policy write together across process exits.
 import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  writeFileSync,
-  writeSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { durableAppend, durableReplace } from "./durable-append.ts";
 import {
   claimThresholds,
   reached,
@@ -172,31 +161,11 @@ type Record = {
   pending?: Pending;
 };
 
-// Sync the replacement and its directory before publishing any dependent
-// change. Used for both the write-ahead record and the policy it protects.
-function replace(path: string, text: string) {
-  mkdirSync(dirname(path), { recursive: true });
-  const partial = `${path}.partial`;
-  const file = openSync(partial, "w", 0o600);
-  try {
-    writeFileSync(file, text);
-    fsyncSync(file);
-  } finally {
-    closeSync(file);
-  }
-  renameSync(partial, path);
-  const directory = openSync(dirname(path), "r");
-  try {
-    fsyncSync(directory);
-  } finally {
-    closeSync(directory);
-  }
-}
-
 export function createEvents(stateDirectory: string) {
   const path = join(stateDirectory, "events-state.json");
   const log = join(stateDirectory, "events.jsonl");
-  const save = (record: Record) => replace(path, `${JSON.stringify(record)}\n`);
+  const save = (record: Record) =>
+    durableReplace(path, `${JSON.stringify(record)}\n`);
 
   function recover(): Record {
     let record: Record;
@@ -217,34 +186,12 @@ export function createEvents(stateDirectory: string) {
     }
     const pending = record.pending;
     if (pending) {
-      mkdirSync(stateDirectory, { recursive: true });
-      const file = openSync(log, "a+", 0o600);
-      try {
-        const bytes = Buffer.from(pending.text);
-        const written = fstatSync(file).size - pending.offset;
-        if (written < 0 || written > bytes.length)
-          throw new Error(
-            "the event log length disagrees with its pending append",
-          );
-        const prefix = Buffer.alloc(written);
-        if (
-          readSync(file, prefix, 0, written, pending.offset) !== written ||
-          !prefix.equals(bytes.subarray(0, written))
-        )
-          throw new Error("the event log disagrees with its pending append");
-        // A short append, even inside a JSON line or UTF-8 character, resumes
-        // at the exact byte. Committed bytes are never rewritten or truncated.
-        for (let at = written; at < bytes.length;) {
-          const count = writeSync(file, bytes, at, bytes.length - at);
-          if (count === 0) throw new Error("the event append made no progress");
-          at += count;
-        }
-        fsyncSync(file);
-      } finally {
-        closeSync(file);
-      }
+      durableAppend(log, pending.offset, pending.text);
       if (pending.write)
-        replace(join(stateDirectory, pending.write.file), pending.write.text);
+        durableReplace(
+          join(stateDirectory, pending.write.file),
+          pending.write.text,
+        );
       delete record.pending;
       save(record);
     }

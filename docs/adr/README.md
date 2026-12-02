@@ -40,7 +40,8 @@ This directory records consequential decisions local to the factory.
 - [Link run results and mention whoever must act](0010-link-run-results-and-mention-whoever-must-act.md):
   the default run comment shows each run result's lead line and link instead of a copy,
   the result's disclosure moves to a footer, and the action comment mentions
-  the person who must act.
+  the person who must act. Its ordinary results and staffed action delivery
+  are superseded on the compatible staffed route by ADR 0017.
 - [Own the formats the factory reads, and import Repo Canon's contract module](0011-own-the-formats-the-factory-reads.md):
   the configuration, model policy and run-result footer are Scriptorium's; the
   model policy moves to `.scriptorium/model-policy.json`; the contract
@@ -61,3 +62,6 @@ This directory records consequential decisions local to the factory.
 - [Wait on pending required checks in the handoff gate](0016-wait-on-pending-required-checks-in-the-handoff-gate.md):
   an implement run hands off a pushed head, and the host's gate waits on its
   pending required checks.
+- [Consolidate factory pass records](0017-consolidate-factory-pass-records.md):
+  a compatible staffed route keeps ordinary records in one run comment,
+  preserves authenticated evidence and journals action requests.
