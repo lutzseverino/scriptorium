@@ -822,10 +822,9 @@ export function repositoryPlatform(
           triggers && !contract?.grantVerdict
             ? await actor(issue.author)
             : undefined;
-        const replies =
-          reporter && !contract?.grantVerdict
-            ? await issueTracker.comments(issue.number)
-            : [];
+        const replies = reporter
+          ? await issueTracker.comments(issue.number)
+          : [];
         const authorReply =
           replies
             .filter(
@@ -851,14 +850,13 @@ export function repositoryPlatform(
           createdAt: issue.createdAt,
           ...(carried && { carriedAt: carried.time }),
           ...(author && { author, filingRun: filingRun(issue) }),
-          ...(reporter &&
-            !contract?.grantVerdict && {
-              reporter: {
-                at: reporter.time,
-                actor: await actor(reporter.actor),
-              },
-              authorReply,
-            }),
+          ...(reporter && {
+            reporter: {
+              at: reporter.time,
+              actor: await actor(reporter.actor),
+            },
+            authorReply,
+          }),
           labels: issue.labels,
           ...(await readContinuation(
             issue.number,

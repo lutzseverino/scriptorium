@@ -364,9 +364,12 @@ by a later change grants no readiness. The contract result's other checks
 still apply.
 
 With a v5 verdict, an authorized `labels.triage` application can trigger
-triage while `labels.ready` stays. Accepting the same revision with a current
-grant removes triage and keeps the existing ready application. An edited
-source needs a new application and grant.
+triage while `labels.ready` stays, and a reporter's reply to a
+`labels.reporter` stop still starts triage. Accepting the same revision with a
+current grant removes triage and keeps the existing ready application. An
+edited source needs a new application and grant. A verdict that predates the
+latest ready application waits for its evaluation, and a `labels.ready` other
+than `state:ready` holds v5 readiness visibly.
 
 ### Migrating from version 2
 

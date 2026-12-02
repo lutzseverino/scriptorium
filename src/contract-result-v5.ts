@@ -269,11 +269,24 @@ export function grantVerdictReadiness(
   labels: PlatformConventions["labels"],
 ): { at: string } | ReadinessHold {
   const { grant } = verdict;
-  if (grant.status !== "current")
+  if (labels.ready !== readyLabel)
     return {
-      reason: `is held: the validator's readiness grant is ${grant.status}; obtain a current grant for ${labels.ready}`,
+      reason: `is held: v5 grant verdicts name ${readyLabel}; map labels.ready to it`,
       waiting: false,
     };
+  // A ready application the verdict hasn't seen waits for its evaluation.
+  // Other facts can't end this hold, so the hold comment itself can't flip it.
+  if (grant.status !== "current")
+    return verdict.evaluation.observedEventId === live.facts.observedEventId
+      ? {
+          reason: `is held: the validator's readiness grant is ${grant.status}; obtain a current grant for ${labels.ready}`,
+          waiting: false,
+        }
+      : {
+          reason:
+            "waits: the v5 verdict predates the latest ready application; automatic evaluation must refresh its decision",
+          waiting: true,
+        };
   const stopped = stopLabels(labels).find((label) =>
     issue.labels.includes(label),
   );

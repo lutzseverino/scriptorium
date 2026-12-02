@@ -2413,6 +2413,24 @@ test("only a new reporter-state author reply retriggers triage, once, under a tr
   );
 });
 
+test("a reporter reply still retriggers triage beside a kept v5 grant", () => {
+  const candidate = issue(4, [labels.ready, labels.reporter], {
+    author: { kind: "user", login: "reporter", role: null },
+    reporter: { at: "2026-10-08T00:00:00Z", actor: owner },
+    authorReply: "2026-10-09T00:00:00Z",
+    grantVerdict: true,
+    ready: { at: "2026-10-04T00:00:00Z", verdict: true },
+  });
+  assert.equal(
+    launchOf(decide({ issues: [candidate] }))?.continuation.runKind,
+    "triage",
+  );
+  assert.equal(
+    launchOf(decide({ issues: [{ ...candidate, authorReply: null }] })),
+    undefined,
+  );
+});
+
 test("a consumed opening or label cannot repeat triage; a later trusted label can", () => {
   const candidate = issue(4, [], { author: owner, lastTriageAt: now });
   assert.equal(launchOf(decide({ issues: [candidate] })), undefined);

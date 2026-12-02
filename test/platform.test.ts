@@ -10,6 +10,7 @@ import {
 } from "@lutzseverino/postern";
 import { relationshipSections, repositoryPlatform } from "../src/platform.ts";
 import { closes, readinessExclusion } from "../src/readiness.ts";
+import { grantVerdictReadiness } from "../src/contract-result-v5.ts";
 import v5 from "./fixtures/issue-contract-v5.json" with { type: "json" };
 import {
   briefComment,
@@ -472,6 +473,37 @@ test("v5 requires the configured verdict author and the full schema", async () =
     malformedIssue.contractHold!.reason,
     /latest v5 verdict is malformed/,
   );
+});
+
+test("an ended v5 grant waits for an unseen ready application and holds visibly otherwise", () => {
+  const example = v5.examples.find(({ name }) => name === "withdrawn grant")!;
+  const verdict = JSON.parse(
+    example.line.slice(`<!-- ${contractResult.marker} `.length, -4),
+  );
+  const readiness = (observedEventId: string, ready = grantLabels.ready) =>
+    grantVerdictReadiness(
+      verdict,
+      { labels: [ready] } as Parameters<typeof grantVerdictReadiness>[1],
+      [],
+      { facts: { observedEventId } } as Parameters<
+        typeof grantVerdictReadiness
+      >[3],
+      { ...grantLabels, ready },
+    );
+  assert.deepEqual(readiness(verdict.evaluation.observedEventId), {
+    reason: `is held: the validator's readiness grant is withdrawn; obtain a current grant for ${grantLabels.ready}`,
+    waiting: false,
+  });
+  assert.deepEqual(readiness("103"), {
+    reason:
+      "waits: the v5 verdict predates the latest ready application; automatic evaluation must refresh its decision",
+    waiting: true,
+  });
+  assert.deepEqual(readiness("103", "ready-for-agent"), {
+    reason:
+      "is held: v5 grant verdicts name state:ready; map labels.ready to it",
+    waiting: false,
+  });
 });
 
 test("v5 keeps parent links as a separate gate and requires readiness for closure", async () => {

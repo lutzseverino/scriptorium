@@ -82,12 +82,6 @@ export function triageTrigger(
     }) === null
       ? { id: `label:${issue.triage.at}`, at: issue.triage.at }
       : null;
-  if (issue.grantVerdict && issue.labels.includes(labels.ready))
-    return configured(labels, (role) => role.stop).some(
-      (label) => label !== labels.triage && issue.labels.includes(label),
-    )
-      ? null
-      : labelTrigger();
   if (labels.reporter && issue.labels.includes(labels.reporter)) {
     return issue.reporter &&
       issue.authorReply &&
@@ -101,6 +95,12 @@ export function triageTrigger(
       ? { id: `reply:${issue.authorReply}`, at: issue.authorReply }
       : null;
   }
+  if (issue.grantVerdict && issue.labels.includes(labels.ready))
+    return configured(labels, (role) => role.stop).some(
+      (label) => label !== labels.triage && issue.labels.includes(label),
+    )
+      ? null
+      : labelTrigger();
   if (
     configured(
       labels,
