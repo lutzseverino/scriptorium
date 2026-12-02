@@ -96,6 +96,17 @@ export const labelRoles = {
       },
     ],
   },
+  wontfix: {
+    versions: { 2: "optional", 3: "optional" },
+    stop: true,
+    excludes: [
+      {
+        precedence: 2,
+        from: ["triage", "fresh", "retry", "merge", "resume"],
+        reason: (label) => `labelled ${label}`,
+      },
+    ],
+  },
   ready: {
     versions: { 2: "required", 3: "required" },
     applied: true,

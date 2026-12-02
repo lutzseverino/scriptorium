@@ -73,6 +73,21 @@ export function triageTrigger(
   const newer = (at: string) =>
     (!issue.lastTriageAt || Date.parse(at) > Date.parse(issue.lastTriageAt)) &&
     (!issue.carriedAt || Date.parse(at) > Date.parse(issue.carriedAt));
+  const labelTrigger = () =>
+    issue.triage &&
+    newer(issue.triage.at) &&
+    actorRefusal(issue.triage.actor, policy, {
+      subject: labels.triage!,
+      action: "applied",
+    }) === null
+      ? { id: `label:${issue.triage.at}`, at: issue.triage.at }
+      : null;
+  if (issue.grantVerdict && issue.labels.includes(labels.ready))
+    return configured(labels, (role) => role.stop).some(
+      (label) => label !== labels.triage && issue.labels.includes(label),
+    )
+      ? null
+      : labelTrigger();
   if (labels.reporter && issue.labels.includes(labels.reporter)) {
     return issue.reporter &&
       issue.authorReply &&
@@ -93,15 +108,8 @@ export function triageTrigger(
     ).some((label) => issue.labels.includes(label))
   )
     return null;
-  if (
-    issue.triage &&
-    newer(issue.triage.at) &&
-    actorRefusal(issue.triage.actor, policy, {
-      subject: labels.triage!,
-      action: "applied",
-    }) === null
-  )
-    return { id: `label:${issue.triage.at}`, at: issue.triage.at };
+  const triggered = labelTrigger();
+  if (triggered) return triggered;
   if (
     newer(issue.createdAt) &&
     (issue.filedByTrustedRun ||

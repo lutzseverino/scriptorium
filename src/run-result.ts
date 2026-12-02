@@ -248,6 +248,7 @@ function stopStates(
   return stopLabels(labels).filter(
     (label) =>
       label !== labels.triage &&
+      label !== labels.wontfix &&
       (label !== labels.carried || kind === "triage"),
   );
 }
@@ -506,7 +507,9 @@ export function resultPost(
     remove: !triage
       ? []
       : labels.carried && result.state === labels.carried
-        ? stopLabels(labels).filter((label) => label !== labels.carried)
+        ? stopLabels(labels).filter(
+            (label) => label !== labels.carried && label !== labels.wontfix,
+          )
         : labels.triage
           ? [labels.triage]
           : [],

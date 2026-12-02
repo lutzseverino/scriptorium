@@ -145,8 +145,8 @@ and nothing comes from environment variables.
 | `pollSeconds`                           | The wait between passes.                                                                                                                                                                                                                             |
 | `platforms.<name>`                      | One entry per [hosting platform](#hosting-platform) the served repositories are on; `github` is the only one. A repository on a platform without an entry isn't served.                                                                              |
 | `platforms.<name>.tokenCommand`         | The executable and leading arguments that print a token for a repository on that platform. See [token command](#token-command).                                                                                                                      |
-| `platforms.<name>.authorizedRoles`      | The platform's role names whose holders' [readiness](#readiness) the factory accepts. On `github`: `admin`, `maintain`, `write`, `triage` or `read`.                                                                                                 |
-| `platforms.<name>.neverAuthorize`       | Accounts, by the login the platform reports, whose readiness never counts, whatever their role, outside the [factory-triage exception](#readiness). Optional where the platform marks bots, as GitHub does; required where it doesn't.               |
+| `platforms.<name>.authorizedRoles`      | The platform's authorized roles for pre-v5 [readiness](#readiness), triggers and parent links. On `github`: `admin`, `maintain`, `write`, `triage` or `read`.                                                                                        |
+| `platforms.<name>.neverAuthorize`       | Accounts excluded from pre-v5 readiness, triggers, parent links and trusted findings. Optional where the platform marks bots, as GitHub does; required where it doesn't.                                                                             |
 | `unpushablePaths`                       | Path prefixes inside a repository that the factory's GitHub App can't push, such as `.github/workflows/`. Unpushed commits under these paths fail without a retry, naming the paths; see [run outcomes](#run-outcomes).                              |
 | `stateDirectory`                        | The absolute path of the directory the process owns.                                                                                                                                                                                                 |
 | `gitIdentity`                           | The `name` and `email` that commits made from the clones carry.                                                                                                                                                                                      |
@@ -679,7 +679,7 @@ body and interprets no implementation contract. On GitHub its links and
 blockers are native; on a platform without native links Postern reads them
 from the issue's `Parent` and `Blocked by` sections, which the factory names.
 
-- **Person-applied authorization.** Except for the factory's own triage run
+- **Pre-v5 person-applied authorization.** Except for the factory's own triage run
   below, the account that last applied the ready label must be a person holding
   one of its platform's `authorizedRoles` now, by the role name the platform
   reports. The factory reads that account's repository role on every pass,
@@ -689,7 +689,7 @@ from the issue's `Parent` and `Blocked by` sections, which the factory names.
   issue for that pass. The validator applies its own role rule as well, so a
   host can narrow who starts runs but never widen it; a refusal names the
   role.
-- **Version 3 factory-triage exception.** With `runKinds.triage` on and
+- **Pre-v5 factory-triage exception.** With `runKinds.triage` on and
   `triageResult` configured, readiness the factory's own triage run applied
   counts without a role when its latest application is by `triageResult.author`
   and the validator's current result approves that event and verifies the
@@ -703,7 +703,8 @@ from the issue's `Parent` and `Blocked by` sections, which the factory names.
   carries a line `<!-- <marker> {…} -->` under the configured marker, and
   parses that line's JSON object. It reads formats
   `repo-canon/issue-contract-state/v1`, `repo-canon/issue-contract-state/v2`,
-  `repo-canon/issue-contract-state/v3` and `repo-canon/issue-contract-state/v4`.
+  `repo-canon/issue-contract-state/v3`, `repo-canon/issue-contract-state/v4` and
+  `repo-canon/issue-contract-state/v5`.
   Repo Canon's installed reader validates a v3 Seams exemption or v4 factory
   review wrapper, then the factory applies every check of its v1 or v2 base to
   the top-level decision. The historical exemption grants no readiness; a v4
@@ -762,7 +763,18 @@ from the issue's `Parent` and `Blocked by` sections, which the factory names.
   current, so it holds every ready issue. This is a pickup-snapshot guarantee,
   not an atomic lock against a contract edit after pickup.
 
-- **Parent body revision binding.** A parent's ready label must be newer than
+- **V5 grant verdict.** The configured verdict author authenticates the
+  validator’s grant judgment. The host requires the live ready label, a
+  matching latest application, a matching selected source and revision, and
+  the current observation digest with exact body and comment edit identities.
+  A digest mismatch waits for automatic reevaluation. Live configured stops
+  exclude readiness even when the verdict records a current grant. A stop
+  answered without changing the source can reuse that grant after
+  reevaluation. Removing ready withdraws the grant, and reapplying needs a
+  new grant. Editing or restoring the selected source also needs a new grant.
+  `authorizedRoles` and `neverAuthorize` still govern triggers, later parent
+  link actors and trusted findings.
+- **Pre-v5 parent body revision binding.** A parent's ready label must be newer than
   its body's last edit, to the second. A title change or ordinary discussion
   doesn't count. After reviewing an edit, remove and re-apply the label.
   Whether an edit cancels another issue's readiness is the validator's
@@ -799,8 +811,8 @@ when applying a triage run's done result, together with the posted brief, as
 `triageResult` configured, it writes the label as `triageResult.author`;
 without it, the factory-triage exception doesn't apply, so the person-applied
 rule decides that readiness. Under version 2, and under version 3 without
-`runKinds.triage`, readiness comes only from an authorized person and the
-factory never writes the ready label.
+`runKinds.triage`, the factory never writes the ready label. Pre-v5 readiness
+then comes only from an authorized person.
 
 Refused readiness is a skip with its reason in the process log and the
 [status file](#status-file).

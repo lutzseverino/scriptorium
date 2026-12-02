@@ -1,5 +1,5 @@
 import { holdKeys } from "../src/hold-comments.ts";
-import { digest } from "../src/contract-protocol.ts";
+import { contractObservation, digest } from "../src/contract-protocol.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -56,6 +56,8 @@ import {
   contractConfiguration,
   brief as bodyBrief,
 } from "./contract-fixture.ts";
+
+import v5 from "./fixtures/issue-contract-v5.json" with { type: "json" };
 
 // The host runner, run against a stateful fake of each repository's Postern
 // connection, real Git clones of local bare remotes, the provider registry
@@ -4945,7 +4947,7 @@ test("pickup, retries and parent readiness follow the validator's current result
         posted(2, []),
         posted(3, [
           postedResult(3, resultAt, {
-            format: "repo-canon/issue-contract-state/v5",
+            format: "repo-canon/issue-contract-state/v6",
           }),
         ]),
         posted(4, [postedResult(4, resultAt)], {
@@ -4984,7 +4986,7 @@ test("pickup, retries and parent readiness follow the validator's current result
   assert.match(held(run, 2)!, /no contract result from @github-actions\[bot\]/);
   assert.match(
     held(run, 3)!,
-    /has format repo-canon\/issue-contract-state\/v5/,
+    /has format repo-canon\/issue-contract-state\/v6/,
   );
   assert.match(
     held(run, 4)!,
@@ -12641,6 +12643,129 @@ test("host implement limits span providers, persist counts and release ended slo
   );
 });
 
+test("an authorized triage application starts beside a kept v5 grant and accepts it without a new ready event", async (t) => {
+  const example = v5.examples.find(
+    ({ name }) => name === "kept grant beside state:triage",
+  )!;
+  const { facts, latestReadyApplication } = example.live;
+  const verdict = JSON.parse(
+    example.line.slice("<!-- repo-canon:issue-contract-state ".length, -4),
+  );
+  const protocol = contractFixture();
+  protocol.controls.mode = "prepared";
+  protocol.controls.missingResult = true;
+  Object.assign(protocol.issue, {
+    nodeId: facts.issue,
+    body: facts.body,
+    bodyEditTime: facts.bodyEdit.editedAt,
+    labels: [...facts.labels],
+  });
+  protocol.edits[facts.issue] = facts.bodyEdit;
+  protocol.changes.splice(
+    0,
+    1,
+    {
+      id: Number(latestReadyApplication),
+      action: "added",
+      label: "state:ready",
+      actor: { login: verdict.grant.application.actor, bot: false },
+      time: verdict.grant.application.at,
+    },
+    {
+      id: Number(latestReadyApplication) + 1,
+      action: "added",
+      label: "state:triage",
+      actor: { login: "owner", bot: false },
+      time: "2026-11-26T19:45:00Z",
+    },
+  );
+  const result = {
+    id: 99999,
+    nodeId: "FEEDBACK",
+    author: { login: contractResult.author, bot: true },
+    body: `<!-- repo-canon:issue-contract-feedback -->\n${example.line}`,
+    createdAt: verdict.evaluation.evaluatedAt,
+    updatedAt: verdict.evaluation.evaluatedAt,
+    url: "https://github.com/acme/widgets/issues/4#issuecomment-99999",
+  };
+  protocol.comments.push(result);
+  const reevaluate = () => {
+    verdict.observation.digest = contractObservation(
+      protocol.issue,
+      protocol.comments,
+      protocol.changes,
+      protocol.edits,
+    );
+    verdict.observation.commentEdits = protocol.comments
+      .filter((comment) => comment !== result)
+      .sort((a, b) => Number(a.id) - Number(b.id))
+      .map((comment) => ({
+        id: String(comment.id),
+        edit: protocol.edits[comment.nodeId!],
+      }));
+    result.body = `<!-- repo-canon:issue-contract-feedback -->\n<!-- ${contractResult.marker} ${JSON.stringify(verdict)} -->`;
+  };
+  const roles: string[] = [];
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: facts.labels }] },
+    remotes: {
+      "acme/widgets": remote(t, {
+        ...kindsFiles,
+        ".scriptorium/config.json": JSON.stringify(contractConfiguration),
+      }),
+    },
+    wrapConnection(connection) {
+      const wrapped = protocol.wrap(connection);
+      return {
+        ...wrapped,
+        access: {
+          ...wrapped.access,
+          async role(login) {
+            roles.push(login);
+            return wrapped.access.role(login);
+          },
+        },
+      };
+    },
+  });
+  await run.tick();
+  assert.equal(run.launched.length, 1, run.reports.join("\n"));
+  assert.match(
+    invocation(run.launched[0].options.prompt) ?? "",
+    /^[$/]triage #4$/,
+  );
+  assert.deepEqual(roles, ["owner"]);
+  reevaluate();
+  run.launched[0].finish(undefined, undefined, {
+    outcome: "done",
+    state: "state:ready",
+    revision: verdict.contract.revision,
+    body: "✅ **Contract holds**",
+  });
+  await run.drain();
+  await run.tick();
+  assert.equal(
+    protocol.issue.labels.includes("state:triage"),
+    false,
+    run.reports.join("\n"),
+  );
+  assert.deepEqual(
+    protocol.changes
+      .filter(({ label }) => label === "state:ready")
+      .map(({ id }) => id),
+    [Number(latestReadyApplication)],
+  );
+  assert.equal(run.launched.length, 1, run.reports.join("\n"));
+  reevaluate();
+  await run.tick();
+  assert.equal(run.launched.length, 2, run.reports.join("\n"));
+  assert.match(
+    invocation(run.launched[1].options.prompt) ?? "",
+    /^[$/]implement #4$/,
+  );
+  assert.ok(!roles.includes(verdict.grant.grantor));
+});
+
 test("body triage publication survives host restarts and admits implement through the real reader", async (t) => {
   const protocol = contractFixture();
   const run = host(t, {
@@ -12798,7 +12923,7 @@ for (const blocked of ["notice", "protocol"] as const)
     assert.equal(run.launched.length, 3);
     waiting.controls.missingResult = blocked === "notice";
     waiting.controls.format =
-      blocked === "protocol" ? "repo-canon/issue-contract-state/v5" : undefined;
+      blocked === "protocol" ? "repo-canon/issue-contract-state/v6" : undefined;
     for (const launch of run.launched)
       launch.finish(
         undefined,
@@ -12959,7 +13084,7 @@ for (const checkpoint of ["mode", "none", "stop", "unreadable"] as const)
     await run.drain();
     if (checkpoint === "none") unavailable = true;
     if (checkpoint === "mode" || checkpoint === "unreadable")
-      protocol.controls.format = "repo-canon/issue-contract-state/v5";
+      protocol.controls.format = "repo-canon/issue-contract-state/v6";
     if (checkpoint === "stop") protocol.controls.fail = "comment";
     await run.tick();
     const path = join(
@@ -13491,7 +13616,7 @@ for (const wait of ["protocol", "notice", "attention"] as const)
     assert.equal(run.launched.length, 3);
     for (const p of protocols) {
       p.controls.format =
-        wait === "protocol" ? "repo-canon/issue-contract-state/v5" : undefined;
+        wait === "protocol" ? "repo-canon/issue-contract-state/v6" : undefined;
       p.controls.missingResult = wait === "notice";
       if (wait === "attention")
         p.controls.result = {

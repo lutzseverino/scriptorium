@@ -39,6 +39,7 @@ import {
 import {
   acceptanceNotice,
   currentBodyDecision,
+  currentGrantNotice,
   preparedContractNotice,
   requirePreparedProtocol,
 } from "./contract-result.ts";
@@ -153,8 +154,20 @@ export async function publishContract(
     )
       return hold("Legacy evidence was deleted or edited before readiness");
     let notice;
+    let v5;
     try {
-      notice = preparedContractNotice(comments, configuration, evidence);
+      v5 = await currentGrantNotice(
+        connection,
+        configuration,
+        number,
+        comments,
+      );
+      notice = preparedContractNotice(
+        comments,
+        configuration,
+        evidence,
+        v5?.current ? v5.verdict : undefined,
+      );
     } catch (error) {
       // The stop names the triage state, which the issue keeps or regains.
       const triage = configuration.labels.triage;
@@ -173,7 +186,9 @@ export async function publishContract(
     }
     if (!state.readyRequested) {
       const issue = await tracker.issue(number);
-      if (issue.labels.includes(ready))
+      if (issue.labels.includes(ready) && v5) {
+        if (!v5.application) return null;
+      } else if (issue.labels.includes(ready))
         recoverReadiness(
           (await tracker.labelChanges(number)).findLast(
             (c) => c.label === ready,
@@ -508,7 +523,9 @@ export async function publishContract(
       Date.parse(proofNoticedAt),
       Date.parse(proofNotice.result.publishedAt!),
     );
-    if (issue.labels.includes(ready))
+    if (issue.labels.includes(ready) && "grantVerdict" in proofNotice) {
+      if (proofNotice.result.status !== "approved") return null;
+    } else if (issue.labels.includes(ready))
       recoverReadiness(applied, triage.author, noticedAt, "body/proof");
     else {
       if (!afterNoticeSecond(progress, noticedAt)) return null;
@@ -527,13 +544,14 @@ export async function publishContract(
     !approved ||
     approved.result.status !== "approved" ||
     approved.result.label !== ready ||
-    approved.result.reviewEventId !==
-      String(
-        applied?.id ??
-          (await tracker.labelChanges(number)).findLast(
-            (c) => c.label === ready,
-          )?.id,
-      ) ||
+    (!("grantVerdict" in approved) &&
+      approved.result.reviewEventId !==
+        String(
+          applied?.id ??
+            (await tracker.labelChanges(number)).findLast(
+              (c) => c.label === ready,
+            )?.id,
+        )) ||
     approved.result.factoryTriage?.run !== post.triage.run
   )
     return null;
@@ -589,10 +607,35 @@ async function acceptContract(
   };
   if (!state.evidence) {
     const issue = await tracker.issue(number);
-    const notice = acceptanceNotice(
-      await tracker.comments(number),
+    const comments = await tracker.comments(number);
+    const v5 = await currentGrantNotice(
+      connection,
       configuration,
+      number,
+      comments,
+      issue,
     );
+    if (v5 && !v5.current) return null;
+    if (v5 && issue.labels.includes(configuration.labels.ready)) {
+      if (v5.verdict.contract.revision !== requested)
+        return stop(
+          `[The configured validator's notice](${v5.comment.url}) names another revision than the reviewed ${requested}; review the current revision`,
+        );
+      if (!v5.application)
+        return hold(
+          "The current revision has no matching readiness grant; obtain a new ready application and verdict",
+        );
+      const link = await postResultComment(tracker, number, post);
+      await postResultLabels(tracker, number, {
+        ...post,
+        add: post.add.filter((label) => label !== configuration.labels.ready),
+      });
+      for (const label of post.remove)
+        if ((await tracker.issue(number)).labels.includes(label))
+          await tracker.removeLabel(number, label);
+      return link;
+    }
+    const notice = acceptanceNotice(comments, configuration);
     if (!notice) return null;
     const source = bodySource(notice.result);
     const editedAt = source?.editedAt ?? null;
@@ -647,6 +690,13 @@ async function acceptContract(
     return hold(
       "The review attestation was deleted or edited before readiness; post no second one",
     );
+  const v5 = await currentGrantNotice(
+    connection,
+    configuration,
+    number,
+    comments,
+  );
+  if (v5 && !v5.current) return null;
   // Only a notice evaluated in a later second than the attestation decides.
   const notice = acceptanceNotice(comments, configuration);
   const second = (time: unknown) =>
@@ -689,7 +739,10 @@ async function acceptContract(
     const noticedAt = Date.parse(
       review.publishedAt ?? notice.comment.updatedAt,
     );
-    if ((await tracker.issue(number)).labels.includes(ready))
+    const alreadyReady = (await tracker.issue(number)).labels.includes(ready);
+    if (alreadyReady && v5) {
+      if (!v5.application) return null;
+    } else if (alreadyReady)
       recoverReadiness(
         (await tracker.labelChanges(number)).findLast((c) => c.label === ready),
         triage.author,

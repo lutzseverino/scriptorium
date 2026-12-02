@@ -83,6 +83,9 @@
           "additionalProperties": false,
           "required": ["ready", "running", "failed", "paused", "needsInput"],
           "properties": {
+            "wontfix": {
+              "$ref": "#/definitions/text"
+            },
             "ready": {
               "$ref": "#/definitions/text"
             },
@@ -165,6 +168,9 @@
               "$ref": "#/definitions/text"
             },
             "carried": {
+              "$ref": "#/definitions/text"
+            },
+            "wontfix": {
               "$ref": "#/definitions/text"
             },
             "ready": {

@@ -27,6 +27,8 @@ import {
   directTicket,
 } from "./contract-fixture.ts";
 
+import v5 from "./fixtures/issue-contract-v5.json" with { type: "json" };
+
 const run = {
   id: "triage-7",
   kind: "triage" as const,
@@ -428,7 +430,7 @@ test("a selected evidence identity resembling a report is never a report upsert 
 test("body mode refuses an old or unknown validator before replacing intake", async () => {
   for (const format of [
     "repo-canon/issue-contract-state/v1",
-    "repo-canon/issue-contract-state/v5",
+    "repo-canon/issue-contract-state/v6",
   ]) {
     const s = setup();
     s.fixture.controls.format = format;
@@ -486,7 +488,7 @@ test("prepared publication permits absent results but holds unknown and conflict
   for (const format of [
     undefined,
     "repo-canon/issue-contract-state/v2",
-    "repo-canon/issue-contract-state/v5",
+    "repo-canon/issue-contract-state/v6",
   ]) {
     const s = setup();
     s.fixture.controls.mode = "prepared";
@@ -614,7 +616,7 @@ test("a recovered body intent rechecks protocol compatibility before its mutatio
     /interrupted body/,
   );
   assert.ok(s.checkpoint?.original);
-  s.fixture.controls.format = "repo-canon/issue-contract-state/v5";
+  s.fixture.controls.format = "repo-canon/issue-contract-state/v6";
   s.fixture.evaluate();
   await assert.rejects(
     s.platform().postResult(4, post(), s.resume()),
@@ -1108,6 +1110,50 @@ function editBody(s: ReturnType<typeof direct>) {
   edits[issue.nodeId!] = { id: "BODY_EDIT", editedAt: issue.bodyEditTime };
   s.fixture.evaluate({ kind: "edited", actor: { login: "owner" } });
 }
+
+test("accepting the unchanged v5 revision removes triage and keeps the existing ready application", async () => {
+  const example = v5.examples.find(
+    ({ name }) => name === "kept grant beside state:triage",
+  )!;
+  const s = direct();
+  const { facts, latestReadyApplication } = example.live;
+  const verdict = JSON.parse(
+    example.line.slice("<!-- repo-canon:issue-contract-state ".length, -4),
+  );
+  s.fixture.controls.missingResult = true;
+  Object.assign(s.fixture.issue, {
+    nodeId: facts.issue,
+    body: facts.body,
+    bodyEditTime: facts.bodyEdit.editedAt,
+    labels: [...facts.labels],
+  });
+  s.fixture.edits[facts.issue] = facts.bodyEdit;
+  s.fixture.changes.push({
+    id: Number(latestReadyApplication),
+    action: "added",
+    label: "state:ready",
+    actor: { login: verdict.grant.application.actor, bot: false },
+    time: verdict.grant.application.at,
+  });
+  s.fixture.comments.push({
+    id: 99999,
+    nodeId: "FEEDBACK",
+    author: { login: contractConfiguration.contractResult.author, bot: true },
+    body: `<!-- repo-canon:issue-contract-feedback -->\n${example.line}`,
+    createdAt: verdict.evaluation.evaluatedAt,
+    updatedAt: verdict.evaluation.evaluatedAt,
+    url: "https://github.com/acme/widgets/issues/4#issuecomment-99999",
+  });
+  const result = s.accept(verdict.contract.revision, []);
+  const link = await s.platform().postResult(4, result, s.resume());
+  assert.ok(link);
+  assert.deepEqual(s.fixture.issue.labels, ["state:ready"]);
+  assert.deepEqual(
+    readyEvents(s).map(({ id }) => id),
+    [Number(latestReadyApplication)],
+  );
+  assert.deepEqual(attestations(s), []);
+});
 
 test("an acceptance attests the reviewed revision, then applies readiness once after the matching notice", async () => {
   const s = direct();

@@ -25,3 +25,7 @@ docs/agents/issue-tracker.md
 .github/PULL_REQUEST_TEMPLATE.md
 .github/ISSUE_TEMPLATE/specification.yml
 docs/agents/triage-labels.md
+
+# Byte-for-byte copies of Repo Canon’s published v5 protocol fixtures.
+src/protocol/issue-contract-v5.schema.json
+test/fixtures/issue-contract-v5.json

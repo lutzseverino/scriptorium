@@ -37,6 +37,15 @@ import {
   type ContractMode,
   type Edit,
 } from "./contract-protocol.ts";
+import {
+  grantResultFormat,
+  grantObservation,
+  currentGrantObservation,
+  currentGrantSource,
+  matchingGrantApplication,
+  isGrantVerdict,
+  type GrantVerdict,
+} from "./contract-result-v5.ts";
 import type {
   FactoryConfiguration,
   PlatformConventions,
@@ -121,9 +130,15 @@ export function requirePreparedProtocol(
   } catch {
     return hold("Prepared validator protocol evidence is unreadable");
   }
+  if (isGrantVerdict(result) && result.selection === null)
+    return {
+      result: grantNotice(result),
+      comment: posted.comment,
+      verdict: result,
+    };
   if (!record(result) || result.format !== resultFormat)
     return hold(
-      "Prepared publication requires the supported v1 validator protocol; unknown or body-mode results must be resolved before publishing",
+      "Prepared publication requires a supported prepared validator protocol; unknown or body-mode results must be resolved before publishing",
     );
   return { result, comment: posted.comment };
 }
@@ -137,9 +152,11 @@ export function preparedContractNotice(
   comments: Comment[],
   configuration: PlatformConventions,
   evidence: Comment,
+  freshGrant?: GrantVerdict,
 ) {
   const posted = requirePreparedProtocol(comments, configuration);
-  if (!posted) return null;
+  if (!posted || (posted.verdict && !same(posted.verdict, freshGrant)))
+    return null;
   const { result } = posted;
   const second = (time: unknown) =>
     typeof time === "string" ? Math.floor(Date.parse(time) / 1000) : NaN;
@@ -162,13 +179,14 @@ export function preparedContractNotice(
   // Canon cannot know its first notice's own write time in advance.
   const publishedAt = result.publishedAt ?? posted.comment.updatedAt;
   if (
-    !text(result.kind) ||
-    !same(result.source, {
-      type: "comment",
-      id: String(evidence.id),
-      editedAt: evidence.updatedAt,
-    }) ||
-    result.revision !== commentRevision(evidence, result.kind)
+    !posted.verdict &&
+    (!text(result.kind) ||
+      !same(result.source, {
+        type: "comment",
+        id: String(evidence.id),
+        editedAt: evidence.updatedAt,
+      }) ||
+      result.revision !== commentRevision(evidence, result.kind))
   )
     return null;
   // A completed evaluation of this exact brief that grants no review holds
@@ -334,9 +352,12 @@ export async function bodyContractFacts(
   number: number,
   mode: ContractMode,
   readyLabel = "state:ready",
+  snapshot?: { issue: Issue; comments: Comment[] },
 ) {
-  const issue = await connection.issueTracker.issue(number);
-  const comments = await connection.issueTracker.comments(number);
+  const issue =
+    snapshot?.issue ?? (await connection.issueTracker.issue(number));
+  const comments =
+    snapshot?.comments ?? (await connection.issueTracker.comments(number));
   const changes = await connection.issueTracker.labelChanges(number);
   const edits = await sourceEdits(connection, [
     issue.nodeId,
@@ -369,11 +390,40 @@ export async function currentBodyDecision(
 ) {
   if (mode.mode !== "body" || !same(await readContractMode(connection), mode))
     return null;
+  const issue = await connection.issueTracker.issue(number);
+  const comments = await connection.issueTracker.comments(number);
+  const v5 = await currentGrantNotice(
+    connection,
+    configuration,
+    number,
+    comments,
+    issue,
+  );
+  if (v5) {
+    const { verdict, comment, current, application } = v5;
+    if (
+      !current ||
+      !verdict.selection ||
+      verdict.selection.cutoff?.id !== mode.cutoff ||
+      (!allowHeld && verdict.selection.state === "held")
+    )
+      return null;
+    const notice = grantNotice(verdict, application !== null);
+    return {
+      comment,
+      grantVerdict: true as const,
+      result: {
+        ...notice,
+        factoryTriage: verdict.factoryTriage as Association | null,
+      },
+    };
+  }
   const facts = await bodyContractFacts(
     connection,
     number,
     mode,
     configuration.labels.ready,
+    { issue, comments },
   );
   const posted = latestResult(facts.comments, configuration.contractResult);
   if (!posted) return null;
@@ -435,7 +485,7 @@ export function contractResultHold(
     return unreadable;
   if (result.format !== resultFormat && result.format !== bodyResultFormat)
     return refuse(
-      `the latest contract result from ${author} has ${typeof result.format === "string" ? `format ${result.format}` : "no format version"}, and this factory reads only ${resultFormat}, ${bodyResultFormat}, ${seamsResultFormat} and ${reviewResultFormat}`,
+      `the latest contract result from ${author} has ${typeof result.format === "string" ? `format ${result.format}` : "no format version"}, and this factory reads only ${resultFormat}, ${bodyResultFormat}, ${seamsResultFormat}, ${reviewResultFormat} and ${grantResultFormat}`,
       "update the factory or the repository's issue-contract validator so they share a result format",
     );
 
@@ -722,6 +772,96 @@ export function triageBacked(
   }
 }
 
+// Publication reads the selected source and its verdict at the same seam as
+// readiness. The grant can name an existing application even while triage is
+// still a live stop.
+export async function currentGrantNotice(
+  connection: ConnectionWithLinkAdditions,
+  configuration: PlatformConventions,
+  number: number,
+  comments: Comment[],
+  observedIssue?: Issue,
+) {
+  const posted = latestGrantVerdict(comments, configuration);
+  if (!posted) return null;
+  const { verdict, comment } = posted;
+  if (!verdict)
+    return hold("The configured validator's latest v5 verdict is malformed");
+  const issue = observedIssue ?? (await connection.issueTracker.issue(number));
+  const changes = await connection.issueTracker.labelChanges(number);
+  const live = await grantObservation(
+    connection,
+    issue,
+    comments,
+    changes,
+    configuration.contractResult.author,
+  );
+  const current =
+    currentGrantObservation(verdict, live) &&
+    (verdict.contract.source === null ||
+      currentGrantSource(verdict.contract.source, live));
+  const application = current
+    ? matchingGrantApplication(
+        verdict,
+        issue,
+        changes,
+        live,
+        configuration.labels.ready,
+      )
+    : null;
+  return { verdict, comment, current, application };
+}
+
+function grantNotice(verdict: GrantVerdict, approved = false) {
+  const { contract } = verdict;
+  const source = contract.source;
+  return {
+    revision: contract.revision,
+    kind: contract.kind,
+    status:
+      contract.status === "invalid"
+        ? "needs-attention"
+        : contract.status === "absent"
+          ? "no-contract"
+          : approved
+            ? "approved"
+            : "awaiting-review",
+    source:
+      source &&
+      (source.type === "issue-body"
+        ? {
+            type: source.type,
+            editedAt: source.edit.editedAt,
+            editId: source.edit.id,
+          }
+        : { type: source.type, id: source.id, editedAt: source.edit.editedAt }),
+    publishedAt: contract.publishedAt,
+    evaluatedAt: verdict.evaluation.evaluatedAt,
+    label: approved ? verdict.grant.application?.label : null,
+    reviewEventId: approved ? verdict.grant.application?.id : null,
+  };
+}
+
+// A known v5 envelope stays a v5 result even when schema validation fails.
+export function latestGrantVerdict(
+  comments: Comment[],
+  configuration: PlatformConventions,
+) {
+  const posted = latestResult(comments, configuration.contractResult);
+  if (!posted) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(posted.line);
+  } catch {
+    return null;
+  }
+  if (!record(value) || value.format !== grantResultFormat) return null;
+  return {
+    comment: posted.comment,
+    verdict: isGrantVerdict(value) ? value : null,
+  };
+}
+
 // The latest comment by the configured author carrying the configured marker's
 // state line, with that line's JSON text. Platform logins ignore case.
 function latestResult(
@@ -735,12 +875,12 @@ function latestResult(
     if (comment.author?.login.toLowerCase() !== author.toLowerCase()) continue;
     const lines = comment.body
       .split(/\r\n?|\n/)
-      .filter((line) => line.startsWith(prefix) && line.endsWith(suffix));
+      .filter((line) => line.startsWith(prefix));
     if (lines.length && (latest === null || comment.id > latest.comment.id))
       latest = {
         comment,
         line:
-          lines.length === 1
+          lines.length === 1 && lines[0].endsWith(suffix)
             ? lines[0].slice(prefix.length, -suffix.length)
             : "ambiguous result lines",
       };
@@ -828,6 +968,12 @@ export function acceptanceNotice(
   } catch {
     return hold("The configured validator's notice is unreadable");
   }
+  if (isGrantVerdict(result))
+    return {
+      comment: posted.comment,
+      result: grantNotice(result),
+      review: result.factoryReview as FactoryReview | null,
+    };
   if (
     !record(result) ||
     !(
@@ -836,7 +982,7 @@ export function acceptanceNotice(
     )
   )
     return hold(
-      `Acceptance reads only ${resultFormat}, ${bodyResultFormat}, ${seamsResultFormat} and ${reviewResultFormat} validator results; update the factory or the repository's issue-contract validator so they share a result format`,
+      `Acceptance reads only ${resultFormat}, ${bodyResultFormat}, ${seamsResultFormat}, ${reviewResultFormat} and ${grantResultFormat} validator results; update the factory or the repository's issue-contract validator so they share a result format`,
     );
   return { comment: posted.comment, result, review };
 }

@@ -2,7 +2,7 @@
 
 Scriptorium's bridge reads Repo Canon's public v1 and v2 contract decisions,
 including v3 Seams exemption and v4 factory review wrappers under their base
-format's rules.
+format's rules. It also reads the self-contained v5 grant verdict.
 Installing the bridge does not activate body publication. The repository's
 trusted default-branch `.github/issue-contracts.json` and immutable cutoff
 receipt select publication mode; no label, app author, timestamp or body marker
@@ -159,6 +159,23 @@ activate anything. [Repo Canon #920](https://github.com/lutzseverino/repo-canon/
 owns release, adoption, host and actual pickup evidence. Follow Canon's
 [public protocol](https://github.com/lutzseverino/repo-canon/blob/94484bebc2b40b45759fa1d031bc289151520138/docs/development/issue-contract-v2.md)
 for inventory/cutoff operations.
+
+## V5 grant verdict rollout
+
+Install the dual-reading Scriptorium release containing the v5 reader and
+Canon run-line writer before merging Repo Canon's validator emission or
+account-reader changes. Keep each repository's configured
+`contractResult.author` during the bridge and map `labels.ready` to
+`state:ready` for the v5 protocol. After switching a repository's validator,
+reevaluate its issues and check that current grants match the live
+ready applications and source observations. Apply fresh grants where the
+migration drain identifies ended grants. Keep the pre-v5 reader until every
+served repository has adopted the new validator and completed observation.
+
+V5 uses the validator's grant authority. The host's `authorizedRoles` and
+`neverAuthorize` still apply to pre-v5 readiness, triggers, trusted findings
+and later parent links. The host configuration's legacy
+`readiness.authorizedRoles` alias continues to work.
 
 ## Retained unpublished results
 
