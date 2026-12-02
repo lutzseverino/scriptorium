@@ -10070,59 +10070,126 @@ test("a present model policy that is invalid pauses the repository with its corr
   );
 });
 
-test("a review stopped at a gate is released with its PR, and resumes review once the gate is cleared", async (t) => {
+for (const answered of [false, true])
+  test(`a review stopped at a gate resumes on its PR after the gate clears, stop label already removed: ${answered}`, async (t) => {
+    const bare = remote(t, kindsFiles);
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, labels: ["state:ready"] }],
+      },
+      remotes: { "acme/widgets": bare },
+    });
+    await run.tick();
+    const pr = { ...publishedPR(bare), number: 42 };
+    const issue = run.github.find("acme/widgets", 4);
+    issue.branchPullRequests.push(pr);
+    run.launched[0].finish();
+    await run.drain();
+    await run.tick();
+    assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
+
+    // The review marked its PR ready and stopped at the owner's gate.
+    issue.labels = ["state:owner", "gate:owner-review", "factory:running"];
+    run.launched[1].finish();
+    await run.drain();
+    await run.tick();
+    assert.deepEqual(issue.labels, ["state:owner", "gate:owner-review"]);
+    await run.tick();
+    assert.equal(run.launched.length, 2);
+    // Reaching the gate asks the owner to act once, whichever stop it is in.
+    assert.deepEqual(
+      actions(issue).map((comment) => comment.split("\n")[0]),
+      [
+        "👤 Review stopped at a gate (gate:owner-review); remove it from the issue and its pull request to merge. See [the run comment](https://platform.test/comment).",
+      ],
+    );
+    assert.match(
+      runComment(issue),
+      /^### 👤 Waiting for an answer\n[^]* → 👤 Review → [^]*\n\*\*Review:\*\* (?:.* · )?waits in `state:owner`/,
+    );
+
+    // A gate on the PR alone still holds it, across a restart.
+    issue.labels = [answered ? "state:ready" : "state:owner"];
+    run.github.gates["gate:owner-review"] = [42];
+    const restarted = run.restart();
+    await restarted.tick();
+    assert.equal(run.launched.length, 2);
+    if (answered) {
+      assert.match(
+        leadOf(runComment(issue)),
+        /^### ⏸️ Paused: review stopped at a gate/,
+      );
+      assert.doesNotMatch(runComment(issue), /waits in `state:owner`/);
+    }
+
+    run.github.gates["gate:owner-review"] = [];
+    await restarted.tick();
+    assert.equal(run.launched.length, 3);
+    assert.equal(invocation(run.launched[2].options.prompt), "/review #42");
+    assert.deepEqual(issue.labels, [
+      answered ? "state:ready" : "state:owner",
+      "factory:running",
+    ]);
+    assert.equal(
+      recordOf(run.state, 4, 1).continuation.implementedBy,
+      "claude-code",
+    );
+    assert.equal(actions(issue).length, 1);
+    assert.equal(leadOf(runComment(issue)), "### 🔄 Reviewing");
+  });
+
+test("answering a stop during release keeps its continuation without announcing the wait", async (t) => {
   const bare = remote(t, kindsFiles);
+  let answer: (() => void) | undefined;
+  let observations = 0;
   const run = host(t, {
     repositories: { "acme/widgets": [{ number: 4, labels: ["state:ready"] }] },
     remotes: { "acme/widgets": bare },
+    wrapConnection(connection) {
+      return {
+        ...connection,
+        pullRequests: {
+          ...connection.pullRequests,
+          async byHeadBranch(branch) {
+            // The first observation settles the ended run. The second is
+            // the release decision gathering the continuation for its write.
+            if (answer && ++observations === 2) answer();
+            return connection.pullRequests.byHeadBranch(branch);
+          },
+        },
+      };
+    },
   });
   await run.tick();
-  const pr = { ...publishedPR(bare), number: 42 };
   const issue = run.github.find("acme/widgets", 4);
-  issue.branchPullRequests.push(pr);
-  run.launched[0].finish();
+  issue.branchPullRequests.push({ ...publishedPR(bare), number: 42 });
+  run.launched[0].finish(undefined, undefined, {
+    outcome: "stop",
+    state: "state:owner",
+    body: "Which API should the client call?",
+  });
   await run.drain();
+  answer = () => {
+    assert.ok(issue.labels.includes("state:owner"));
+    issue.labels = issue.labels.filter((label) => label !== "state:owner");
+    issue.blockedBy = [{ number: 70, state: "OPEN" }];
+  };
   await run.tick();
-  assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
-
-  // The review marked its PR ready and stopped at the owner's gate.
-  issue.labels = ["state:owner", "gate:owner-review", "factory:running"];
-  run.launched[1].finish();
-  await run.drain();
-  await run.tick();
-  assert.deepEqual(issue.labels, ["state:owner", "gate:owner-review"]);
-  await run.tick();
-  assert.equal(run.launched.length, 2);
-  // Reaching the gate asks the owner to act once, whichever stop it is in.
-  assert.deepEqual(
-    actions(issue).map((comment) => comment.split("\n")[0]),
-    [
-      "👤 Review stopped at a gate (gate:owner-review); remove it from the issue and its pull request to merge. See [the run comment](https://platform.test/comment).",
-    ],
-  );
-  assert.match(
-    runComment(issue),
-    /^### 👤 Waiting for an answer\n[^]* → 👤 Review → [^]*\n\*\*Review:\*\* (?:.* · )?waits in `state:owner`/,
-  );
-
-  // A gate on the PR alone still holds it, across a restart.
-  issue.labels = ["state:owner"];
-  run.github.gates["gate:owner-review"] = [42];
+  assert.equal(observations, 2);
+  assert.deepEqual(actions(issue), []);
+  assert.equal(leadOf(runComment(issue)), "### ⏸️ Paused: blocked by #70");
+  assert.doesNotMatch(runComment(issue), /waits in `state:owner`/);
+  assert.deepEqual(issue.labels, ["state:ready"]);
   const restarted = run.restart();
   await restarted.tick();
-  assert.equal(run.launched.length, 2);
-
-  run.github.gates["gate:owner-review"] = [];
+  assert.equal(run.launched.length, 1);
+  issue.blockedBy = [];
   await restarted.tick();
-  assert.equal(run.launched.length, 3);
-  assert.equal(invocation(run.launched[2].options.prompt), "/review #42");
-  assert.deepEqual(issue.labels, ["state:owner", "factory:running"]);
-  assert.equal(
-    recordOf(run.state, 4, 1).continuation.implementedBy,
-    "claude-code",
+  assert.equal(run.launched.length, 2);
+  assert.match(
+    run.launched[1].options.prompt!,
+    /Needs-input resume: continue PR #42/,
   );
-  assert.equal(actions(issue).length, 1);
-  assert.equal(leadOf(runComment(issue)), "### 🔄 Reviewing");
 });
 
 test("a full pass leaves one run comment from triage to merge, and asks a person to act only at its stop", async (t) => {
@@ -12648,7 +12715,7 @@ test("host implement limits span providers, persist counts and release ended slo
   );
 });
 
-test("an authorized triage application starts beside a kept v5 grant and accepts it without a new ready event", async (t) => {
+function keptGrantFixture() {
   const example = v5.examples.find(
     ({ name }) => name === "kept grant beside state:triage",
   )!;
@@ -12710,6 +12777,12 @@ test("an authorized triage application starts beside a kept v5 grant and accepts
       }));
     result.body = `<!-- repo-canon:issue-contract-feedback -->\n<!-- ${contractResult.marker} ${JSON.stringify(verdict)} -->`;
   };
+  return { protocol, verdict, reevaluate, facts, latestReadyApplication };
+}
+
+test("an authorized triage application starts beside a kept v5 grant and accepts it without a new ready event", async (t) => {
+  const { protocol, verdict, reevaluate, facts, latestReadyApplication } =
+    keptGrantFixture();
   const roles: string[] = [];
   const run = host(t, {
     repositories: { "acme/widgets": [{ number: 4, labels: facts.labels }] },
@@ -12770,6 +12843,117 @@ test("an authorized triage application starts beside a kept v5 grant and accepts
   );
   assert.ok(!roles.includes(verdict.grant.grantor));
 });
+
+for (const revised of [false, true]) {
+  test(`an answered v5 stop shows the current blocker and keeps its continuation across reruns, revised: ${revised}`, async (t) => {
+    const { protocol, reevaluate, latestReadyApplication } = keptGrantFixture();
+    const bare = remote(t, {
+      ...kindsFiles,
+      ".scriptorium/config.json": JSON.stringify({
+        ...contractConfiguration,
+        labels: { ...contractConfiguration.labels, grill: "state:grill" },
+      }),
+    });
+    protocol.issue.labels = ["state:ready"];
+    reevaluate();
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, labels: ["state:ready"] }],
+      },
+      remotes: { "acme/widgets": bare },
+      wrapConnection: protocol.wrap,
+    });
+    await run.tick();
+    assert.equal(run.launched.length, 1, run.reports.join("\n"));
+    run.github.find("acme/widgets", 4).branchPullRequests.push({
+      ...publishedPR(bare),
+      number: 42,
+    });
+    run.launched[0].finish(undefined, undefined, {
+      outcome: "stop",
+      state: "state:owner",
+      body: "Which API should the client call?",
+    });
+    await run.drain();
+    await run.tick();
+    const comments = () => ({
+      comments: protocol.comments.map(({ body }) => body),
+    });
+    assert.equal(
+      phaseOf(runComment(comments()), "implement").waits,
+      "state:owner",
+    );
+    assert.match(actions(comments())[0], /Remove `state:owner` once answered/);
+    assert.doesNotMatch(actions(comments())[0], /apply `state:ready`/);
+
+    protocol.issue.blockedBy = [
+      { repository: "acme/widgets", number: 70, state: "open" },
+    ];
+    protocol.issue.labels.push("state:grill");
+    reevaluate();
+    const restarted = run.restart();
+    await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    protocol.issue.labels = ["state:ready", "state:grill"];
+    reevaluate();
+    await restarted.tick();
+    assert.equal(
+      phaseOf(runComment(comments()), "implement").waits,
+      "state:grill",
+      `${runComment(comments())}\n${run.reports.join("\n")}`,
+    );
+    assert.doesNotMatch(runComment(comments()), /waits in `state:owner`/);
+    assert.equal(run.launched.length, 1);
+    assert.equal(actions(comments()).length, 1);
+
+    protocol.issue.labels = ["state:ready"];
+    reevaluate();
+    await restarted.tick();
+    assert.equal(
+      leadOf(runComment(comments())),
+      "### ⏸️ Paused: blocked by #70",
+    );
+    assert.match(runComment(comments()), /\*\*Implement:\*\* .*blocked by #70/);
+    assert.doesNotMatch(
+      runComment(comments()),
+      /Waiting for an answer|waits in `state:grill`/,
+    );
+    assert.equal(run.launched.length, 1);
+    assert.equal(actions(comments()).length, 1);
+
+    protocol.issue.blockedBy = [];
+    if (revised) {
+      protocol.issue.body += "\nChanged contract.";
+      protocol.issue.bodyEditTime = "2026-11-27T00:00:00Z";
+      protocol.edits[protocol.issue.nodeId!] = {
+        id: "EDIT",
+        editedAt: protocol.issue.bodyEditTime,
+      };
+    }
+    reevaluate();
+    await restarted.tick();
+    assert.deepEqual(
+      protocol.changes
+        .filter(({ label }) => label === "state:ready")
+        .map(({ id }) => id),
+      [Number(latestReadyApplication)],
+    );
+    if (revised) {
+      assert.equal(run.launched.length, 1);
+      assert.match(
+        runComment(comments()),
+        /source observation differs from live facts/,
+      );
+    } else {
+      assert.equal(run.launched.length, 2, run.reports.join("\n"));
+      assert.match(
+        run.launched[1].options.prompt!,
+        /Needs-input resume: continue PR #42/,
+      );
+      assert.equal(leadOf(runComment(comments())), "### 🔄 Implementing");
+    }
+  });
+}
 
 test("body triage publication survives host restarts and admits implement through the real reader", async (t) => {
   const protocol = contractFixture();

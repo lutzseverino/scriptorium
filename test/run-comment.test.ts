@@ -1015,7 +1015,7 @@ test("only the factory's own marked comments count as its run and action comment
   assert.deepEqual(fake.writes, ["create"]);
 });
 
-test("a released stop's continuation lasts until the next write, and a later phase finishes the stopped one", async () => {
+test("a released stop's continuation lasts until work resumes, and a later phase finishes the stopped one", async () => {
   const fake = tracker();
   const { write } = issueComments(fake.tracker, configuration);
   const resume = {
@@ -1051,6 +1051,40 @@ test("a released stop's continuation lasts until the next write, and a later pha
   });
   await write(4, { phase: "merge", facts: { state: "merged" }, final: true });
   assert.equal(passContinuation(fake.comments), undefined);
+});
+
+test("an answer between the run comment and its action clears the active request and keeps the continuation", async () => {
+  const fake = tracker();
+  const requests: string[] = [];
+  const { write } = issueComments(
+    fake.tracker,
+    { ...configuration, labels: { ...configuration.labels, owner: "owner" } },
+    undefined,
+    undefined,
+    undefined,
+    {
+      ...consumedJournal,
+      appendActionRequest: ({ key }) => requests.push(key),
+    },
+  );
+  const resume = { pullRequests: [], since: "2026-11-08T00:00:00Z" };
+  await write(4, { phase: "implement", facts: { state: "running" } });
+  await write(4, { phase: "implement", facts: {}, resume }, undefined, {
+    async projectStop() {
+      if (lead(fake.comments.find(run)!.body).includes("Waiting for an answer"))
+        return { facts: { state: "paused", reason: "blocked by #70" } };
+      return {
+        facts: { state: "stopped", reason: "waits in `owner`", waits: "owner" },
+        action: { key: "stop:4", stopped: "owner", owner: "owner" },
+      };
+    },
+  });
+  assert.equal(fake.comments.length, 1);
+  const body = fake.comments[0]!.body;
+  assert.equal(lead(body), "### ⏸️ Paused: blocked by #70");
+  assert.doesNotMatch(body, /waits in `owner`|\[!IMPORTANT\]/);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(passContinuation(fake.comments), resume);
 });
 
 test("each pass state leads with its marker and status word, and each phase shows its marker", async () => {

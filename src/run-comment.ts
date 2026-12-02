@@ -6,7 +6,7 @@
 // pass's comment, unless it is final too and so retries that pass's write. An
 // action comment tells a person to act, once per occasion, and links the run
 // comment. A released stop's continuation lives in the run comment until the
-// next write, so the work resumes on the same PRs. A parent's close comment
+// work resumes on the same PRs. A parent's close comment
 // is posted fresh.
 import type { Comment, IssueTracker } from "@lutzseverino/postern";
 import {
@@ -505,6 +505,14 @@ export type RunUpdate = {
   resume?: InputResume;
 };
 
+export type StopProjection = {
+  facts: Pick<PhaseFacts, "state" | "reason" | "waits">;
+  mention?: RunUpdate["mention"];
+  action?: Action;
+};
+
+type ProjectStop = (resume: InputResume | undefined) => Promise<StopProjection>;
+
 export type ResultPlacement = "inline" | "linked";
 
 type PassEntry = { run: string; phase: Phase; link?: string };
@@ -531,6 +539,7 @@ export type Action = {
   reason?: string;
   unpushable?: string;
   resume?: "implement" | "review";
+  removeStop?: string;
 } & Partial<Record<RoleName, string>>;
 
 // A stop's action, which names the role it asks and each label that answers
@@ -545,7 +554,13 @@ export function stopAction(
     triage,
     resume,
     reason,
-  }: { triage: boolean; resume?: "implement" | "review"; reason?: string },
+    keptGrant,
+  }: {
+    triage: boolean;
+    resume?: "implement" | "review";
+    reason?: string;
+    keptGrant?: boolean;
+  },
 ): Action {
   return {
     key,
@@ -563,7 +578,7 @@ export function stopAction(
           : [];
       }),
     ),
-    ...(resume && { resume }),
+    ...(keptGrant ? { removeStop: stopped } : resume && { resume }),
     ...(reason && { reason }),
   };
 }
@@ -817,7 +832,7 @@ export function issueComments(
     issue: number,
     update: RunUpdate,
     action?: Action,
-    options?: { cached: true },
+    options?: { cached?: true; projectStop?: ProjectStop },
   ): Promise<void> {
     const cached = options?.cached ? remembered.get(issue) : undefined;
     if (options?.cached && !cached)
@@ -833,6 +848,26 @@ export function issueComments(
     );
     const pass =
       latest && (!latest.state.final || update.final) ? latest : undefined;
+    const original = update;
+    const projectStop = options?.projectStop;
+    if (projectStop) {
+      const {
+        facts,
+        mention,
+        action: projectedAction,
+      } = await projectStop(update.resume);
+      update = {
+        ...update,
+        facts: {
+          ...update.facts,
+          state: facts.state,
+          reason: facts.reason,
+          waits: facts.waits,
+        },
+        mention,
+      };
+      action = projectedAction;
+    }
     const results = [...(pass?.state.results ?? [])];
     const withdrawn = new Set(pass?.state.withdrawnResults ?? []);
     if (update.result?.withdrawn) withdrawn.add(update.result.withdrawn);
@@ -898,7 +933,8 @@ export function issueComments(
       }),
     };
     const addressed = await mention(issue, update.mention);
-    if (update.holds !== undefined) state.mention = pass?.state.mention;
+    if (update.holds !== undefined && !projectStop)
+      state.mention = pass?.state.mention;
     if (addressed) state.mention = addressed;
     // A phase that starts, or a merge, finishes the earlier phases.
     if (update.facts.state === "running" || update.facts.state === "merged")
@@ -962,6 +998,7 @@ export function issueComments(
       entries &&
       pass?.state.action &&
       !update.result &&
+      !projectStop &&
       (update.holds !== undefined ||
         (update.facts.state !== "running" && update.facts.state !== "merged"))
     ) {
@@ -1075,6 +1112,21 @@ export function issueComments(
       evidence,
     });
     if (!action) return;
+    // The run-comment write can itself be delayed. Confirm that its action
+    // still applies before sending a pointer or recording a request.
+    if (projectStop) {
+      const current = await projectStop(update.resume);
+      if (
+        current.action?.stopped !== action.stopped ||
+        current.action?.gate !== action.gate
+      ) {
+        await write(issue, original, undefined, {
+          cached: true,
+          projectStop: async () => ({ ...current, action: undefined }),
+        });
+        return;
+      }
+    }
     const { key, ...values } = action;
     const recipient = action.reporter
       ? "reporter"
@@ -1130,8 +1182,13 @@ export function issueComments(
   return {
     consolidates,
     write,
-    async reconcileHolds(issue: number, holds: Hold[]): Promise<void> {
-      if (!consolidates) return reconcileHoldNotices(tracker, issue, holds);
+    async reconcileHolds(
+      issue: number,
+      holds: Hold[],
+      projectStop?: ProjectStop,
+    ): Promise<void> {
+      if (!consolidates && !projectStop)
+        return reconcileHoldNotices(tracker, issue, holds);
       const comments = await tracker.comments(issue);
       const evidence = evidenceIds
         ? await evidenceIds(issue, comments)
@@ -1140,27 +1197,56 @@ export function issueComments(
         comments.filter((comment) => !evidence.has(String(comment.id))),
       );
       if (!pass || pass.state.final)
-        return reconcileHoldNotices(tracker, issue, holds, true, comments);
+        return reconcileHoldNotices(
+          tracker,
+          issue,
+          holds,
+          consolidates,
+          comments,
+        );
       const reasons = holds.map((hold) => hold.reason);
-      if (JSON.stringify(reasons) !== JSON.stringify(pass.state.holds ?? [])) {
-        const phase =
-          pass.state.phase ??
-          phases.findLast((name) => pass.state.phases[name]) ??
-          "implement";
+      const phase =
+        pass.state.phase ??
+        phases.findLast((name) => pass.state.phases[name]) ??
+        "implement";
+      const facts = pass.state.phases[phase] ?? {};
+      const projected =
+        projectStop &&
+        pass.state.resume &&
+        (await projectStop(pass.state.resume));
+      const changed =
+        projected &&
+        (projected.facts.state !== facts.state ||
+          projected.facts.waits !== facts.waits ||
+          (!projected.facts.waits && projected.facts.reason !== facts.reason));
+      if (
+        changed ||
+        (consolidates &&
+          JSON.stringify(reasons) !== JSON.stringify(pass.state.holds ?? []))
+      ) {
         remembered.set(issue, { comments, evidence });
         await write(
           issue,
           {
             phase,
-            facts: pass.state.phases[phase] ?? {},
+            facts,
             resume: pass.state.resume,
-            holds: reasons,
+            ...(consolidates && { holds: reasons }),
           },
           undefined,
-          { cached: true },
+          {
+            cached: true,
+            ...(changed && { projectStop: async () => projected }),
+          },
         );
       }
-      await reconcileHoldNotices(tracker, issue, [], true, comments);
+      await reconcileHoldNotices(
+        tracker,
+        issue,
+        consolidates ? [] : holds,
+        consolidates,
+        comments,
+      );
     },
 
     async close(issue: number, tickets: IssueId[]): Promise<void> {

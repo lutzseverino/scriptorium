@@ -337,7 +337,7 @@ export function repositoryPlatform(
     labels: string[],
     comments?: Comment[],
     worked = false,
-  ): Promise<{ continuation?: InputResume }> {
+  ): Promise<{ continuation?: InputResume; grantVerdict?: true }> {
     if (!comments && (worked || isStopped(labels, configuration.labels)))
       try {
         comments = await issueTracker.comments(number);
@@ -351,7 +351,15 @@ export function repositoryPlatform(
         configuration,
         await evidenceIds(number, comments),
       );
-      return continuation ? { continuation } : {};
+      return continuation
+        ? {
+            continuation,
+            ...(!labels.includes(configuration.labels.ready) &&
+              latestGrantVerdict(comments, configuration) && {
+                grantVerdict: true,
+              }),
+          }
+        : {};
     } catch (error) {
       if (
         !(error instanceof PlatformError) &&
@@ -625,13 +633,17 @@ export function repositoryPlatform(
     // Include ready PRs too, so an active review survives a draft-state change.
     // A PR a factory run worked on as its own work item may hold a released
     // stop's continuation, which outlives the stop's label.
-    async readPullRequests(worked: Set<number>): Promise<Issue[]> {
+    async readPullRequests(
+      worked: Set<number>,
+      number?: number,
+    ): Promise<Issue[]> {
       if (connection.repository.platform !== "github") return [];
       const [owner, name] = path.split("/");
       const actor = actorLookup();
       const items: Issue[] = [];
       const cursors = new Set<string>();
       let after: string | null = null;
+      const seen = new Set<number>();
       for (;;) {
         const response = await access.request({
           method: "POST",
@@ -686,9 +698,11 @@ export function repositoryPlatform(
             !Array.isArray(node.labels?.nodes) ||
             node.labels.nodes.length !== node.labels.totalCount ||
             node.labels.nodes.some((label) => typeof label.name !== "string") ||
-            items.some((item) => item.number === node.number)
+            seen.has(node.number)
           )
             throw invalid();
+          seen.add(node.number);
+          if (number !== undefined && node.number !== number) continue;
           const pr = await pullRequests.pullRequest(node.number);
           const prLabels = node.labels.nodes.map((label) => label.name);
           items.push({
@@ -723,7 +737,7 @@ export function repositoryPlatform(
           });
         }
         if (!page.pageInfo.hasNextPage) {
-          if (items.length !== page.totalCount) throw invalid();
+          if (seen.size !== page.totalCount) throw invalid();
           return items;
         }
         const cursor = page.pageInfo.endCursor;
@@ -772,11 +786,21 @@ export function repositoryPlatform(
     // The repository's open issues. The role of each ready label's latest
     // actor is read once per account per call, which a pass makes once. A
     // time the platform doesn't offer is null, never invented.
-    async readIssues(now = new Date()): Promise<OpenIssue[]> {
+    async readIssues(
+      now = new Date(),
+      worked = new Set<number>(),
+      number?: number,
+    ): Promise<OpenIssue[]> {
       const { capabilities } = issueTracker;
       const actor = actorLookup();
       const issues: OpenIssue[] = [];
-      for (const issue of await issueTracker.issues()) {
+      const current =
+        number === undefined
+          ? await issueTracker.issues()
+          : [await issueTracker.issue(number)].filter(
+              ({ state }) => state === "open",
+            );
+      for (const issue of current) {
         const triggers = labels.triage !== undefined;
         // Changes arrive in platform order, so the last match is the latest.
         // Carried history also suppresses old triggers after label removal.
@@ -862,6 +886,7 @@ export function repositoryPlatform(
             issue.number,
             issue.labels,
             contract?.comments ?? (reporter ? replies : undefined),
+            worked.has(issue.number),
           )),
           ...(contract?.grantVerdict && { grantVerdict: true as const }),
           ready: contract?.readyAt
@@ -908,6 +933,15 @@ export function repositoryPlatform(
         });
       }
       return issues;
+    },
+
+    async refreshIssue(issue: Issue, now: Date): Promise<Issue | undefined> {
+      if (issue.pullRequest)
+        return (await this.readPullRequests(new Set(), issue.number)).find(
+          ({ number }) => number === issue.number,
+        );
+      const worked = new Set(issue.continuation ? [issue.number] : []);
+      return (await this.readIssues(now, worked, issue.number))[0];
     },
 
     // A run's pull request is one from this repository, not a fork, that

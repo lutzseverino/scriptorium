@@ -261,9 +261,14 @@ another record carries the request's fate.
 
 ### Answers
 
-A person answers any version 3 stop with one act: applying the issue's next
-state, or closing the issue. Each stop's action comment names the states that
-answer it.
+With a [v5 grant verdict](body-contracts.md#v5-grant-verdict-rollout), remove
+the stop label once its question is answered. A current grant survives the
+answer without another application of `labels.ready`. Every remaining stop
+still holds pickup. A changed contract revision needs its own grant.
+
+With an earlier verdict, a person answers a version 3 stop by applying the
+issue's next state or closing the issue. The stop's action comment names the
+available paths.
 
 - **Readiness**: a person's `labels.ready` at the unchanged approved contract
   resumes a stopped implement or review run on its work and PR, through the
@@ -711,7 +716,8 @@ syntax. These are the only names for each comment:
 For `run`, `status` is the pass's state, as the latest written phase leaves
 it: `Triaging`, `Implementing`, `Reviewing` or `Merging` while that phase
 runs, `Merging` for a merge relaunch; `Triaged`, `Implemented` or `Reviewed`
-once it is done and the next phase hasn't started; `Paused`; `Waiting for an
+once it is done and the next phase hasn't started; `Paused` for a paused run
+or answered work waiting to resume; `Waiting for an
 answer` for a stop whose state asks a person, `Waiting for triage` for a stop
 in the triage state, which asks nobody, and `Carried` for a carried stop;
 `Awaiting merge`, including after a merge relaunch is done; `Merged`; or
@@ -736,9 +742,9 @@ shows: implement and merge always, review once the repository turns it on,
 and triage once it ran in the pass. Within a phase, `check` is `x` once it is
 done or merged and a space otherwise; `state` is `running`, `paused`, `done`,
 `stopped`, `carried`, `failed`, `awaiting merge` or `merged`, empty before it
-starts; `reason` is the pause's cause, the failure, why the run ended while
-its pull request awaits merge, or the state label a stop waits in; and `reset`
-is the pause's reset. `provider`, `model`, `effort`, `attempt` and `round` are the
+starts; `reason` can name a pause, a current hold such as an open blocker, a
+failure, why the run ended while its pull request awaits merge, or the state
+label a stop waits in. `reset` is a provider pause's reset. `provider`, `model`, `effort`, `attempt` and `round` are the
 facts of the phase's latest run, `round` only for review and its hand-backs;
 `standIn` names the chosen model and why a [stand-in](host.md#stand-ins) ran
 instead; `link` is its run result's comment; `summary` is the lead line of
@@ -771,9 +777,10 @@ occasion's label: the failed label, the stop state that waits on a person, or
 the gate labels review stopped at. A stop also names who it waits on and the
 states that [answer](#answers) it: exactly one of `owner`, `reporter` and
 `grill` repeats the stop state, except in a stop in the triage state alone,
-which asks no role; `ready` is the ready label; `resume` is
-`implement` or `review`, the stopped work that readiness resumes, absent after
-a triage run; `triage` is the triage label when the repository runs triage;
+which asks no role; `ready` is the ready label; `removeStop` names the stop
+label to remove when a v5 verdict accompanies a kept ready label. With the
+earlier answer path, `resume` is `implement` or `review`, the stopped work
+that readiness resumes. `triage` is the triage label when the repository runs triage;
 and `carried` is the carried label when configured. `reason` is present for a
 stop only in the triage state alone, where the repository runs triage and no
 new trusted triage trigger answers it: `no new trusted triage trigger`. For a
@@ -811,7 +818,7 @@ Run:
 Action:
 
 ```json
-"{#failed}❌{/failed}{#stopped}👤{/stopped}{#gate}👤{/gate}{#mention} **{mention}{#summary}, {summary}{/summary}**{/mention} {#failed}The factory run failed: {reason}.{#unpushable} A person with permission to push {unpushable} must deliver the change.{/unpushable} Remove `{failed}`{#triage} and apply `{triage}` again, removing it first if the issue carries it,{/triage} to run it again.{/failed}{#stopped}The factory waits in `{stopped}` for an answer.{#reason} With {reason}, a person must remove and re-apply `{triage}` to triage it again. An edit or a comment alone starts nothing.{/reason}{#owner} To answer, apply {#resume}`{ready}` at the unchanged approved contract to resume the stopped {resume} run, {/resume}{#triage}`{triage}` to triage it again, {/triage}{#carried}`{carried}` to hold the request, {/carried}or close the issue. A comment alone starts nothing.{/owner}{#reporter} The reporter answers by replying here. A person may instead {#triage}apply `{triage}` to triage it again, or {/triage}close the issue.{/reporter}{#grill} Once the grill settles the request, a person applies {#triage}`{triage}` to triage it again, {/triage}`{ready}` at a revised ticket's accepted revision, or closes the issue. A comment alone starts nothing.{/grill}{/stopped}{#gate}Review stopped at a gate ({gate}); remove it from the issue and its pull request to merge.{/gate} See [the run comment]({link})."
+"{#failed}❌{/failed}{#stopped}👤{/stopped}{#gate}👤{/gate}{#mention} **{mention}{#summary}, {summary}{/summary}**{/mention} {#failed}The factory run failed: {reason}.{#unpushable} A person with permission to push {unpushable} must deliver the change.{/unpushable} Remove `{failed}`{#triage} and apply `{triage}` again, removing it first if the issue carries it,{/triage} to run it again.{/failed}{#stopped}The factory waits in `{stopped}` for an answer.{#removeStop} Remove `{removeStop}` once answered. Work resumes when the current revision has a readiness grant and the pickup checks pass.{/removeStop}{#reason} With {reason}, a person must remove and re-apply `{triage}` to triage it again. An edit or a comment alone starts nothing.{/reason}{#owner} To answer, apply {#resume}`{ready}` at the unchanged approved contract to resume the stopped {resume} run, {/resume}{#triage}`{triage}` to triage it again, {/triage}{#carried}`{carried}` to hold the request, {/carried}or close the issue. A comment alone starts nothing.{/owner}{#reporter} The reporter answers by replying here. A person may instead {#triage}apply `{triage}` to triage it again, or {/triage}close the issue.{/reporter}{#grill} Once the grill settles the request, a person applies {#triage}`{triage}` to triage it again, {/triage}`{ready}` at a revised ticket's accepted revision, or closes the issue. A comment alone starts nothing.{/grill}{/stopped}{#gate}Review stopped at a gate ({gate}); remove it from the issue and its pull request to merge.{/gate} See [the run comment]({link})."
 ```
 
 Parent close:
