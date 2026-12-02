@@ -9,12 +9,15 @@ import {
   PlatformError,
   type ConnectionWithLinkAdditions,
 } from "@lutzseverino/postern";
+import { canonRunLine } from "./canon-run-line.ts";
 import { contain, type Finding, type RunResult } from "./run-result.ts";
+import { filingCitation } from "./triggers.ts";
 
 // What became of one finding.
 export type FindingRecord =
-  // A write began at `at` and may have landed.
-  | { state: "attempted"; at: string }
+  // A write began at `at` and may have landed. New issue creates retain the
+  // exact body used by the write.
+  | { state: "attempted"; at: string; body?: string }
   // The new issue, as `<owner>/<name>#<number>`.
   | { state: "filed"; issue: string; url: string }
   // The existing issue and the recurrence comment posted on it.
@@ -135,19 +138,19 @@ const refusals = new Set<PlatformError["reason"]>([
 const createdWindow = 60 * 60_000;
 
 // Files each finding without a final record into `records`, in order, saving
-// after every change. `citation` is the run's filing citation line, null when
-// the run has no filing provenance to cite.
+// after every change. `filingRun` is null when the run has no provenance to cite.
 export async function fileFindings(
   findings: Finding[],
   records: (FindingRecord | undefined)[],
   options: {
     targets: FindingTargets;
-    citation: string | null;
+    filingRun: string | null;
     now: () => Date;
     save: () => void;
   },
 ): Promise<void> {
   const targets = new Map<string, ReturnType<FindingTargets>>();
+  const run = options.filingRun;
   const settle = (index: number, record: FindingRecord) => {
     records[index] = record;
     options.save();
@@ -159,7 +162,7 @@ export async function fileFindings(
       settle(index, { state: "invalid", reason: finding.invalid });
       continue;
     }
-    if ("title" in finding && options.citation === null) {
+    if ("title" in finding && run === null) {
       settle(index, {
         state: "unfiled",
         reason: "the run has no filing provenance to cite",
@@ -175,19 +178,29 @@ export async function fileFindings(
       continue;
     }
     const attempted = previous?.at;
-    if (!attempted)
-      settle(index, { state: "attempted", at: options.now().toISOString() });
+    let body = previous?.body;
+    if ("title" in finding && body === undefined) {
+      body = `${finding.body}\n\n${filingCitation(run!)}`;
+      // Older attempts saved only the timestamp, and used only the filing
+      // citation. Keep those bytes for both the lookup and any resumed create.
+      if (!previous) body += `\n${canonRunLine(run!)}`;
+    }
+    if (!previous || body !== previous.body)
+      settle(index, {
+        state: "attempted",
+        at: attempted ?? options.now().toISOString(),
+        ...(body !== undefined && { body }),
+      });
     try {
       if ("title" in finding) {
-        const body = `${finding.body}\n\n${options.citation}`;
         const issue =
           (attempted &&
             (await target.created(
               finding.title,
-              body,
+              body!,
               new Date(Date.parse(attempted) - createdWindow).toISOString(),
             ))) ||
-          (await target.create(finding.title, body));
+          (await target.create(finding.title, body!));
         settle(index, {
           state: "filed",
           issue: `${finding.repository}#${issue.number}`,

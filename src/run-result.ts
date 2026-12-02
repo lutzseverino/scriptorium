@@ -5,6 +5,7 @@
 // stays separate loop control.
 import { readFileSync } from "node:fs";
 import type { IssueTracker } from "@lutzseverino/postern";
+import { canonRunLine } from "./canon-run-line.ts";
 import type {
   FactoryConfiguration,
   RunKindName,
@@ -484,7 +485,12 @@ export function resultPost(
   const body = options?.literalStandalone
     ? literalResult(result.body)
     : result.body;
-  const framed = `${body}\n\n${footer}`;
+  const publishesContract =
+    triage && !options?.literalStandalone && result.outcome === "done";
+  const framed =
+    publishesContract && result.revision === undefined
+      ? `${body}\n\n${canonRunLine(run.id)}\n\n${footer}`
+      : `${body}\n\n${footer}`;
   const name =
     (triage &&
       !options?.literalStandalone &&
@@ -513,20 +519,18 @@ export function resultPost(
         : labels.triage
           ? [labels.triage]
           : [],
-    ...(triage &&
-      !options?.literalStandalone &&
-      result.outcome === "done" && {
-        triage: {
-          run: run.id,
-          brief: framed,
-          footer,
-          author:
-            configuration.version === 3
-              ? (configuration.triageResult?.author ?? "")
-              : "",
-          ...(result.revision !== undefined && { revision: result.revision }),
-        },
-      }),
+    ...(publishesContract && {
+      triage: {
+        run: run.id,
+        brief: framed,
+        footer,
+        author:
+          configuration.version === 3
+            ? (configuration.triageResult?.author ?? "")
+            : "",
+        ...(result.revision !== undefined && { revision: result.revision }),
+      },
+    }),
   };
 }
 
