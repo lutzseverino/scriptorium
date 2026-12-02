@@ -126,12 +126,13 @@ export async function publishContract(
     const ready = configuration.labels.ready;
     const ordinary = post.add.filter((label) => label !== ready);
     await postResultLabels(tracker, number, { ...post, add: ordinary });
+    // Resume with the saved brief even if the current renderer adds a line.
     await evidenceComment(
       connection,
       number,
       state,
       save,
-      post.comment,
+      state.evidenceIntent?.body ?? post.comment,
       post.marker,
       post.triage.author,
       configuration.contractResult,

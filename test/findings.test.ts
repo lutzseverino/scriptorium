@@ -14,6 +14,9 @@ import type { Finding } from "../src/run-result.ts";
 // create and comment, and a target's writes through Postern's GitHub adapter
 // over a fake `fetch` that answers as GitHub's API.
 const citation = '<!-- scriptorium:filing-run {"run":"r1"} -->';
+const canonLine =
+  '<!-- repo-canon:run {"format":"repo-canon/run/v1","run":"r1"} -->';
+const rendered = `Steps.\n\n${citation}\n${canonLine}`;
 const now = () => new Date("2026-11-25T12:00:00Z");
 
 function targets(failures: Record<string, Error> = {}) {
@@ -105,7 +108,7 @@ test("each finding is filed with the citation, linked, or reported unfiled, and 
   let saves = 0;
   await fileFindings(findings, records, {
     targets: fake.resolve,
-    citation,
+    filingRun: "r1",
     now,
     save: () => saves++,
   });
@@ -119,7 +122,7 @@ test("each finding is filed with the citation, linked, or reported unfiled, and 
   ]);
   assert.deepEqual(fake.issues[0], {
     title: "Retries | ignore the limit",
-    body: `Steps.\n\n${citation}`,
+    body: rendered,
     number: 20,
   });
   assert.deepEqual(fake.comments, [{ issue: 7, body: "Seen again." }]);
@@ -159,7 +162,7 @@ test("each finding is filed with the citation, linked, or reported unfiled, and 
   // Settled findings are never written again.
   await fileFindings(findings, records, {
     targets: fake.resolve,
-    citation,
+    filingRun: "r1",
     now,
     save: () => saves++,
   });
@@ -175,13 +178,13 @@ test("an interrupted write is found again rather than made twice, and a refusal 
     "comment 7": new PlatformError("notFound", "Not Found"),
   });
   const records: (FindingRecord | undefined)[] = [];
-  const options = { targets: fake.resolve, citation, now, save() {} };
+  const options = { targets: fake.resolve, filingRun: "r1", now, save() {} };
   await assert.rejects(
     fileFindings(findings, records, options),
     /The response was lost/,
   );
   assert.deepEqual(records, [
-    { state: "attempted", at: "2026-11-25T12:00:00.000Z" },
+    { state: "attempted", at: "2026-11-25T12:00:00.000Z", body: rendered },
   ]);
   await fileFindings(findings, records, options);
   // The lost create landed, so its retry looks back an hour and finds it.
@@ -212,12 +215,34 @@ test("an interrupted write is found again rather than made twice, and a refusal 
   assert.equal(retried[1]?.state, "linked");
 });
 
+for (const landed of [true, false])
+  test(`a legacy create attempt that ${landed ? "landed" : "never landed"} completes with its original body`, async () => {
+    const fake = targets();
+    const records: (FindingRecord | undefined)[] = [
+      { state: "attempted", at: "2026-11-25T11:59:00.000Z" },
+    ];
+    const original = {
+      title: "Retries | ignore the limit",
+      body: `Steps.\n\n${citation}`,
+      number: 20,
+    };
+    if (landed) fake.issues.push(original);
+    await fileFindings(findings.slice(0, 1), records, {
+      targets: fake.resolve,
+      filingRun: "r1",
+      now,
+      save() {},
+    });
+    assert.deepEqual(fake.issues, [original]);
+    assert.equal(records[0]?.state, "filed");
+  });
+
 test("a run without filing provenance files no new finding", async () => {
   const fake = targets();
   const records: (FindingRecord | undefined)[] = [];
   await fileFindings(findings.slice(0, 2), records, {
     targets: fake.resolve,
-    citation: null,
+    filingRun: null,
     now,
     save() {},
   });

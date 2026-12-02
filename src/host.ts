@@ -16,7 +16,6 @@ import {
   type FindingTarget,
 } from "./findings.ts";
 import {
-  filingCitation,
   noTriageTrigger,
   trustedFinding,
   triageTrigger,
@@ -1005,9 +1004,7 @@ export function createHost(
             try {
               await fileFindings(findings, run.findingRecords, {
                 targets: findingTargets,
-                citation: run.provenance
-                  ? filingCitation(run.provenance.id)
-                  : null,
+                filingRun: run.provenance?.id ?? null,
                 now: ports.now,
                 save: () => record(run),
               });
