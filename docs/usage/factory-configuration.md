@@ -201,16 +201,18 @@ checks:
   launch, so settlement and restarts do not repeat them. A later trusted label
   or author reply can trigger another run.
 - **Factory findings** the host [files from a run's result](host.md#findings)
-  cite their filing run with one line at the end of the issue body:
+  cite their filing run with one line near the end of the issue body. Only
+  Repo Canon's [writer run line](host.md#run-results) for the same run
+  follows it:
 
   ```html
   <!-- scriptorium:filing-run {"run":"<host-issued run ID>"} -->
   ```
 
-  The host accepts exactly one such line. It verifies the run against its own
-  durable launch provenance in any repository it serves, checks that the run
-  was trusted and predates the issue, and matches the issue author to the
-  filing credential's account.
+  The host accepts exactly one such citation line. It verifies the run against
+  its own durable launch provenance in any repository it serves, checks that
+  the run was trusted and predates the issue, and matches the issue author to
+  the filing credential's account.
   A forged, unknown or untrusted citation grants no trust. Unreadable identity
   and provenance reads never authorize a finding. A person may still apply
   the trusted triage label. Preserve the repository's `runs/provenance/` records

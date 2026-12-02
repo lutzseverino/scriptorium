@@ -1065,11 +1065,25 @@ supply configured wording. For a stand-in run, `, stand-in for <chosen>: <reason
 follows the model that ran, retaining both the chosen model and why a broader
 one ran. Other runs have no stand-in part.
 
-In body mode, the published Agent Brief is the result body, then the same
-full footer, then `## Original request` and the verbatim intake. The separate
-triage evidence comment also carries that footer as its last visible line,
-before its evidence markers. A triage body must supply its own lead line
-before `## Agent Brief`; the frame adds no preamble. This requires Repo Canon
+A triage run's Agent Brief also carries Repo Canon's writer run line, naming
+the same run, between the body and the footer. A filed [finding](#findings)
+carries it after its filing citation. Repo Canon owns the line's name and
+shape, defined in its
+[pinned protocol](https://github.com/lutzseverino/repo-canon/blob/4e71d468302827f74788cf5f35aa23380a5730c8/docs/development/issue-contract-v5.md#canon-writer-run-line):
+
+```html
+<!-- repo-canon:run {"format":"repo-canon/run/v1","run":"<host-issued run ID>"} -->
+```
+
+A review attestation and body mode's separate triage evidence comment carry
+no such line, because their own `run` field binds the run. A publication or
+filing that resumes after an interruption keeps the rendering it first saved.
+
+In body mode, the published Agent Brief is the result body, then its run line
+and the same full footer, then `## Original request` and the verbatim intake.
+The separate triage evidence comment also carries that footer as its last
+visible line, before its evidence markers. A triage body must supply its own
+lead line before `## Agent Brief`; the frame adds no preamble. This requires Repo Canon
 v0.31.0 in served repositories; see the
 [disclosure upgrade note](factory-configuration.md#comment-templates).
 
@@ -1159,9 +1173,9 @@ Before it posts the result's comment, the host files each entry in order:
   that repository's factory configuration names a triage state. Any other
   target is listed as not filed, naming the target repository and why.
 - It creates each new finding as an issue with the run's title and body,
-  followed by the run's filing citation line, labelled with the target's
-  triage state. A filed finding starts triage in its repository through the
-  [filing-run check](factory-configuration.md#handoffs).
+  followed by the run's filing citation and writer run lines, labelled with
+  the target's triage state. A filed finding starts triage in its repository
+  through the [filing-run check](factory-configuration.md#handoffs).
 - It posts each recurrence as one comment, unchanged, on the existing issue.
   A number that names a pull request or no issue leaves it unlinked.
 - It edits nothing it posts. A refusal the platform would repeat leaves the
