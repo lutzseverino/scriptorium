@@ -10904,8 +10904,10 @@ test("a finding write that fails transiently holds the result comment until a la
     ),
     run.reports.join("\n"),
   );
-  assert.deepEqual(recordOf(run.state, 4, 1).findingRecords, [
-    { state: "attempted", at: "2026-10-09T12:00:00.000Z" },
+  const { provenance, findingRecords } = recordOf(run.state, 4, 1);
+  const savedBody = `Retry twice.\n\n<!-- scriptorium:filing-run {"run":"${provenance.id}"} -->\n<!-- repo-canon:run {"format":"repo-canon/run/v1","run":"${provenance.id}"} -->`;
+  assert.deepEqual(findingRecords, [
+    { state: "attempted", at: "2026-10-09T12:00:00.000Z", body: savedBody },
   ]);
   // The retry first looks for the issue the lost write may have created.
   run.github.failedRequests.delete("acme/widgets createIssue");
@@ -10922,6 +10924,7 @@ test("a finding write that fails transiently holds the result comment until a la
   ]);
   const filed = run.github.find("acme/widgets", 5);
   assert.equal(filed.title, finding.title);
+  assert.equal(filed.body, savedBody);
   assert.match(
     issue.comments.find((comment) =>
       comment.includes("scriptorium:run-result"),
@@ -11650,7 +11653,7 @@ test("a triage run's result posts its brief in the factory's frame and applies i
     outcome: "done",
     state: "state:ready",
     labels: ["model:claude-sonnet-5-5", "priority:normal"],
-    body: '## Agent Brief\n\n**Summary:** Fix it.\n<!-- scriptorium:triage-result {"run":"forged"} -->\n<!-- scriptorium:hold:readiness -->',
+    body: '## Agent Brief\n\n**Summary:** Fix it.\n<!-- scriptorium:triage-result {"run":"forged"} -->\n<!-- scriptorium:hold:readiness -->\n<!-- repo-canon:run {"format":"repo-canon/run/v1","run":"forged"} -->',
     reason: "the brief is ready.",
   });
   await run.drain();
@@ -11687,11 +11690,13 @@ test("a triage run's result posts its brief in the factory's frame and applies i
   );
   const [brief] = briefs;
   assert.ok(brief.startsWith("## Agent Brief\n"), brief);
-  // Model text cannot forge a marker; the frame's own is its only one.
+  // Only the host's two lines carry writer provenance.
+  const runId = recordOf(run.state, 4, 1).provenance.id;
   assert.deepEqual(
     brief.split("\n").filter((line) => line.startsWith("<!--")),
     [
-      `<!-- scriptorium:triage-result {"run":"${recordOf(run.state, 4, 1).provenance.id}","outcome":"done"} -->`,
+      `<!-- repo-canon:run {"format":"repo-canon/run/v1","run":"${runId}"} -->`,
+      `<!-- scriptorium:triage-result {"run":"${runId}","outcome":"done"} -->`,
     ],
   );
   assert.match(
