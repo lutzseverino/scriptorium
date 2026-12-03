@@ -1202,7 +1202,10 @@ export function createHost(
                 }),
               },
               undefined,
-              run.result.outcome === "stop"
+              // A consolidated result applies its labels after this write, so
+              // its own stop is projected from live facts at release instead.
+              run.result.outcome === "stop" &&
+                !(consolidated && !consolidatedAcceptance)
                 ? (resume) =>
                     stopProjection(pass, repository, issue, resume, run)
                 : undefined,

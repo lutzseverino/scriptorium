@@ -15538,6 +15538,41 @@ test("a staffed action is journaled only after the consolidated question and sur
   assert.equal(readFileSync(journal, "utf8").trimEnd().split("\n").length, 1);
 });
 
+test("a consolidated stop is shown waiting in its own state before its labels apply", async (t) => {
+  const waits: string[] = [];
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: ["state:triage"] }] },
+    remotes: { "acme/widgets": remote(t, kindsFiles) },
+    configuration: { actionRequestJournalConsumed: true },
+    wrapConnection(connection) {
+      return {
+        ...connection,
+        issueTracker: {
+          ...connection.issueTracker,
+          async updateComment(id, body) {
+            const state = /<!-- scriptorium:run (\{.*\}) -->/.exec(body)?.[1];
+            if (state) waits.push(JSON.parse(state).phases.triage?.waits);
+            return connection.issueTracker.updateComment(id, body);
+          },
+        },
+      };
+    },
+  });
+  run.github.owners["acme/widgets"] = { type: "User" };
+  await run.tick();
+  const issue = run.github.find("acme/widgets", 4);
+  run.launched[0]!.finish(undefined, undefined, {
+    outcome: "stop",
+    state: "state:owner",
+    body: "Which database should the test use?",
+  });
+  await run.drain();
+  await run.tick();
+  assert.deepEqual(issue.labels, ["state:owner"]);
+  assert.ok(waits.length > 0);
+  assert.deepEqual([...new Set(waits)], ["state:owner"]);
+});
+
 test("the host reuses a legacy overflow result when its link write is interrupted", async (t) => {
   let rejectLink = false;
   const first = `First question\n\n${"a".repeat(39_980)}`;
