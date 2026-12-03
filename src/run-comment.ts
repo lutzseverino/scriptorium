@@ -542,6 +542,45 @@ export type Action = {
   removeStop?: string;
 } & Partial<Record<RoleName, string>>;
 
+function renderAction(
+  template: string | undefined,
+  values: Omit<Action, "key"> & {
+    mention?: string;
+    summary?: string;
+    link?: string;
+  },
+): string {
+  let { summary } = values;
+  if (template === undefined && values.stopped && values.mention && summary) {
+    const recipients = values.mention.toLowerCase().split(", ");
+    function addressedText(text: string): string | undefined {
+      const address = /^(@[\w-]+(?:,\s+@[\w-]+)*)(?:,\s+|$)/.exec(text);
+      if (
+        address &&
+        address[1]!
+          .toLowerCase()
+          .split(/,\s+/)
+          .every((login) => recipients.includes(login))
+      )
+        return text.slice(address[0].length);
+    }
+    summary = summary.replace(/^👤(?:\s+|$)/u, "");
+    summary = addressedText(summary) ?? summary;
+    // A middle dot in a code span or link is part of the question.
+    const { parts } = summaryParts(summary);
+    const separator = parts.findLastIndex(
+      (part, index) =>
+        part === "·" && parts[index - 1] === " " && parts[index + 1] === " ",
+    );
+    if (separator !== -1) {
+      const instruction = addressedText(parts.slice(separator + 2).join(""));
+      if (instruction === "" || (instruction && /^answer\b/i.test(instruction)))
+        summary = parts.slice(0, separator).join("").trimEnd();
+    }
+  }
+  return renderComment("action", template, { ...values, summary });
+}
+
 // A stop's action, which names the role it asks and each label that answers
 // it. A person answers by applying the issue's next state or closing it:
 // readiness resumes the stopped implement or review work, and the triage
@@ -978,7 +1017,7 @@ export function issueComments(
     let activeAction: string | undefined;
     if (entries && action) {
       activeAction = contain(
-        renderComment("action", undefined, {
+        renderAction(undefined, {
           ...action,
           mention:
             addressed ??
@@ -1169,7 +1208,7 @@ export function issueComments(
       issue,
       consolidates
         ? `${addressed}, please reply to this issue after reading [the factory's question](${run.url}).\n${keyedMarker}`
-        : `${renderComment("action", templates?.action, {
+        : `${renderAction(templates?.action, {
             ...values,
             mention: state.mention,
             summary: state.phases[update.phase]?.summary,
