@@ -387,10 +387,17 @@ export function decideFactory(snapshot: Snapshot, models: Models): Decision[] {
     for (const claim of repository.claims)
       if (
         !closing.has(key(repository.name, claim.issue)) &&
+        // An answered continuation may still be gated. Its PR stays with it
+        // until it can resume or has actually merged.
         !(
           claim.inputResume &&
           claim.pullRequest !== "merged" &&
-          resumes(repository, claim)
+          (resumes(repository, claim) ||
+            !repository.issues.some(
+              (issue) =>
+                issue.number === claim.issue &&
+                isStopped(issue.labels, repository.configuration.labels),
+            ))
         )
       ) {
         const settled = settleEnding({ claim }, repository, snapshot, models);
@@ -558,7 +565,9 @@ function policy(repository: Repository): Policy {
 
 // Parent facts and policy belong to the parent's repository pass. All pickup
 // consumers share this projection; it performs no additional platform read.
-function parentRepositories(snapshot: Snapshot): ParentRepositories {
+export function parentRepositories(
+  snapshot: Pick<Snapshot, "repositories" | "servedRepositories">,
+): ParentRepositories {
   return {
     served:
       snapshot.servedRepositories ??
@@ -930,6 +939,12 @@ function continuation(
     issue.number,
     launchTarget?.number,
   );
+  const gatedReview =
+    state.kind === "fresh" &&
+    claim?.inputResume?.review?.gated &&
+    claim.pullRequest === "open" &&
+    !isStopped(issue.labels, labels) &&
+    !resumes(repository, claim);
   return {
     ...classified,
     modelSource: recorded
@@ -950,7 +965,9 @@ function continuation(
       handedOn?.kind === "review"
         ? (handedOn.implementedBy ?? null)
         : null,
-    exclusions: continuationExclusions(classified, parents),
+    exclusions: gatedReview
+      ? skipped(classified, "its review is stopped at a gate")
+      : continuationExclusions(classified, parents),
     afterModel: mergeExcluded
       ? skipped(classified, mergeExcluded, undefined, "merge relaunch waits: ")
       : typeof expanded === "object"
@@ -1057,7 +1074,9 @@ function resumes(repository: Repository, claim: Claim): boolean {
     !repository.gated?.includes(review.target.number) &&
     !gateLabels(labels).some((label) => issue.labels.includes(label)) &&
     !stopLabels(labels).some(
-      (label) => label !== labels.owner && issue.labels.includes(label),
+      (label) =>
+        (issue.grantVerdict || label !== labels.owner) &&
+        issue.labels.includes(label),
     )
   );
 }
@@ -1099,6 +1118,10 @@ function continuationExclusions(
       "merge",
     );
     if (reason) return skipped(next, reason);
+    if (answered) {
+      const held = releasedWorkHold(issue, repository, parents);
+      if (held) return skipped(next, held);
+    }
     if (
       next.kind !== "merge" &&
       !answered &&
@@ -1848,10 +1871,40 @@ function exclusion(
     parents,
   );
   if (held) return held;
+  return blockerExclusion(issue);
+}
+
+function blockerExclusion(issue: Issue): { reason: string } | null {
   const blockers = issue.blockedBy.filter(
     (blocker) => blocker.state === "open",
   );
   if (blockers.length > 0)
     return { reason: `blocked by ${references(blockers)}` };
   return null;
+}
+
+// The issue facts that still hold released work. A claim's running/paused
+// labels are being released, and independent PR reviews have no issue grant.
+export function releasedWorkHold(
+  issue: Issue,
+  repository: Repository,
+  parents: ParentRepositories,
+  readyRequired = issue.grantVerdict,
+): string | undefined {
+  const { labels } = repository.configuration;
+  return (
+    blockerExclusion(issue)?.reason ??
+    (issue.pullRequest
+      ? undefined
+      : issue.labels.includes(labels.ready)
+        ? readinessExclusion(
+            issue,
+            repository.issues,
+            policy(repository),
+            parents,
+          )?.reason
+        : readyRequired
+          ? `it no longer carries ${labels.ready}`
+          : undefined)
+  );
 }

@@ -58,6 +58,7 @@ import {
 import {
   askLabels,
   claimLabels,
+  exclusionReason,
   gateLabels,
   isStopped,
   stopLabels,
@@ -66,6 +67,8 @@ import {
 import { readModelPolicy, type ModelPolicy } from "./model-policy.ts";
 import {
   decideFactory,
+  parentRepositories,
+  releasedWorkHold,
   pullRequestIdentity,
   providerRunCounts,
   type Claim,
@@ -81,6 +84,7 @@ import {
 import {
   ownedPullRequests,
   repositoryHold,
+  repositoryGate,
   observeHolds,
 } from "./repository-holds.ts";
 import {
@@ -88,6 +92,7 @@ import {
   repositoryPlatform,
   runBranch,
   type RepositoryPlatform,
+  type InputResume,
 } from "./platform.ts";
 import {
   attachmentUploadEnvironment,
@@ -144,6 +149,7 @@ import {
   CommentPublicationHold,
   stopAction,
   type Action,
+  type StopProjection,
   type Phase,
   type ResultPlacement,
   type RunUpdate,
@@ -883,7 +889,6 @@ export function createHost(
     let observedIssues:
       Awaited<ReturnType<typeof platform.readIssues>> | undefined;
     try {
-      const open = (observedIssues = await platform.readIssues(ports.now()));
       const root = directory(name).runClones;
       // Temporary siblings from interrupted creation or removal count too.
       const retained = existsSync(root)
@@ -896,6 +901,10 @@ export function createHost(
             ),
           ]
         : [];
+      const open = (observedIssues = await platform.readIssues(
+        ports.now(),
+        new Set(retained),
+      ));
       const reviews = runKind(pass.configuration, "review");
       // The issue inventory excludes PRs. A clone missing from it can still
       // belong to an open PR, including after review was disabled.
@@ -966,6 +975,23 @@ export function createHost(
         configuration: pass.configuration,
         paused: pass.paused !== null,
         unpushablePaths: configuration.unpushablePaths,
+      };
+      const repository: Repository = {
+        name,
+        configuration: pass.configuration,
+        configurationReadable: pass.configurationFile.state === "valid",
+        authorization: served.authorization,
+        paused: pass.paused?.reason ?? null,
+        issues,
+        ...(pass.releaseHold !== undefined && {
+          releaseHold: pass.releaseHold,
+        }),
+        ...(pass.factoryHold !== undefined && {
+          factoryHold: pass.factoryHold,
+        }),
+        modelPolicy: pass.modelPolicy,
+        ...(pass.gated !== undefined && { gated: pass.gated }),
+        claims: [],
       };
       for (const run of runs.filter(
         (run) => run.repository === name && run.exited,
@@ -1134,42 +1160,56 @@ export function createHost(
               run.publicationWait = undefined;
               record(run);
             }
-            await tell(pass, issue, {
-              phase: phaseOf(run),
-              facts: {
-                state: outcomeStates[run.result.outcome],
-                reason: run.result.reason,
-                waits:
-                  run.result.outcome === "stop" ? run.result.state : undefined,
-                link: consolidated
-                  ? undefined
-                  : (link ?? run.publication?.evidence?.url),
-                evidence: run.publication?.evidence?.url,
-                notice: run.publication?.notice,
-              },
-              result: {
-                ...result,
-                terminal: {
-                  run: terminalIdentity(run),
-                  outcome: run.result.outcome,
+            await tell(
+              pass,
+              issue,
+              {
+                phase: phaseOf(run),
+                facts: {
+                  state: outcomeStates[run.result.outcome],
+                  reason: run.result.reason,
+                  waits:
+                    run.result.outcome === "stop"
+                      ? run.result.state
+                      : undefined,
+                  link: consolidated
+                    ? undefined
+                    : (link ?? run.publication?.evidence?.url),
+                  evidence: run.publication?.evidence?.url,
+                  notice: run.publication?.notice,
                 },
-                withdrawn: run.withdrawnResultId,
-              },
-              ...(consolidated && {
-                placement: {
-                  selected: run.resultPlacement,
-                  save(placement: ResultPlacement) {
-                    run.resultPlacement = placement;
-                    record(run);
+                result: {
+                  ...result,
+                  terminal: {
+                    run: terminalIdentity(run),
+                    outcome: run.result.outcome,
                   },
-                  legacy: () =>
-                    platform.postLegacyResult(
-                      run.issue,
-                      frameResult({ literalStandalone: true }),
-                    ),
+                  withdrawn: run.withdrawnResultId,
                 },
-              }),
-            });
+                ...(consolidated && {
+                  placement: {
+                    selected: run.resultPlacement,
+                    save(placement: ResultPlacement) {
+                      run.resultPlacement = placement;
+                      record(run);
+                    },
+                    legacy: () =>
+                      platform.postLegacyResult(
+                        run.issue,
+                        frameResult({ literalStandalone: true }),
+                      ),
+                  },
+                }),
+              },
+              undefined,
+              // A consolidated result applies its labels after this write, so
+              // its own stop is projected from live facts at release instead.
+              run.result.outcome === "stop" &&
+                !(consolidated && !consolidatedAcceptance)
+                ? (resume) =>
+                    stopProjection(pass, repository, issue, resume, run)
+                : undefined,
+            );
             if (consolidated && !consolidatedAcceptance) {
               await platform.finishResultLabels(run.issue, post);
               issue.labels = postedLabels(issue.labels, post);
@@ -1215,24 +1255,9 @@ export function createHost(
         unobserved.delete(run);
         record(run);
       }
-      pass.read = {
-        name,
-        configuration: pass.configuration,
-        configurationReadable: pass.configurationFile.state === "valid",
-        authorization: served.authorization,
-        ownedPullRequests: recordedPullRequests(name),
-        paused: pass.paused?.reason ?? null,
-        issues,
-        ...(pass.releaseHold !== undefined && {
-          releaseHold: pass.releaseHold,
-        }),
-        ...(pass.factoryHold !== undefined && {
-          factoryHold: pass.factoryHold,
-        }),
-        modelPolicy: pass.modelPolicy,
-        ...(pass.gated !== undefined && { gated: pass.gated }),
-        claims: await readClaims(name, platform, issues, reads),
-      };
+      repository.ownedPullRequests = recordedPullRequests(name);
+      repository.claims = await readClaims(name, platform, issues, reads);
+      pass.read = repository;
       // Only a complete successful platform pass establishes absence. Scan
       // retained clones too: failed/stopped claims may have no live record.
       for (const number of retained)
@@ -2052,10 +2077,13 @@ export function createHost(
     issue: Issue | undefined,
     update: RunUpdate,
     action?: Action,
+    projectStop?: (resume: InputResume | undefined) => Promise<StopProjection>,
   ) {
     if (!issue) return;
     try {
-      await pass.platform!.comments.write(issue.number, update, action);
+      await pass.platform!.comments.write(issue.number, update, action, {
+        projectStop,
+      });
     } catch (error) {
       if (action || update.final || update.resume || update.result?.terminal)
         throw error;
@@ -2063,6 +2091,126 @@ export function createHost(
         `${pass.name}#${issue.number} run comment was not written; a later write retries it: ${error}`,
       );
     }
+  }
+
+  // Project a settled phase at the writer from live issue facts. The previous
+  // attempt supplies delivery context; the latest labels govern any request.
+  async function stopProjection(
+    pass: Pass,
+    repository: Repository,
+    issue: Issue,
+    resume: InputResume | undefined,
+    previous?: HostRun,
+    notify = false,
+  ): Promise<StopProjection> {
+    const current = await pass.platform!.refreshIssue(issue, ports.now());
+    if (!current)
+      return {
+        facts: {
+          state: "paused",
+          reason: "the issue is closed",
+          waits: undefined,
+        },
+      };
+    const conventions = pass.configuration!;
+    const { labels } = conventions;
+    const asking = askLabels(labels).find((label) =>
+      current.labels.includes(label),
+    );
+    const stop =
+      asking ??
+      stopLabels(labels).find((label) => current.labels.includes(label));
+    const gates = gateLabels(labels);
+    const reached = gates.filter((label) => current.labels.includes(label));
+    const gate =
+      resume?.review &&
+      (reached.length || pass.gated?.includes(resume.review.target.number))
+        ? (reached.length ? reached : gates).join(", ")
+        : undefined;
+    const mention =
+      gate || (asking && asking !== labels.reporter)
+        ? "maintainers"
+        : asking
+          ? "author"
+          : undefined;
+    if (!stop && !gate) {
+      const releasing = transition(labels, "release").remove;
+      const reason =
+        exclusionReason(
+          current.labels.filter((label) => !releasing.includes(label)),
+          labels,
+          resume?.review ? "merge" : "fresh",
+        ) ??
+        releasedWorkHold(
+          current,
+          repository,
+          parentRepositories({
+            servedRepositories: configuration.repositories,
+            repositories: [
+              repository,
+              ...[...recent.values()].flatMap(({ read }) =>
+                read && read.name !== repository.name ? [read] : [],
+              ),
+            ],
+          }),
+          !resume?.review || current.grantVerdict,
+        ) ??
+        repositoryGate(repository)?.reason;
+      return { facts: { state: "paused", reason, waits: undefined } };
+    }
+    if (!stop)
+      return {
+        facts: {
+          state: "paused",
+          reason: `review stopped at a gate (${gate})`,
+          waits: undefined,
+        },
+      };
+    const publicationStop =
+      previous?.result &&
+      !("invalid" in previous.result) &&
+      previous.result.outcome === "stop" &&
+      previous.result.state === labels.triage &&
+      stop === labels.triage
+        ? previous.result.reason
+        : undefined;
+    const triage = enabledRunKinds(conventions).includes("triage");
+    // The trigger is checked on the current application's facts.
+    const untriggered =
+      !asking &&
+      triage &&
+      stop === labels.triage &&
+      stopLabels(labels).every(
+        (label) => label === stop || !current.labels.includes(label),
+      ) &&
+      !triageTrigger({ ...issue, ...current }, labels, {
+        ready: labels.ready,
+        ...repository.authorization,
+      });
+    const asked = asking ?? (publicationStop || untriggered ? stop : undefined);
+    const id = previous?.provenance?.id ?? "claim";
+    const action = !notify
+      ? undefined
+      : gate
+        ? { key: `gate:${id}`, gate }
+        : asked
+          ? stopAction(`stop:${id}`, asked, labels, {
+              triage,
+              resume: stoppedWork(previous),
+              keptGrant:
+                current.grantVerdict && current.labels.includes(labels.ready),
+              ...(untriggered && { reason: noTriageTrigger }),
+            })
+          : undefined;
+    return {
+      facts: {
+        state: stop === labels.carried ? "carried" : "stopped",
+        reason: `${publicationStop ? `${publicationStop}; ` : ""}waits in \`${stop}\``,
+        waits: stop,
+      },
+      mention,
+      action,
+    };
   }
 
   async function apply(decision: Decision, pass: Pass) {
@@ -2167,9 +2315,6 @@ export function createHost(
         return;
       }
       case "release": {
-        const stop =
-          issue &&
-          stopLabels(labels).find((label) => issue.labels.includes(label));
         const previous = find(decision);
         // A merged pull request that closed its issue ends the pass.
         if (!issue && endedFacts(decision, pass)?.pullRequest === "merged")
@@ -2178,7 +2323,20 @@ export function createHost(
             facts: { state: "merged" },
             final: true,
           });
-        if (stop) {
+        const stopping =
+          previous?.result &&
+          !("invalid" in previous.result) &&
+          previous.result.outcome === "stop";
+        if (
+          issue &&
+          (previous || !issue.continuation) &&
+          (stopping ||
+            isStopped(issue.labels, labels) ||
+            isStopped(
+              (await platform.refreshIssue(issue, ports.now()))?.labels ?? [],
+              labels,
+            ))
+        ) {
           const since = previous?.pullRequestSince ?? issue.continuation?.since;
           const observation = await platform.pullRequestObservation(
             decision.issue,
@@ -2187,8 +2345,6 @@ export function createHost(
             previous?.continuation.target?.number ??
               issue.pullRequest?.target.number,
           );
-          // A review stopped with its PR ready to merge resumes as review,
-          // and once its gate is cleared when it stopped at one.
           const ended =
             previous?.ended && "pullRequest" in previous.ended
               ? previous.ended
@@ -2199,105 +2355,40 @@ export function createHost(
             !ended.openPullRequest.draft
               ? ended.openPullRequest
               : undefined;
-          const gates = gateLabels(labels);
-          const review = ready
-            ? {
-                target: pullRequestIdentity(ready),
-                ...(previous!.continuation.implementedBy !== undefined && {
-                  implementedBy: previous!.continuation.implementedBy,
-                }),
-                handBacks: previous!.continuation.handBacks ?? 0,
-                gated:
-                  gates.some((label) => issue.labels.includes(label)) ||
-                  pass.gated === null ||
-                  (pass.gated?.includes(ready.number) ?? false),
-              }
-            : previous
-              ? undefined
-              : issue.continuation?.review;
-          // A person must act on a gate review reached, or on a stop in their
-          // state; an unreadable gate read reaches none. A recorded
-          // continuation's stop was told when its run stopped.
-          const id = previous?.provenance?.id ?? "claim";
-          const reached = gates.filter((label) => issue.labels.includes(label));
-          const gate =
-            ready && (reached.length || pass.gated?.includes(ready.number))
-              ? (reached.length ? reached : gates).join(", ")
+          const review =
+            ready && previous
+              ? {
+                  target: pullRequestIdentity(ready),
+                  implementedBy: previous.continuation.implementedBy,
+                  handBacks: previous.continuation.handBacks ?? 0,
+                  gated:
+                    gateLabels(labels).some((label) =>
+                      issue.labels.includes(label),
+                    ) ||
+                    pass.gated === null ||
+                    (pass.gated?.includes(ready.number) ?? false),
+                }
               : undefined;
-          // A publication stop names the triage state, which asks no role.
-          const publicationStop =
-            previous?.resultPosted &&
-            previous.result &&
-            !("invalid" in previous.result) &&
-            previous.result.outcome === "stop" &&
-            previous.result.state === labels.triage &&
-            stop === labels.triage
-              ? previous.result.reason
-              : undefined;
-          const asking = askLabels(labels).find((label) =>
-            issue.labels.includes(label),
-          );
-          const triage = enabledRunKinds(pass.configuration!).includes(
-            "triage",
-          );
-          // A stop in the triage state alone that no new trusted trigger
-          // answers waits on a person to apply that state again.
-          const untriggered =
-            !asking &&
-            triage &&
-            stop === labels.triage &&
-            stopLabels(labels).every(
-              (label) => label === stop || !issue.labels.includes(label),
-            ) &&
-            !triageTrigger(issue, labels, {
-              ready: labels.ready,
-              ...pass.read!.authorization,
-            });
-          const asked =
-            asking ?? (publicationStop || untriggered ? stop : undefined);
-          const action: Action | undefined =
-            !previous && issue.continuation
-              ? undefined
-              : gate
-                ? { key: `gate:${id}`, gate }
-                : asked
-                  ? stopAction(`stop:${id}`, asked, labels, {
-                      triage,
-                      resume: stoppedWork(previous),
-                      ...(untriggered && { reason: noTriageTrigger }),
-                    })
-                  : undefined;
-          // The run comment keeps the continuation until the work resumes. A
-          // stop with no run, continuation or PR has nothing to continue.
-          if (previous || issue.continuation || observation.pullRequests.length)
+          if (previous || observation.pullRequests.length)
             await tell(
               pass,
               issue,
               {
                 phase: previous ? phaseOf(previous) : "implement",
-                facts: {
-                  state: stop === labels.carried ? "carried" : "stopped",
-                  reason: `${publicationStop ? `${publicationStop}; ` : ""}waits in \`${stop}\``,
-                  waits: stop,
-                },
+                facts: {},
                 resume: {
                   ...(since && { since }),
                   pullRequests: observation.pullRequests,
                   ...(review && { review }),
                 },
-                // A reporter answers for themself; a stop in the triage state
-                // or a carried stop asks nobody.
-                ...(gate || (asking && asking !== labels.reporter)
-                  ? { mention: "maintainers" as const }
-                  : asking && { mention: "author" as const }),
               },
-              action,
+              undefined,
+              (resume) =>
+                stopProjection(pass, pass.read!, issue, resume, previous, true),
             );
         }
         await platform.transition(decision.issue, "release");
-        if (!stop) forget(decision, !issue);
-        // Retire the attempt; its continuation is on the issue.
-        else if (previous) settle(previous);
+        forget(decision, !issue);
         return;
       }
       case "pause": {
@@ -2421,7 +2512,13 @@ export function createHost(
             : [],
         );
         try {
-          await pass.platform.reconcileHolds(issue.number, holds);
+          await pass.platform.reconcileHolds(
+            issue.number,
+            holds,
+            issue.continuation
+              ? (resume) => stopProjection(pass, pass.read!, issue, resume)
+              : undefined,
+          );
         } catch (error) {
           report(
             `${pass.name}#${issue.number} hold comments failed; reconciliation retries next pass: ${error}`,

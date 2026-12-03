@@ -1314,6 +1314,13 @@ a stop's continuation and every action are required: the decision fails and retr
 retry finds the same comment and posts no action twice. A write that changes
 nothing keeps its update time, so an unchanged comment is not edited.
 
+The host reads the issue's current stop, readiness and native blocker facts
+when it writes a stopped phase. It checks again before posting an action or
+recording an action request. A later pass refreshes the phase even when the
+work cannot launch. While answered work waits to resume, the phase shows
+`Paused` and names a current blocker or hold when present. Its continuation
+still points to the same work and pull requests.
+
 A failed report write for a posted result stays with its run. The host logs
 the issue and the error, and the run keeps its result link, stays claimed and
 waits for publication without settling or relaunching. The repository is not
