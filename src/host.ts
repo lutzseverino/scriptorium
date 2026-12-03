@@ -2150,7 +2150,7 @@ export function createHost(
               ),
             ],
           }),
-          !resume?.review || issue.grantVerdict,
+          !resume?.review || current.grantVerdict,
         ) ??
         repositoryGate(repository)?.reason;
       return { facts: { state: "paused", reason, waits: undefined } };
