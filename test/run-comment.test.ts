@@ -688,6 +688,24 @@ for (const [shape, result, question] of [
     "can @reviewer check `v2` in [the spec](https://example.test/x)?",
   ],
   [
+    "an address followed by another person in the question",
+    "👤 @owner, @reviewer, can you approve?",
+    "@reviewer, can you approve?",
+  ],
+  [
+    "a specific answer instruction",
+    "👤 **Can you confirm?** · @owner, answer by checking `server.toml`",
+    "Can you confirm? · answer by checking `server.toml`",
+  ],
+  ...[33, 36, 37, 38].map((length) => {
+    const question = `Can you confirm the [spec](https://example.test/${"x".repeat(length)})?`;
+    return [
+      `a trailing address shortened after a ${length}-character link path`,
+      `👤 **${question}** · @owner, answer here`,
+      question,
+    ] as const;
+  }),
+  [
     "a middle dot inside a code span",
     "👤 Keep the text `x · @owner, answer here`?",
     "Keep the text `x · @owner, answer here`?",

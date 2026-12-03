@@ -554,15 +554,13 @@ function renderAction(
   if (template === undefined && values.stopped && values.mention && summary) {
     const recipients = values.mention.toLowerCase().split(", ");
     function addressedText(text: string): string | undefined {
-      const address = /^(@[\w-]+(?:,\s+@[\w-]+)*)(?:,\s+|$)/.exec(text);
-      if (
-        address &&
-        address[1]!
-          .toLowerCase()
-          .split(/,\s+/)
-          .every((login) => recipients.includes(login))
-      )
-        return text.slice(address[0].length);
+      let remainder = text;
+      for (;;) {
+        const address = /^(@[\w-]+)(?:,\s+|,?$)/.exec(remainder);
+        if (!address || !recipients.includes(address[1]!.toLowerCase())) break;
+        remainder = remainder.slice(address[0].length);
+      }
+      return remainder === text ? undefined : remainder;
     }
     summary = summary.replace(/^👤(?:\s+|$)/u, "");
     summary = addressedText(summary) ?? summary;
@@ -573,9 +571,27 @@ function renderAction(
         part === "·" && parts[index - 1] === " " && parts[index + 1] === " ",
     );
     if (separator !== -1) {
-      const instruction = addressedText(parts.slice(separator + 2).join(""));
-      if (instruction === "" || (instruction && /^answer\b/i.test(instruction)))
-        summary = parts.slice(0, separator).join("").trimEnd();
+      const ending = parts.slice(separator + 2).join("");
+      // The summary limit can cut the address or its instruction short.
+      const shortened = ending.endsWith("…");
+      const instruction = addressedText(
+        shortened ? ending.slice(0, -1) : ending,
+      );
+      if (instruction !== undefined) {
+        const question = parts.slice(0, separator).join("").trimEnd();
+        const wording = instruction
+          .toLowerCase()
+          .trimEnd()
+          .replace(/[.!]$/, "");
+        const generic = ["answer here", "answer on this issue"].some(
+          (phrase) =>
+            shortened ? phrase.startsWith(wording) : phrase === wording,
+        );
+        summary =
+          instruction && !generic
+            ? `${question} · ${instruction}${shortened ? "…" : ""}`
+            : question;
+      }
     }
   }
   return renderComment("action", template, { ...values, summary });
