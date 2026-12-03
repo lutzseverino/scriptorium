@@ -668,6 +668,113 @@ test("a person who must act is mentioned in the run comment's lead line and aler
   }
 });
 
+for (const [shape, result, question] of [
+  [
+    "a marker and leading address",
+    "👤 **@owner, can you supply the native parent link?**",
+    "can you supply the native parent link?",
+  ],
+  [
+    "a middle-dot answer instruction",
+    "👤 **Owner: release Repo Canon?** · @owner, answer here",
+    "Owner: release Repo Canon?",
+  ],
+  ["a plain question", "Should we approve?", "Should we approve?"],
+  ["a marker alone", "👤 Should we approve?", "Should we approve?"],
+  ["an address alone", "@OWNER, Should we approve?", "Should we approve?"],
+  [
+    "a question with a mention, code and link",
+    "👤 @owner, can @reviewer check `v2` in [the spec](https://example.test/x)?",
+    "can @reviewer check `v2` in [the spec](https://example.test/x)?",
+  ],
+  [
+    "an address followed by another person in the question",
+    "👤 @owner, @reviewer, can you approve?",
+    "@reviewer, can you approve?",
+  ],
+  [
+    "a specific answer instruction",
+    "👤 **Can you confirm?** · @owner, answer by checking `server.toml`",
+    "Can you confirm? · answer by checking `server.toml`",
+  ],
+  ...[33, 36, 37, 38].map((length) => {
+    const question = `Can you confirm the [spec](https://example.test/${"x".repeat(length)})?`;
+    return [
+      `a trailing address shortened after a ${length}-character link path`,
+      `👤 **${question}** · @owner, answer here`,
+      question,
+    ] as const;
+  }),
+  [
+    "a middle dot inside a code span",
+    "👤 Keep the text `x · @owner, answer here`?",
+    "Keep the text `x · @owner, answer here`?",
+  ],
+  [
+    "a trailing address to someone else",
+    "👤 Should we ask @reviewer? · @reviewer, answer here",
+    "Should we ask @reviewer? · @reviewer, answer here",
+  ],
+  [
+    "a span-safe shortened question",
+    `👤 @owner, ${"x".repeat(86)} \`code span\`?`,
+    `${"x".repeat(86)} …`,
+  ],
+] as const) {
+  test(`an owner-stop action addresses the question from ${shape} after restart`, async () => {
+    const fixture = tracker();
+    const writer = () =>
+      issueComments(
+        fixture.tracker,
+        configuration,
+        undefined,
+        undefined,
+        async () => "owner",
+      );
+    await writer().write(4, {
+      phase: "implement",
+      facts: { state: "stopped" },
+      result: { body: result },
+    });
+    const stopped = {
+      phase: "implement",
+      facts: { state: "stopped" },
+      mention: "maintainers",
+    } as const;
+    const occasion = { key: "stop:1", stopped: "owner" };
+    await writer().write(4, stopped, occasion);
+    await writer().write(4, stopped, occasion);
+    const actions = fixture.comments.filter(action);
+    assert.equal(actions.length, 1);
+    assert.equal(
+      lead(actions[0]!.body),
+      `👤 **@owner, ${question}** The factory waits in \`owner\` for an answer. See [the run comment](https://platform.test/c/100).`,
+    );
+  });
+}
+
+test("an owner-stop action addresses all configured recipients once", async () => {
+  const fixture = tracker();
+  const writer = issueComments(fixture.tracker, {
+    ...configuration,
+    comments: { mention: ["alice", "@bob"] },
+  });
+  await writer.write(
+    4,
+    {
+      phase: "implement",
+      facts: { state: "stopped" },
+      mention: "maintainers",
+      result: { body: "👤 **@bob, @alice, can you approve?**" },
+    },
+    { key: "stop:1", stopped: "owner" },
+  );
+  assert.equal(
+    lead(fixture.comments.find(action)!.body),
+    "👤 **@alice, @bob, can you approve?** The factory waits in `owner` for an answer. See [the run comment](https://platform.test/c/100).",
+  );
+});
+
 test("outside a phase a custom template reads the written phase's facts, which no other phase shows as its own", async () => {
   const fake = tracker();
   await issueComments(fake.tracker, {
@@ -1428,6 +1535,32 @@ const consumedJournal = {
   appendActionRequest() {},
 };
 
+test("the consolidated answer block uses the default stop address", async () => {
+  const fixture = tracker();
+  const writer = issueComments(
+    fixture.tracker,
+    { ...configuration, comments: { mention: ["owner"] } },
+    undefined,
+    undefined,
+    undefined,
+    consumedJournal,
+  );
+  await writer.write(
+    1,
+    {
+      phase: "implement",
+      facts: { state: "stopped" },
+      mention: "maintainers",
+      result: { body: "👤 **Can you approve?** · @owner, answer here" },
+    },
+    { key: "stop:1", stopped: "owner", owner: "owner" },
+  );
+  assert.match(
+    fixture.comments.find(run)!.body,
+    /<!-- scriptorium:answer -->\n👤 \*\*@owner, Can you approve\?\*\* The factory waits in `owner` for an answer\./,
+  );
+});
+
 function consolidatedWriter(fixture: ReturnType<typeof tracker>) {
   return issueComments(
     fixture.tracker,
@@ -1589,7 +1722,8 @@ test("a host declaring a consumed journal keeps configured run and action templa
         ...configuration,
         comments: {
           run: "{#implement}[Phase]({link}){/implement}\n{result}",
-          action: "Act on {link}",
+          action: "Act on {link}: {summary}",
+          mention: ["owner"],
         },
       },
       undefined,
@@ -1607,11 +1741,12 @@ test("a host declaring a consumed journal keeps configured run and action templa
         },
       },
     );
-  const result = "Why is this failing?";
+  const result = "👤 **@owner, Why is this failing?**";
   const url = "https://platform.test/results/4";
   const update = {
     phase: "implement",
     facts: { state: "stopped", link: url },
+    mention: "maintainers",
     result: { body: result },
   } as const;
   const action = {
@@ -1628,7 +1763,10 @@ test("a host declaring a consumed journal keeps configured run and action templa
       `<!-- scriptorium:run-body -->\n${result}\n<!-- /scriptorium:run-body -->`,
     ),
   );
-  assert.ok(pointer!.body.startsWith(`Act on ${report!.url}`));
+  assert.equal(
+    lead(pointer!.body),
+    `Act on ${report!.url}: 👤 @owner, Why is this failing?`,
+  );
   await writer().write(1, update, action);
   await writer().write(1, update, { ...action, key: "second request" });
   assert.equal(fixture.comments.length, 3);

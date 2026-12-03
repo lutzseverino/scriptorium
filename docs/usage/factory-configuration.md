@@ -805,6 +805,14 @@ and agent-written comments are separate interfaces.
 
 ### Default templates
 
+The default stop action uses one `👤` marker and puts the selected mentions
+and question in a single bold lead. In that lead, the factory removes the
+summary's opening `👤`, any opening address to the selected recipients, and
+a closing address to those recipients after `·`, even when the summary limit
+cuts off the answer instruction. Generic instructions such as `answer here`
+give way to the action's own directions. Specific instructions and unrelated
+mentions in the question remain part of its text.
+
 These are the complete default strings in JSON form, with `\n` denoting each
 newline. Defaults and overrides go through the same renderer. The run
 comment's four outcome-line sections differ only in their names and titles.

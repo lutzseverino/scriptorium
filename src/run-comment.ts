@@ -542,6 +542,61 @@ export type Action = {
   removeStop?: string;
 } & Partial<Record<RoleName, string>>;
 
+function renderAction(
+  template: string | undefined,
+  values: Omit<Action, "key"> & {
+    mention?: string;
+    summary?: string;
+    link?: string;
+  },
+): string {
+  let { summary } = values;
+  if (template === undefined && values.stopped && values.mention && summary) {
+    const recipients = values.mention.toLowerCase().split(", ");
+    function addressedText(text: string): string | undefined {
+      let remainder = text;
+      for (;;) {
+        const address = /^(@[\w-]+)(?:,\s+|,?$)/.exec(remainder);
+        if (!address || !recipients.includes(address[1]!.toLowerCase())) break;
+        remainder = remainder.slice(address[0].length);
+      }
+      return remainder === text ? undefined : remainder;
+    }
+    summary = summary.replace(/^👤(?:\s+|$)/u, "");
+    summary = addressedText(summary) ?? summary;
+    // A middle dot in a code span or link is part of the question.
+    const { parts } = summaryParts(summary);
+    const separator = parts.findLastIndex(
+      (part, index) =>
+        part === "·" && parts[index - 1] === " " && parts[index + 1] === " ",
+    );
+    if (separator !== -1) {
+      const ending = parts.slice(separator + 2).join("");
+      // The summary limit can cut the address or its instruction short.
+      const shortened = ending.endsWith("…");
+      const instruction = addressedText(
+        shortened ? ending.slice(0, -1) : ending,
+      );
+      if (instruction !== undefined) {
+        const question = parts.slice(0, separator).join("").trimEnd();
+        const wording = instruction
+          .toLowerCase()
+          .trimEnd()
+          .replace(/[.!]$/, "");
+        const generic = ["answer here", "answer on this issue"].some(
+          (phrase) =>
+            shortened ? phrase.startsWith(wording) : phrase === wording,
+        );
+        summary =
+          instruction && !generic
+            ? `${question} · ${instruction}${shortened ? "…" : ""}`
+            : question;
+      }
+    }
+  }
+  return renderComment("action", template, { ...values, summary });
+}
+
 // A stop's action, which names the role it asks and each label that answers
 // it. A person answers by applying the issue's next state or closing it:
 // readiness resumes the stopped implement or review work, and the triage
@@ -978,7 +1033,7 @@ export function issueComments(
     let activeAction: string | undefined;
     if (entries && action) {
       activeAction = contain(
-        renderComment("action", undefined, {
+        renderAction(undefined, {
           ...action,
           mention:
             addressed ??
@@ -1169,7 +1224,7 @@ export function issueComments(
       issue,
       consolidates
         ? `${addressed}, please reply to this issue after reading [the factory's question](${run.url}).\n${keyedMarker}`
-        : `${renderComment("action", templates?.action, {
+        : `${renderAction(templates?.action, {
             ...values,
             mention: state.mention,
             summary: state.phases[update.phase]?.summary,
