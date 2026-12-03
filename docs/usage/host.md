@@ -942,6 +942,16 @@ requests after contract publication, including retries, go through the same
 serialized issue-contract path instead of a `repo-canon-issue-contract`
 dispatch, with the synthesized `edited` event the dispatch adapter uses.
 
+The host owns the wait for a matching validator notice when publishing a
+prepared Agent Brief or accepting a direct contract. If publication must wait,
+the host requests evaluation on the first waiting pass and once more on the
+first pass still waiting at or after the shared 60-minute silent-wait bound.
+It checkpoints both attempts before sending them. Later passes and host
+restarts reuse those times, even if a dispatch response was lost. A matching
+notice can advance the retained result at any point, subject to the existing
+readiness checks. Body publication continues to request evaluation after
+recording its attestation.
+
 ### First pass
 
 When a repository first names this host as its runner, or names it again after

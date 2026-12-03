@@ -13479,6 +13479,61 @@ async function preparedNotice(
 }
 const publicationComment = (protocol: ReturnType<typeof contractFixture>) =>
   protocol.comments.find((c) => c.body.includes('"phases":'))!.body;
+const dispatches = (protocol: ReturnType<typeof contractFixture>) =>
+  protocol.writes.filter((write) => write === "dispatch").length;
+
+for (const arrival of ["before", "at", "after"] as const)
+  test(`prepared publication resumes when a notice arrives ${arrival} the wait bound`, async (t) => {
+    const { protocol, run } = await preparedNotice(t, {});
+    protocol.controls.evaluation = false;
+    const startedAt = run.clock.now.getTime();
+    const bound = startedAt + 60 * 60_000;
+    await run.tick();
+    assert.equal(dispatches(protocol), 1);
+
+    let active = run.restart();
+    run.clock.now = new Date(bound - 2);
+    await active.tick();
+    assert.equal(dispatches(protocol), 1);
+    assert.ok(protocol.issue.labels.includes("factory:running"));
+    assert.ok(!protocol.issue.labels.includes("state:ready"));
+
+    if (arrival === "after") {
+      run.clock.now = new Date(bound);
+      await active.tick();
+      assert.equal(dispatches(protocol), 2);
+      assert.deepEqual(recordOf(run.state, 4, 1).publication.noticeWait, {
+        startedAt,
+        retriedAt: bound,
+      });
+      assert.ok(!protocol.issue.labels.includes("state:ready"));
+      active = run.restart();
+      run.clock.now = new Date(bound + 1);
+      await active.tick();
+      assert.equal(dispatches(protocol), 2);
+    }
+
+    run.clock.now = new Date(bound + { before: -1, at: 0, after: 2 }[arrival]);
+    protocol.controls.evaluation = true;
+    protocol.evaluate();
+    await active.tick();
+    assert.equal(dispatches(protocol), arrival === "after" ? 2 : 1);
+    assert.equal(
+      protocol.changes.filter((change) => change.label === "state:ready")
+        .length,
+      1,
+    );
+    assert.equal(
+      protocol.comments.filter(
+        (comment) =>
+          comment.body.includes("## Agent Brief") &&
+          !comment.body.includes('"phases":'),
+      ).length,
+      1,
+    );
+    assert.equal(run.launched.length, 1);
+  });
+
 const otherSource = {
   revision: `sha256:${"1".repeat(64)}`,
   source: { type: "issue-body", editedAt: "2026-10-08T00:30:00Z" },
@@ -13807,12 +13862,10 @@ test("body publication can request evaluation at the wait bound before the owner
   });
   await run.drain();
   await run.tick();
-  const requests = () =>
-    protocol.writes.filter((write) => write === "dispatch").length;
-  assert.equal(requests(), 1);
+  assert.equal(dispatches(protocol), 1);
   run.clock.now = new Date("2026-10-09T13:00:00Z");
   await run.tick();
-  assert.equal(requests(), 2);
+  assert.equal(dispatches(protocol), 2);
   assert.ok(protocol.issue.labels.includes("factory:running"));
   assert.ok(!protocol.issue.labels.includes("state:owner"));
 

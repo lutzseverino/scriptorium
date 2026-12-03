@@ -47,6 +47,7 @@ import {
   reviewAttestation,
   type ReviewAttestationFacts,
 } from "./review-attestation.ts";
+import { silentWaitMilliseconds } from "./wait.ts";
 
 export type Publication = {
   mode: "prepared" | "body";
@@ -63,6 +64,7 @@ export type Publication = {
   };
   evidenceIntent?: { body: string; after: number; deletion: string | null };
   notice?: string;
+  noticeWait?: { startedAt: number; retriedAt?: number };
   condensedAcceptance?: true;
   // The revision and body source an acceptance attests, saved before its
   // attestation is posted as the evidence.
@@ -90,35 +92,55 @@ export async function publishContract(
 ): Promise<string | null | undefined> {
   if (!post.triage) return undefined;
   const mode = await readContractMode(connection);
-  let state = progress.state;
+  const saved = progress.state;
   if (
-    state &&
-    (state.mode !== mode.mode ||
-      (mode.mode === "body" && state.cutoff !== mode.cutoff))
+    saved &&
+    (saved.mode !== mode.mode ||
+      (mode.mode === "body" && saved.cutoff !== mode.cutoff))
   )
     return hold(
       "Publication mode changed while this triage result was in flight; keep publication frozen and re-triage in the current mode",
     );
-  const save = () => {
-    progress.state = state;
-    progress.save(state!);
+  const state: Publication = saved ?? {
+    mode: mode.mode,
+    ...(mode.mode === "body" && { cutoff: mode.cutoff }),
+    ...(progress.consolidate &&
+      post.triage.revision !== undefined && {
+        condensedAcceptance: true,
+      }),
   };
-  if (!state) {
-    state = {
-      mode: mode.mode,
-      ...(mode.mode === "body" && { cutoff: mode.cutoff }),
-      ...(progress.consolidate &&
-        post.triage.revision !== undefined && {
-          condensedAcceptance: true,
-        }),
-    };
-    save();
-  }
+  const save = () => {
+    progress.save(state);
+    progress.state = state;
+  };
+  if (!saved) save();
+  const waitForNotice = async (
+    reason?: ContractPublicationHold,
+  ): Promise<null> => {
+    const now = (progress.now?.() ?? new Date()).getTime();
+    const wait = state.noticeWait;
+    if (
+      !wait ||
+      (wait.retriedAt === undefined &&
+        now - wait.startedAt >= silentWaitMilliseconds)
+    ) {
+      // Checkpoint the attempt before sending. A lost response or restart
+      // must not resend it, and the bound still permits one further attempt.
+      state.noticeWait = wait
+        ? { ...wait, retriedAt: now }
+        : { startedAt: now };
+      save();
+      await evaluate(connection, number, progress);
+    }
+    if (reason) throw reason;
+    return null;
+  };
   if (post.triage.revision !== undefined)
     return acceptContract(connection, configuration, number, post, {
       state,
       save,
       progress,
+      waitForNotice,
     });
   if (mode.mode === "prepared") {
     const tracker = connection.issueTracker;
@@ -154,15 +176,14 @@ export async function publishContract(
       )
     )
       return hold("Legacy evidence was deleted or edited before readiness");
+    const v5 = await currentGrantNotice(
+      connection,
+      configuration,
+      number,
+      comments,
+    );
     let notice;
-    let v5;
     try {
-      v5 = await currentGrantNotice(
-        connection,
-        configuration,
-        number,
-        comments,
-      );
       notice = preparedContractNotice(
         comments,
         configuration,
@@ -170,6 +191,7 @@ export async function publishContract(
         v5?.current ? v5.verdict : undefined,
       );
     } catch (error) {
+      if (error instanceof ContractPublicationHold) return waitForNotice(error);
       // The stop names the triage state, which the issue keeps or regains.
       const triage = configuration.labels.triage;
       if (
@@ -180,7 +202,7 @@ export async function publishContract(
         await tracker.addLabels(number, [triage]);
       throw error;
     }
-    if (!notice) return null;
+    if (!notice) return waitForNotice();
     if (state.notice !== notice.comment.url) {
       state.notice = notice.comment.url;
       save();
@@ -577,7 +599,13 @@ async function acceptContract(
     state,
     save,
     progress,
-  }: { state: Publication; save: () => void; progress: PublicationProgress },
+    waitForNotice,
+  }: {
+    state: Publication;
+    save: () => void;
+    progress: PublicationProgress;
+    waitForNotice: (reason?: ContractPublicationHold) => Promise<null>;
+  },
 ): Promise<string | null> {
   const tracker = connection.issueTracker;
   const triage = configuration.triageResult;
@@ -616,7 +644,7 @@ async function acceptContract(
       comments,
       issue,
     );
-    if (v5 && !v5.current) return null;
+    if (v5 && !v5.current) return waitForNotice();
     if (v5 && issue.labels.includes(configuration.labels.ready)) {
       if (v5.verdict.contract.revision !== requested)
         return stop(
@@ -637,7 +665,7 @@ async function acceptContract(
       return link;
     }
     const notice = acceptanceNotice(comments, configuration);
-    if (!notice) return null;
+    if (!notice) return waitForNotice();
     const source = bodySource(notice.result);
     const editedAt = source?.editedAt ?? null;
     if (
@@ -697,7 +725,7 @@ async function acceptContract(
     number,
     comments,
   );
-  if (v5 && !v5.current) return null;
+  if (v5 && !v5.current) return waitForNotice();
   // Only a notice evaluated in a later second than the attestation decides.
   const notice = acceptanceNotice(comments, configuration);
   const second = (time: unknown) =>
@@ -706,7 +734,7 @@ async function acceptContract(
     !notice ||
     !(second(notice.result.evaluatedAt) > second(evidence.createdAt))
   )
-    return null;
+    return waitForNotice();
   const link = `[the configured validator's notice](${notice.comment.url})`;
   if (
     notice.result.revision !== state.accepted!.revision ||
@@ -717,17 +745,23 @@ async function acceptContract(
     );
   const status = String(notice.result.status);
   if (!["awaiting-review", "approved"].includes(status))
-    throw new ContractPublicationHold(
-      `${link} for the attested revision is ${status} and permits no readiness request; a later notice naming the attestation publishes the retained result`,
+    return waitForNotice(
+      new ContractPublicationHold(
+        `${link} for the attested revision is ${status} and permits no readiness request; a later notice naming the attestation publishes the retained result`,
+      ),
     );
   const review = notice.review;
   if (review?.attestation.id !== String(evidence.id))
-    throw new ContractPublicationHold(
-      `${link}, evaluated after the review attestation, names no review attestation of it`,
+    return waitForNotice(
+      new ContractPublicationHold(
+        `${link}, evaluated after the review attestation, names no review attestation of it`,
+      ),
     );
   if (review.refusal !== null)
-    throw new ContractPublicationHold(
-      `${link} refuses the review attestation: ${review.refusal}`,
+    return waitForNotice(
+      new ContractPublicationHold(
+        `${link} refuses the review attestation: ${review.refusal}`,
+      ),
     );
   if (state.notice !== notice.comment.url) {
     state.notice = notice.comment.url;
