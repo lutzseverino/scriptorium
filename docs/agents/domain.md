@@ -44,8 +44,6 @@ When your output names a domain concept (in an issue title, a refactor proposal,
 
 If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
 
-## Flag ADR conflicts
+## Revisit a recorded choice
 
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
-
-> _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_
+Check the code for what happens today. For what the project requires, identify the applicable installed rule or selected implementation contract. Read the relevant ADR for the dated choice and the reasons behind it. When proposing a different design, name the choice and explain which reasons still apply, what changed, and how that affects the proposal.

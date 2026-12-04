@@ -13,6 +13,7 @@ import {
   executedAsScript,
   pages,
   conversationComments,
+  pullDestination,
   pushTime,
   requestData,
   readyForReviewTime,
@@ -54,7 +55,10 @@ export const main = async (argv = process.argv.slice(2), connection) => {
       await trustedReviewConfiguration(connection);
     const pull = await connection.pullRequests.pullRequest(Number(number));
     await checkBodyLinks(pull, connection);
-    const previous = unchangedUpdate(updatedFrom, pull.headCommit);
+    const previous =
+      updatedFrom === undefined
+        ? null
+        : unchangedUpdate(updatedFrom, await pullDestination(connection, pull));
     const author = pull.author?.login;
     const result = (phrase) => {
       process.stdout.write(`${pull.headCommit}: ${phrase}; ${evidence}\n`);

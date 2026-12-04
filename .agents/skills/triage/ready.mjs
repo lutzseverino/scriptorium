@@ -1,8 +1,15 @@
 #!/usr/bin/env node
 
 import { setTimeout as wait } from "node:timers/promises";
-import { factorySkipLabel } from "../../../operations/lib/factory-labels.mjs";
-import {
+import { runtimeModule } from "./runtime/runtime-module.mjs";
+
+const { factorySkipLabel } =
+  /** @type {typeof import("../../../operations/lib/factory-labels.mjs")} */ (
+    await import(runtimeModule("operations/lib/factory-labels.mjs"))
+  );
+const {
+  actingLogin,
+  readTrustedResultAccount,
   contractFootprint,
   footprintRefusal,
   issueContractResult,
@@ -11,15 +18,18 @@ import {
   observedChangeId,
   readyLabels,
   readIssueContractObservation,
-  supersededWithoutFate,
+  readSpecificationFates,
+  sourceReadCredentialName,
+  specificationSourceConnections,
   supersessionRefusal,
-} from "../../../vendor/repo-canon/validate-issue-contract.mjs";
-import {
-  connectionFor,
-  executedAsScript,
-  pinnedFiles,
-  requestData,
-} from "../babysit/platform.mjs";
+} =
+  /** @type {typeof import("../../../vendor/repo-canon/validate-issue-contract.mjs")} */ (
+    await import(runtimeModule("vendor/repo-canon/validate-issue-contract.mjs"))
+  );
+const { connectionFor, executedAsScript, pinnedFiles, requestTimeoutMs } =
+  /** @type {typeof import("../babysit/platform.mjs")} */ (
+    await import(runtimeModule(".agents/skills/babysit/platform.mjs"))
+  );
 
 // The validator binds one ready label; a companion carries no other state.
 const [readyLabel] = readyLabels;
@@ -51,76 +61,48 @@ async function modelPolicy(connection) {
   }
 }
 
-// The authenticated login, whose own readiness event the validator's verdict
-// must approve. /user excludes installation tokens, so ask GraphQL.
-async function actingLogin(connection) {
-  const identity = await requestData(connection, {
-    method: "POST",
-    path: "/graphql",
-    body: {
-      query: "query TriageActingAccount { viewer { __typename login } }",
-    },
-  });
-  const viewer = identity?.data?.viewer;
-  if (
-    identity?.errors?.length ||
-    !["User", "Bot"].includes(viewer?.__typename) ||
-    typeof viewer.login !== "string" ||
-    !viewer.login.trim()
-  )
-    throw new Error("Could not identify the readiness acting account.");
-  // GraphQL omits the "[bot]" suffix that REST logins and events carry.
-  return viewer.__typename === "Bot" && !viewer.login.endsWith("[bot]")
-    ? `${viewer.login}[bot]`
-    : viewer.login;
-}
-
-async function snapshot(connection, number) {
+async function snapshot(connection, number, validatorLogin) {
   const tracker = connection.issueTracker;
   const issue = await tracker.issue(number);
   const comments = await tracker.comments(number);
   const events = await tracker.labelChanges(number);
   // The validator's own reader interprets its published result.
-  const result = issueContractResult(comments);
+  const result = issueContractResult(comments, validatorLogin);
   const current =
-    (result.state?.format === "repo-canon/issue-contract-state/v2" ||
-     result.state?.baseFormat === "repo-canon/issue-contract-state/v2")
+    result.state?.format === "repo-canon/issue-contract-state/v2" ||
+    result.state?.baseFormat === "repo-canon/issue-contract-state/v2"
       ? result.state.observation ===
         (await readIssueContractObservation(
           connection,
           issue,
           comments,
           events,
+          validatorLogin,
         ))
       : true;
-  return { issue, events, current, ...result };
+  return { issue, events, current, validatorLogin, ...result };
 }
 
 // The validator's refusal of a new grant, checked before any label write,
 // including the withdrawal that records approved readiness again: a direct
 // contract's malformed footprint, or a specification's superseded issue
 // without a fate.
-async function grantRefusal(connection, { issue, state }) {
-  const repository = connection.repository.path;
+async function grantRefusal(repository, { issue, state }, sourceConnectionFor) {
   const footprint = footprintRefusal(state.kind, issue.body, repository);
   if (footprint || !isSpecification(issue)) return footprint;
-  const unfated = await supersededWithoutFate({
+  const supersession = await readSpecificationFates({
     specification: { repository, number: issue.number },
     footprint: contractFootprint(issue.body, repository),
-    tickets: issue.subIssues,
-    trackerFor: (path) =>
-      path.toLowerCase() === repository.toLowerCase()
-        ? connection.issueTracker
-        : connectionFor(path).issueTracker,
+    sourceConnectionFor,
   });
-  return supersessionRefusal(unfated, repository);
+  return supersessionRefusal(supersession, repository);
 }
 
 // Whether the result has observed the latest readiness change.
-const processed = ({ state, events, current }) =>
+const processed = ({ state, events, current, validatorLogin }) =>
   current &&
   (state?.observedEventId ?? state?.reviewEventId ?? null) ===
-    observedChangeId(events);
+    observedChangeId(events, validatorLogin);
 
 function parentNeedsReapply({ issue, events }, label) {
   if (
@@ -223,22 +205,60 @@ function argumentsFor(argv) {
  * @param {any} [connection]
  * @param {(milliseconds: number) => Promise<unknown>} [pause]
  * @param {() => number} [now]
+ * @param {{ fetch?: typeof globalThis.fetch }} [options]
  */
 export async function main(
   argv = process.argv.slice(2),
   connection,
   pause = wait,
   now = Date.now,
+  { fetch } = {},
 ) {
-  const { number, revision, companions, repository } = argumentsFor(argv);
-  connection ??= connectionFor(repository);
+  const args = argumentsFor(argv);
+  connection ??= connectionFor(args.repository);
+  const sourceConnectionFor = specificationSourceConnections(
+    connection,
+    connectionFor,
+    {
+      credential: process.env[sourceReadCredentialName],
+      fetch,
+      timeoutMs: requestTimeoutMs,
+    },
+  );
+  const resultAccount = await readTrustedResultAccount(connection);
+  try {
+    return await applyReadiness(
+      args,
+      connection,
+      pause,
+      now,
+      resultAccount.login,
+      sourceConnectionFor,
+    );
+  } catch (error) {
+    if (resultAccount.error)
+      throw new Error(`${error.message}\n${resultAccount.error}`, {
+        cause: error,
+      });
+    throw error;
+  }
+}
+
+async function applyReadiness(
+  args,
+  connection,
+  pause,
+  now,
+  validatorLogin,
+  sourceConnectionFor,
+) {
+  const { number, revision, companions } = args;
   const login = await actingLogin(connection);
   const prefix = await modelPolicy(connection);
   const isModel = (name) => prefix !== null && name.startsWith(prefix);
   let before;
-  let refusalChecked = false;
   for (;;) {
-    before = await snapshot(connection, number);
+    before = await snapshot(connection, number, validatorLogin);
     if (
       prefix !== null &&
       !before.issue.subIssues.length &&
@@ -256,11 +276,12 @@ export async function main(
       await pause(2000);
       continue;
     }
-    if (!refusalChecked) {
-      const refusal = await grantRefusal(connection, before);
-      if (refusal) throw new Error(refusal);
-      refusalChecked = true;
-    }
+    const refusal = await grantRefusal(
+      connection.repository.path,
+      before,
+      sourceConnectionFor,
+    );
+    if (refusal) throw new Error(refusal);
     const staleParent = parentNeedsReapply(before, readyLabel);
     // Approved readiness lacking a requested companion is recorded again.
     const missing =
@@ -310,7 +331,7 @@ export async function main(
   await provisionLabels(connection, prefix, companions);
   await connection.issueTracker.addLabels(number, [...companions, readyLabel]);
   for (;;) {
-    const current = await snapshot(connection, number);
+    const current = await snapshot(connection, number, validatorLogin);
     checkContract(current, revision);
     const own = current.events.findLast(
       (event) =>
@@ -335,7 +356,15 @@ export async function main(
       if (parentNeedsReapply(current, readyLabel)) {
         await withdrawReadiness(connection, number, prefix, []);
         await pause(2000);
-        return main(argv, connection, pause, now);
+        // Re-enter below main, which already appends a failed read's note.
+        return applyReadiness(
+          args,
+          connection,
+          pause,
+          now,
+          validatorLogin,
+          sourceConnectionFor,
+        );
       }
       console.log(
         `Issue #${number}: ${readyLabel} approved at ${revision} by @${login}.`,

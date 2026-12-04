@@ -12,15 +12,18 @@ and attribution rules instead, except the body's Delivery subsection, which
 
 Any agent, whichever account it uses, and the factory post only on these
 occasions, and only to record a decision, an outcome, or a question that needs
-an answer, never to narrate progress. Everything to say on one occasion goes
-into one comment, or for a worker handoff into the body's Delivery subsection.
-The contribution guide, the `github-repository-configuration` rules and, where
-installed, the `factory-workflow` rules say when each occasion arises; these
-rules say what the post holds:
+an answer, never to narrate progress. Ordinary issue records use the applicable
+[factory pass](#factory-comments) or [hand summary](#hand-summaries); the table
+below identifies occasions, not a requirement for a fresh comment each time.
+A worker handoff goes into the body's Delivery subsection.
+The planning rules, contribution guide, `github-repository-configuration` rules
+and, where installed, `factory-workflow` rules say when each occasion arises;
+these rules say what the post holds:
 
 | Occasion                                         | Where                                       | Shape                                                               |
 | ------------------------------------------------ | ------------------------------------------- | ------------------------------------------------------------------- |
 | Agent Brief, triage notes and reporter questions | The issue or external PR being triaged      | [Disclaimers](#disclaimers)                                         |
+| Specification or ticket publication notice       | Its intake issue or parent specification    | [Hand summaries](#hand-summaries) and [Disclaimers](#disclaimers)   |
 | A question only the owner can answer             | Its issue, or its PR for work without one   | [Owner questions](#owner-questions)                                 |
 | An answer, or a recorded owner decision          | The issue the question or decision concerns | [Owner questions](#owner-questions) and [Disclaimers](#disclaimers) |
 | A contract-review verdict                        | The contract's issue                        | [Disclaimers](#disclaimers)                                         |
@@ -133,10 +136,11 @@ contain secret, token, or credential values. Write `<REDACTED>` in their place.
 
 ## Owner questions
 
-Post a question only the owner can answer as one comment on the issue the work
-belongs to, linking the open pull request when there is one. Work without an
-issue asks on its pull request instead. Its lead line asks the question and
-addresses the owner. The contribution guide's owner-question
+Record a question only the owner can answer in the applicable factory pass or
+hand summary, linking the open pull request when there is one. Without an
+applicable pass or owning hand-summary operator, post one question comment on
+its issue. Work without an issue asks on its pull request instead. Its lead line asks the question and
+addresses the owner. The planning rules' owner-question
 handoff says what the agent does once the question is posted.
 
 An answer or recorded decision answers only the question asked, in at most 150
@@ -146,8 +150,8 @@ quoting it.
 ## Stop notes
 
 An agent that stops without a pull request and without an owner question
-comments its lead line and one short paragraph on the issue explaining why it
-stopped, in its own words. Never paste log output, environment values or tokens into that note: the
+records its lead line and one short paragraph explaining why it stopped in the
+applicable pass or hand summary; otherwise it posts that note on the issue. Never paste log output, environment values or tokens into that note: the
 repository and repositories adopting these rules may be public.
 
 ## Fates
@@ -201,8 +205,8 @@ findings, optional evidence and the footer.
   comma and a short note; an axis fails only with an open finding.
 - **Findings table:** one row per finding: its axis, code-formatted
   `path:line`, the finding and `🔁 Open`, `✅ Fixed in <commit>` for this
-  round's fix, or `↗️ Filed <issue>` for one filed under the contribution
-  guide's Findings section. Omit it without findings.
+  round's fix, or `↗️ Filed <issue>` for one filed under the
+  planning rules' Findings section. Omit it without findings.
 - **Evidence:** optional, behind `<details>` as Layout says.
 - **Footer:** the round and the reviewed head's full SHA, with no provider or
   model. It is the disclosure and closes the review; only a reassessment's
@@ -279,23 +283,103 @@ Each other delivery record that the `github-repository-configuration` or
 
 ## Findings
 
-Out-of-scope notes go where the contribution guide's Findings section says,
+Out-of-scope notes go where the planning rules' Findings section says,
 never in a comment of their own. An adoption pull request's check-outcomes
 comment holds what its adoption rules list. A review lists an issue it opens as
 a [Filed row](#reviews), and a factory-filed issue's body cites its filing run.
 
+## Hand summaries
+
+Where an orchestrator or identified hand operator owns updates, keep one
+separate hand summary per issue for ordinary hand questions, answers, decisions,
+stops, triage notes and publication notices. Link the published contract from
+any existing publication notice. The summary's lead shows the current action,
+including the recipient and exact answer path for a question. Keep dated,
+attributed entries, stable entry links and links from superseded entries to
+their replacements. Cite the dated decision relied on, linking its repository
+record when available. When exercising authority, identify the applicable
+grant or role rule. A resume retains the stop and its answer as history. Link each
+independently reviewed exact revision's separate Accept-mode verdict, passing
+or failing; never overwrite a verdict to describe another revision.
+
+Hand content belongs in neither a factory-owned comment nor an accepted issue
+body. Before placing a question in the summary, establish a delivery route to
+its recipient. Use an explicit staffed handoff carrying the summary permalink
+when that route exists; an edited mention alone establishes none. Without an
+operator who owns ongoing updates, or when an edit cannot reach the recipient,
+retain the necessary separate ordinary communication occasions above. The hand method lives in the writing-for-agents
+skill's `POSTING.md`, not in another policy home.
+
+## Separate evidence
+
+The selected prepared-mode Agent Brief, the trusted validator notice, the
+factory's unedited Accept-mode readiness attestation and applicable exact-body
+publication proof remain separate because trust checks authenticate their
+author, identity or unedited revision. Keep a concise one-line lead and
+reader-compatible collapsed details; link them from the pass or hand summary
+instead of duplicating active evidence. Contract fields and proof markers stay
+where their existing readers require them. Each hand Accept-mode verdict also
+remains a separate exact-revision record. Readiness label events, native PR
+reviews, review threads and checks retain their own resources and authority.
+This changes neither body-mode activation nor its evidence requirements.
+
+## Embedded examples
+
+Ordinary run and hand-summary content must not become an Agent Brief or a
+contract, result, hold or action record. Collapsing with plain `<details>` is
+not containment. Prefer links to existing evidence. For an essential embedded
+example, use a fenced code block and entity-escape `&`, `<`, `>` and `#` in the
+payload, including marker openings, before inserting it. Choose a fence longer
+than every run of its delimiter in the payload. Never paste an active
+proof marker into an ordinary record, even inside a fence: older raw-line
+readers may recognize it. Verify the resulting publication with supported
+older and current contract selection/result/attestation readers. This is a
+posting constraint, not a new evidence protocol or a factory-state parser.
+
 ## Factory comments
 
-In a repository a factory serves, issues stay clean. Beyond its contract and
-triage notes, an issue carries the factory's run comment and action comments,
-and a parent its close notice. An agent posts on an issue only when a person
-must act or has acted: a question for the owner, a reporter or a grill, its
-answer or recorded decision, a contract-review verdict, a stop note, or a
-[fate or new evidence](#fates).
-Reviews, delivery records and fix discussion go on the pull request.
+The consolidated path applies only when installed rules support it, the
+deployment preserves the documented observable semantics of `{result}`, `{link}`,
+`comments.action` and `results --author` v1 for its consumers, an established
+staffed handoff route exists, and live acceptance verifies both that handoff and
+reporter-pointer receipt, fresh-reply pickup and pilot recovery before rollout.
+Until every predicate holds, retain the legacy path below; incompatible
+templates or readers keep the affected deployment legacy. An outside-consumer
+breaking change requires its own owner decision before release. Canon's adoption
+guide describes verification and leaving this compatibility window. Canon owns comment occasions, shapes
+and evidence authority; Scriptorium owns its run frame, publication, recovery,
+delivery and deduplication. Canon reads no factory state.
 
-The factory keeps one run comment on each issue it runs and edits it in place;
-agents never post or edit a run comment. The factory posts a fresh one-line
-action comment, linking the run comment and without mentions, only when a
-person must act: a grill, owner or reporter stop, a failure or a reached gate.
-The factory posts no comment of its own on a pull request.
+On the qualifying path, one edited run comment holds the ordinary record of a
+pass: triage notes, implement/review/merge outcomes, failures, questions, stops
+and in-pass holds. Keep the current action and next state visible, collapsing
+supporting material by phase. Its comment ID survives stops, hand-backs and
+resumes; a new pass after terminal failure gets a new comment. Before any pass
+exists, retain at most one reusable notice for an actionable pre-claim hold,
+cleared in place when resolved. Retain the parent-close occasion and historical
+comments. Separate evidence follows the section above; reviews, delivery
+records and fix discussion stay on the pull request.
+
+A question names its recipient and exact existing answer path in the run.
+Owner/maintainer requests require an explicit established staffed handoff
+carrying the run permalink, including question edits with unchanged labels.
+An edited mention is supplementary, never proof of delivery. For an outside
+reporter without an established route, deliver one fresh one-line pointer to
+the run per distinct request, addressed to the verified human issue author and
+deduplicated by pass, action and recipient, without mention-history tracking.
+The reporter's fresh reply remains the trigger; consolidation changes no
+answer, readiness or continuation authority. Both delivery routes require live
+verification before rollout; without a staffed route the deployment stays legacy.
+
+Agents return the factory run result for its publisher; they never post or edit
+its run comment. Hand operators maintain their own summary, not the factory's.
+
+### Legacy path
+
+Older hosts, incompatible consumers and deployments missing a rollout gate keep
+the existing separate contract/triage-result, ordinary result and hold posts.
+The factory edits its run comment and posts a fresh one-line action comment
+linking it when a person must act: a grill, owner or reporter stop, a failure
+or a reached gate. Hand work without an owning summary operator keeps ordinary
+question, answer, decision and stop comments. The parent-close notice remains.
+The factory posts no comment of its own on a pull request on either path.

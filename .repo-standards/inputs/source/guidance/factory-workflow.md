@@ -23,19 +23,38 @@ names every label the factory reads or writes by role, in the `state:`,
 `gate:`, `factory:` and `priority:` families, with no role for answers a run
 waits on. `contractResult` stays the issue-contract workflow's result, with
 `marker` `repo-canon:issue-contract-state` and `author`
-`github-actions[bot]`. `triageResult` names the marker and account of the
+`github-actions[bot]` at `github`. At `runner`, the adopter sets
+`REPO_CANON_RUNNER_ACCOUNT` to the runner account's REST login (including
+`[bot]` for an App), sets `contractResult.author` to the same login, and grants
+**Variables: read** to each readiness/merge credential. The validator uses its
+own acting login without reading the variable; readers trust the variable's
+value on success and only `github-actions[bot]` when unset or unreadable.
+Unreadable configuration refuses runner readiness with the permission named.
+At `self-reported`, no contract results are posted and readiness stays with
+the owner. `triageResult` names the marker and account of the
 factory's triage result, which the issue-contract validator reads to approve
 readiness the triage run applies. There is no factory configuration
 compatibility layer.
 
-The `babysit` merge check reads labels only from `.scriptorium/config.json` on
-the destination default branch, the trusted base, and accepts versions 1, 2
+Through R1, the `babysit` merge check reads labels from `.scriptorium/config.json`
+on the destination default branch, the trusted base, and accepts versions 1, 2
 and 3 there. A configuration found only at the legacy `.factory/config.json`
 supplies no holds. For the update window, follow the
 [factory toolchain image guidance](factory-sandbox-image.md)'s pre-merge check
 that no open issue or pull request carries a legacy hold label. The factory
 profile installs the `factory` skill for ongoing operations, including pause
 and resume through the repository hold.
+
+## Canon label roles
+
+The R1 bridge installs Canon label-role policy while merge and readiness use
+their pre-switch inputs. Standard mappings need no repository file. For an
+existing custom or disabled role, preserve its value in
+`.github/factory-label-roles.json` and verify it against the serving factory.
+The profile's read-only check validates the optional declaration. Treat the
+installed rules at the merged default-branch revision, together with any
+valid override there, as the evidence for the later switch.
+[Canon label-role rules](../rules/factory-workflow.md#canon-label-roles)
 
 ## App-author policy opt-in
 

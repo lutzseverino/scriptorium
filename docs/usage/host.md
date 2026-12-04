@@ -754,9 +754,10 @@ from the issue's `Parent` and `Blocked by` sections, which the factory names.
   changed or gone, waits for the validator's next result, without a comment:
   the validator evaluates every comment, edit and label event, so its next
   result follows. So a triaged request whose body is edited after readiness
-  runs once the validator posts a newer approving result, and a category label
-  removed after an approving result holds the issue until the validator posts
-  again. Comment deletions are GitHub facts the neutral comment port doesn't
+  runs once the validator posts a newer approving result. Since Repo Canon
+  v0.32.0, the validator selects the contract from its content. Category
+  labels describe classification and never choose the contract or grant
+  readiness. Comment deletions are GitHub facts the neutral comment port doesn't
   expose, read through Postern's authenticated `access.request`. An unreadable
   comment list or deletion history waits for access to recover. A platform
   that doesn't report body edit or comment deletion times can't show a result
@@ -874,16 +875,19 @@ status write with pull request read for the PR metadata, check-command and
 sandbox image entry points. It is redacted like every token and reaches only
 those entry points, never a sandbox, a check command or an image build. The
 repository's own token still makes the factory's reads and Git operations.
-Delivery needs a Repo Canon release that installs the off-Actions entry points
+Delivery needs Repo Canon v0.32.0 or later for the off-Actions entry points
 `vendor/repo-canon/validate.mjs` with check-command input and
-`vendor/repo-canon/sandbox-image.mjs`; Repo Canon v0.31.0 has neither.
+`vendor/repo-canon/sandbox-image.mjs`.
 
-The repository sets the trust precondition, as Repo Canon's adoption guidance
-says: its `REPO_CANON_RUNNER_ACCOUNT` variable names the runner account, and
-its factory configuration's [`contractResult.author`](factory-configuration.md#contract-result)
-names the same account, so the factory reads the runner's results. The
-factory documents this but never reads that variable. The check command is the
-repository configuration's [`checkCommand`](factory-configuration.md#check-command).
+Set the repository variable `REPO_CANON_RUNNER_ACCOUNT` and
+[`contractResult.author`](factory-configuration.md#contract-result) to the
+same runner account. Repo Canon's readiness and merge callers need Variables
+read permission to verify the configured account. Scriptorium's legacy v1–v4
+readiness handling still expects GitHub Actions as the validator author.
+The host runner supplies one destination credential. A separate source-read
+credential for private repositories is supported by Repo Canon's Issue
+contracts workflow on GitHub Actions. The check command is the repository's
+[`checkCommand`](factory-configuration.md#check-command).
 
 ### Polling
 

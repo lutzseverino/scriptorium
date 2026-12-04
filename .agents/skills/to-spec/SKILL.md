@@ -12,30 +12,23 @@ The issue tracker and triage label vocabulary should have been provided to you.
 
 ## Process
 
-1. Explore the repo to understand the current state of the codebase, if you haven't already. Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
+1. Explore the repo to understand the current state of the codebase, if you haven't already. Use the project's glossary throughout the spec. Check which reasons in relevant ADRs still apply to the code and the approved goal.
 
 2. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
 
 Reuse recorded test-seam decisions and plan approval with their dates and
 quoted words. Gather missing code facts and record seam evidence for review.
-Before proposing an unanswered decision, read and apply the contribution
-guide's Triage inference test, inferred-list and owner-question rules.
+Before proposing an unanswered decision, apply the target planning rules'
+Decision rights and Owner questions sections.
 
-3. Write the spec using the template below. Copy every relied-on owner decision
-with its date and quoted words into the issue-facing contract; private records
-are not required inputs. Publish one specification issue in the repository
-containing most of the work, reading `.repo-standards/rules/comments.md#disclaimers`
-first on a hosted tracker. Cross-repository tickets remain children of that one
-specification. Use the guide's direct-body-contract publication route. Return
-the exact published contract and factual/test-seam evidence to the orchestrating
-agent for its split decision and acceptance under the guide's Triage and
-Readiness sections and the installed parent-readiness rules.
-
-Return the published specification's link and exact revision to the caller,
-which starts or resumes its ticket-publication step. For an amendment under
-the guide's Triage rules, consume the amendment grill's decisions, revise the
-specification and return its link and revision for the caller's delta-ticket
-step and the guide's acceptance process.
+3. Write the spec using the template below, following the target repository's
+planning rules' Publication and amendments section. Read
+`.repo-standards/rules/comments.md#disclaimers` before publishing on a hosted
+tracker. Use [Posting](../writing-for-agents/POSTING.md) for publication notices, questions
+and stops; the specification remains its own issue-body contract. Return the published link, exact revision and factual/test-seam
+evidence to the caller for the rules' split and acceptance route. For an
+amendment, consume its decisions and return the revised specification for the
+delta-ticket step.
 
 <spec-template>
 
@@ -95,7 +88,15 @@ Any further notes about the feature.
 
 ## Reads
 
+- The `writing-for-agents` skill's `POSTING.md`: ordinary and evidence
+  publication. If missing, use the target's installed comment rules.
+
+
 Paths are relative to the repository root.
+
+- `.repo-standards/rules/planning.md` in the target repository: planning policy
+  named by this skill. If absent, use that repository's `CONTRIBUTING.md`;
+  if both are absent, report the missing policy and stop the dependent step.
 
 - `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md`: the
   issue tracker and its triage label vocabulary. When the tracker config is
@@ -106,14 +107,8 @@ Paths are relative to the repository root.
   section the posting steps name. When it is missing, post issue bodies and
   comments as the steps describe.
 - `GLOSSARY.md` and the ADRs in `docs/adr/`: the domain vocabulary and
-  decisions to respect. When either is missing, use the codebase's own words.
+  reasons for existing design choices. When either is missing, use the codebase's own words.
 - The installed rules, such as the `github-repository-configuration` rules,
   which the `repository-standards` skill looks up: the companion labels
   readiness needs. When they are missing, readiness carries no companion
   labels.
-- `CONTRIBUTING.md`: Triage inference, publication, amendments and readiness.
-  If missing, use `grilling`'s missing-guide fallback, independent exact-revision
-  review and the tracker rules provided; route unresolved owner choices to the
-  user without repeating recorded answers.
-- The `grilling` skill: the inference fallback, only when the contribution
-  guide is missing. If also missing, report it and stop for the missing policy.

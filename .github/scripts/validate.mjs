@@ -3,12 +3,18 @@
 import { readFile } from "node:fs/promises";
 import { connect } from "../../vendor/postern/postern.mjs";
 import {
+  actionsValidatorLogin,
+  sourceReadCredentialName,
+  specificationSourceConnections,
+} from "../../vendor/repo-canon/validate-issue-contract.mjs";
+import {
   validate,
   executedAsScript,
 } from "../../vendor/repo-canon/validate.mjs";
 
 // Only this trusted trigger reads GitHub's event. PR metadata remains the
 // pull_request_target snapshot: no later read or proposed-head code is used.
+/** @param {string} kind @param {NodeJS.ProcessEnv} [environment] @param {{ fetch?: typeof globalThis.fetch, timeoutMs?: number, resolveBoundary?: any }} [options] */
 export async function githubValidation(
   kind,
   environment = process.env,
@@ -66,14 +72,22 @@ export async function githubValidation(
       payload,
     });
   }
-  const trackerFor = (path) =>
-    connect(`https://github.com/${path}`, connectionOptions).issueTracker;
+  const actingConnectionFor = (path) =>
+    connect(`https://github.com/${path}`, connectionOptions);
   return validate(
     { kind, event },
     connection,
-    (reference) => trackerFor(reference.repository).issue(reference.number),
+    (reference) =>
+      actingConnectionFor(reference.repository).issueTracker.issue(
+        reference.number,
+      ),
     options.resolveBoundary,
-    trackerFor,
+    specificationSourceConnections(connection, actingConnectionFor, {
+      credential: environment[sourceReadCredentialName],
+      fetch: connectionOptions.fetch,
+      timeoutMs: connectionOptions.timeoutMs,
+    }),
+    { validatorLogin: actionsValidatorLogin },
   );
 }
 

@@ -1,7 +1,7 @@
 {
   "format": "repo-standards/scope-history/v7",
   "evidence": "historical",
-  "inspection": "sha256:2b93494f0fb96b07d5d79bad1125df246ae0df18697cbb9ee0ed6bf767dba19d",
+  "inspection": "sha256:8652289a9800803027267cc4e447866a2994cff45e2bb356ee84aae4dbc8e143",
   "resolved": {
     "description": "The standard profile plus the factory's repository files and workflow rules, for a repository a factory serves",
     "declarations": [
@@ -108,6 +108,8 @@
             "docs/adr/0014-give-each-run-a-private-git-directory.md",
             "docs/adr/0015-file-a-runs-findings-from-its-run-result.md",
             "docs/adr/0016-wait-on-pending-required-checks-in-the-handoff-gate.md",
+            "docs/adr/0017-consolidate-factory-pass-records.md",
+            "docs/adr/0018-read-repo-canons-v5-grant-verdict.md",
             "docs/adr/README.md",
             "docs/development/README.md",
             "docs/development/release.md",
@@ -162,6 +164,14 @@
         }
       },
       {
+        "id": "factory-sandbox-image-command",
+        "checks": [],
+        "fixes": [],
+        "kind": "file",
+        "target": "vendor/repo-canon/sandbox-image.mjs",
+        "exact": "vendor/repo-canon/sandbox-image.mjs"
+      },
+      {
         "id": "factory-sandbox-image-workflow",
         "check-locations": [
           "github"
@@ -174,7 +184,27 @@
       },
       {
         "id": "factory-workflow",
-        "checks": [],
+        "checks": [
+          {
+            "id": "factory-label-roles",
+            "run": {
+              "executable": "node",
+              "script": "operations/check-factory-label-roles.mjs",
+              "resources": [
+                "operations/lib/local-check.mjs",
+                "operations/lib/factory-label-roles.mjs"
+              ],
+              "arguments": []
+            },
+            "prerequisite": {
+              "version-arguments": [
+                "--version"
+              ],
+              "version": ">=24.0.0 <25.0.0 || >=26.0.0 <27.0.0"
+            },
+            "timeout-seconds": 30
+          }
+        ],
         "fixes": [],
         "kind": "repository",
         "guidance": "guidance/factory-workflow.md",
@@ -210,7 +240,9 @@
               "executable": "node",
               "script": "operations/check-required-checks.mjs",
               "resources": [
-                ".agents/skills/babysit/required-checks.mjs"
+                "operations/lib/local-check.mjs",
+                ".agents/skills/babysit/required-checks.mjs",
+                ".agents/skills/babysit/trusted-result-account.mjs"
               ],
               "arguments": []
             },
@@ -228,6 +260,7 @@
               "executable": "node",
               "script": "operations/check-pull-request-reviewer.mjs",
               "resources": [
+                "operations/lib/local-check.mjs",
                 ".agents/skills/babysit/pull-request-reviewer.mjs"
               ],
               "arguments": []
@@ -246,6 +279,7 @@
               "executable": "node",
               "script": "operations/check-factory-review-policy.mjs",
               "resources": [
+                "operations/lib/local-check.mjs",
                 ".agents/skills/babysit/review-policy.mjs"
               ],
               "arguments": []
@@ -504,6 +538,18 @@
         "exact": "vendor/parse5/README.md"
       },
       {
+        "id": "planning",
+        "checks": [],
+        "fixes": [],
+        "kind": "repository",
+        "guidance": "guidance/planning.md",
+        "rules": "rules/planning.md",
+        "targets": {
+          "paths": [],
+          "directories": []
+        }
+      },
+      {
         "id": "postern-bundle",
         "checks": [],
         "fixes": [],
@@ -745,6 +791,14 @@
         "kind": "skill",
         "name": "prototype",
         "source": ".agents/skills/prototype"
+      },
+      {
+        "id": "skill-release",
+        "checks": [],
+        "fixes": [],
+        "kind": "skill",
+        "name": "release",
+        "source": ".agents/skills/release"
       },
       {
         "id": "skill-research",
@@ -1054,6 +1108,14 @@
         }
       },
       {
+        "id": "factory-sandbox-image-command",
+        "checks": [],
+        "fixes": [],
+        "kind": "file",
+        "target": "vendor/repo-canon/sandbox-image.mjs",
+        "exact": "vendor/repo-canon/sandbox-image.mjs"
+      },
+      {
         "id": "factory-sandbox-image-workflow",
         "check-locations": [
           "github"
@@ -1066,7 +1128,27 @@
       },
       {
         "id": "factory-workflow",
-        "checks": [],
+        "checks": [
+          {
+            "id": "factory-label-roles",
+            "run": {
+              "executable": "node",
+              "script": "operations/check-factory-label-roles.mjs",
+              "resources": [
+                "operations/lib/local-check.mjs",
+                "operations/lib/factory-label-roles.mjs"
+              ],
+              "arguments": []
+            },
+            "prerequisite": {
+              "version-arguments": [
+                "--version"
+              ],
+              "version": ">=24.0.0 <25.0.0 || >=26.0.0 <27.0.0"
+            },
+            "timeout-seconds": 30
+          }
+        ],
         "fixes": [],
         "kind": "repository",
         "guidance": "guidance/factory-workflow.md",
@@ -1099,7 +1181,9 @@
               "executable": "node",
               "script": "operations/check-required-checks.mjs",
               "resources": [
-                ".agents/skills/babysit/required-checks.mjs"
+                "operations/lib/local-check.mjs",
+                ".agents/skills/babysit/required-checks.mjs",
+                ".agents/skills/babysit/trusted-result-account.mjs"
               ],
               "arguments": []
             },
@@ -1117,6 +1201,7 @@
               "executable": "node",
               "script": "operations/check-pull-request-reviewer.mjs",
               "resources": [
+                "operations/lib/local-check.mjs",
                 ".agents/skills/babysit/pull-request-reviewer.mjs"
               ],
               "arguments": []
@@ -1135,6 +1220,7 @@
               "executable": "node",
               "script": "operations/check-factory-review-policy.mjs",
               "resources": [
+                "operations/lib/local-check.mjs",
                 ".agents/skills/babysit/review-policy.mjs"
               ],
               "arguments": []
@@ -1390,6 +1476,15 @@
         "exact": "vendor/parse5/README.md"
       },
       {
+        "id": "planning",
+        "checks": [],
+        "fixes": [],
+        "kind": "repository",
+        "guidance": "guidance/planning.md",
+        "rules": "rules/planning.md",
+        "discovery": "discovery/planning.md"
+      },
+      {
         "id": "postern-bundle",
         "checks": [],
         "fixes": [],
@@ -1628,6 +1723,14 @@
         "kind": "skill",
         "name": "prototype",
         "source": ".agents/skills/prototype"
+      },
+      {
+        "id": "skill-release",
+        "checks": [],
+        "fixes": [],
+        "kind": "skill",
+        "name": "release",
+        "source": ".agents/skills/release"
       },
       {
         "id": "skill-research",
@@ -1890,7 +1993,7 @@
     ]
   },
   "discovery": {
-    "identity": "sha256:3ffc639d6024f655bc89044de11e1a9ce94263222554ce6b9685675b149ca942",
+    "identity": "sha256:60c440450aacb2931db789f3e28bd9dfceee668e6f8229a658619b1af23ecb91",
     "proposal": {
       "format": "repo-standards/scope/v2",
       "declarations": [
@@ -2049,6 +2152,22 @@
               ]
             },
             {
+              "path": "docs/adr/0017-consolidate-factory-pass-records.md",
+              "decision": "include",
+              "reason": "A file under the documentation root `docs`.",
+              "evidence": [
+                "docs/adr/0017-consolidate-factory-pass-records.md"
+              ]
+            },
+            {
+              "path": "docs/adr/0018-read-repo-canons-v5-grant-verdict.md",
+              "decision": "include",
+              "reason": "A file under the documentation root `docs`.",
+              "evidence": [
+                "docs/adr/0018-read-repo-canons-v5-grant-verdict.md"
+              ]
+            },
+            {
               "path": "docs/adr/README.md",
               "decision": "include",
               "reason": "A file under the documentation root `docs`.",
@@ -2163,7 +2282,13 @@
         },
         {
           "id": "github-repository-configuration",
-          "coverage": "Intentionally empty content scope per discovery/github-repository-configuration.md: remote setup fixes reconcile GitHub configuration, and checks read repository-owned policy without writing it. Authenticated gh resolves lutzseverino/scriptorium, visibility PUBLIC; selection retains github checks. The 2026-11-20 adoption authorization includes documented ready remote setup; any non-default remote overwrite still requires the owner. Preserve .github/required-checks.json and optional reviewer/policy data. Do not read or change retired REPO_CANON_RUNS_ON.",
+          "coverage": "Intentionally empty under discovery/github-repository-configuration.md. Authenticated GitHub reports lutzseverino/scriptorium as PUBLIC; selection retains github checks. This declaration reads the repository-owned required-check and reviewer data under .github. The adoption brief authorizes only applicable, reversible remote setup, and preserves credentials, App installs, and settings outside this repository. No project content belongs here.",
+          "candidates": [],
+          "unresolved": []
+        },
+        {
+          "id": "planning",
+          "coverage": "Intentionally empty under discovery/planning.md. Planning rules govern issue-tracker work and planning roles repository-wide. CONTRIBUTING.md and docs/agents/issue-tracker.md describe the tracker; operations/lib contains runtime helpers and no workbench plan records.",
           "candidates": [],
           "unresolved": []
         },
@@ -2228,7 +2353,7 @@
       "targets": {
         "GLOSSARY.md": {
           "type": "file",
-          "sha256": "a1b794e56a0f9666ad6937f1c74a5b5157055d8715a065537672f6d7daac9562",
+          "sha256": "7227fa99f06b32d007b3dfc8c8133afeb0f3bad5c0040e603d9d3c18fd474492",
           "executable": false
         },
         "docs/README.md": {
@@ -2268,7 +2393,7 @@
         },
         "docs/adr/0007-read-the-contract-decision-from-the-validators-posted-result.md": {
           "type": "file",
-          "sha256": "258b12932f70ae1a60d8eec2c87860052c36977e74722800cd2e75afe87206f7",
+          "sha256": "db84d17e2a5ef1efd96f801eb8e4930bf4fc6959437effa2986c6d529b885300",
           "executable": false
         },
         "docs/adr/0008-split-work-into-run-kinds-handed-off-by-the-host.md": {
@@ -2283,7 +2408,7 @@
         },
         "docs/adr/0010-link-run-results-and-mention-whoever-must-act.md": {
           "type": "file",
-          "sha256": "7fc00a1d6ad49b6b826ac562f9cb38c874d2b3c6737bdeada929102c23c4a80f",
+          "sha256": "404f9b9bfe06e83d8e17b49f332fa626008836eac17b7ec23cf8fb9ff98669ed",
           "executable": false
         },
         "docs/adr/0011-own-the-formats-the-factory-reads.md": {
@@ -2303,12 +2428,12 @@
         },
         "docs/adr/0014-give-each-run-a-private-git-directory.md": {
           "type": "file",
-          "sha256": "e60b5437f91839eb4af8717b7ba5236403bf1702c5c825c865937aebc1106c77",
+          "sha256": "61da1b39650ccbe86ae5ba8e157b88b753879a36fcb741d69163b8987452a82e",
           "executable": false
         },
         "docs/adr/0015-file-a-runs-findings-from-its-run-result.md": {
           "type": "file",
-          "sha256": "3a75355d6147b9e99a509816790954576e0dc72740a0ef2934640c13a83ddd0f",
+          "sha256": "2eeca04b145c045ba02a87a3af05a63f8d3a530c7603d2204d98ab2938aa32e8",
           "executable": false
         },
         "docs/adr/0016-wait-on-pending-required-checks-in-the-handoff-gate.md": {
@@ -2316,14 +2441,24 @@
           "sha256": "df8e1d33427237f961b1244e3511e1b31769c6e4a2272ad53d359c573ebf4960",
           "executable": false
         },
+        "docs/adr/0017-consolidate-factory-pass-records.md": {
+          "type": "file",
+          "sha256": "6756481f1a274bf7da36024c5dda807672c8cbcb625ebe32d1f65cd230ec6bfc",
+          "executable": false
+        },
+        "docs/adr/0018-read-repo-canons-v5-grant-verdict.md": {
+          "type": "file",
+          "sha256": "50379bcaac2ff21dc9df7b9eb5bca1c607d52392336c4ce533b8383717c9a510",
+          "executable": false
+        },
         "docs/adr/README.md": {
           "type": "file",
-          "sha256": "d9a473a219dd713aae0a1d44d3dc60b9253246e2527a8194d22e68ec5a9cc478",
+          "sha256": "77a721183f1df25d2df4c06f771b8958b7caeeee087032d742fd6462e3ecd54d",
           "executable": false
         },
         "docs/development/README.md": {
           "type": "file",
-          "sha256": "d0e6457423671957e7fbf8dadb70b1a9305563b57186281c60c9b33c08dd43ae",
+          "sha256": "5e2cebf77c1d886cb5deea3f9b705395d9cf10a7f15003d54794e04bb7843b5c",
           "executable": false
         },
         "docs/development/release.md": {
@@ -2338,32 +2473,32 @@
         },
         "docs/usage/body-contracts.md": {
           "type": "file",
-          "sha256": "0c1434ecfcbd5ea5d86413bf095e21966e4132eae2f80b9f364578e6cb7929d3",
+          "sha256": "3150f08e5336f9fae2dd404369b31c6f3e71a8a26b69018b07a5e694f9ef1261",
           "executable": false
         },
         "docs/usage/factory-configuration.md": {
           "type": "file",
-          "sha256": "db4ecc220a4dc6da3f7e60dbc6531cb48775952117e9838ec455830dd6c6bf54",
+          "sha256": "740c118086edae171af0e8901f44f2806ae7b5786c1f303b865f989e78f32d16",
           "executable": false
         },
         "docs/usage/host.md": {
           "type": "file",
-          "sha256": "1ffeb3dbb80d53217e0a1a5ec89913c3099ad278bff5f743201fec0480a4e57c",
+          "sha256": "3a17e6b8dfa38f717f537979274d08cc57d0791a0c517b04d4055c743c14f342",
           "executable": false
         },
         "docs/usage/sandbox-image.md": {
           "type": "file",
-          "sha256": "c951850998e8ac4855a8bdc8dde7b158081add440e663041a39bb657c3672a97",
+          "sha256": "0a5668533d464fed2e1b4ef04fad486f813487fbe177c8d62f76a8c67db71f88",
           "executable": false
         },
         "docs/usage/terminal-results.md": {
           "type": "file",
-          "sha256": "342e4bcf70895a534beedf1aebe3796b272dadda3959ade4104be1e6725369b4",
+          "sha256": "4f1b5e0e8d7a51811612cad71e47342722fdbb1d365c4cd21e8452e993a77b2c",
           "executable": false
         },
         "package.json": {
           "type": "file",
-          "sha256": "d2bd43d0d1fcea1f75cce38b27edfd5dcce073c8930a2d6572137543b6778568",
+          "sha256": "0c5d4714ed5feb7ff7bbbe5d5d0de6f2ca658ee3c1d08c53965f844692564893",
           "executable": false
         }
       }
@@ -2515,6 +2650,22 @@
             "reason": "A file under the documentation root `docs`.",
             "evidence": [
               "docs/adr/0016-wait-on-pending-required-checks-in-the-handoff-gate.md"
+            ]
+          },
+          {
+            "path": "docs/adr/0017-consolidate-factory-pass-records.md",
+            "decision": "include",
+            "reason": "A file under the documentation root `docs`.",
+            "evidence": [
+              "docs/adr/0017-consolidate-factory-pass-records.md"
+            ]
+          },
+          {
+            "path": "docs/adr/0018-read-repo-canons-v5-grant-verdict.md",
+            "decision": "include",
+            "reason": "A file under the documentation root `docs`.",
+            "evidence": [
+              "docs/adr/0018-read-repo-canons-v5-grant-verdict.md"
             ]
           },
           {
@@ -2700,6 +2851,12 @@
         "executable": false
       },
       {
+        "id": "planning",
+        "source": "discovery/planning.md",
+        "sha256": "f44726e7df16c52e3ac784ca0a85f2450b7ae8c76f6bfc0a2e50f57316918395",
+        "executable": false
+      },
+      {
         "id": "project-readmes",
         "source": "discovery/project-readmes.md",
         "sha256": "a2cf9e7206712b7b169ebcf901d40ded7fa655100b3afbcf825296e46291b47a",
@@ -2743,7 +2900,7 @@
         },
         ".agents/skills/babysit/SKILL.md": {
           "type": "file",
-          "sha256": "c422b5b0d9bda85ec10dc5e4dd3696e2d68198e36893df4ce1559a3b75bcce36",
+          "sha256": "6f937f723027576b513015e7835f635881ce3b53951299dbb8a724d5ce384b12",
           "executable": false
         },
         ".agents/skills/babysit/body-links.mjs": {
@@ -2793,7 +2950,7 @@
         },
         ".agents/skills/babysit/review-outcome.mjs": {
           "type": "file",
-          "sha256": "1b8e26200ae132a5cef96e8ac9fbaa4686c28087161f3e5282a295a4526826c9",
+          "sha256": "7adffe29eb37829ed1dec6f8b324d3dad640fb0b7b155d2e36e87f6c01951f1f",
           "executable": false
         },
         ".agents/skills/babysit/review-policy.mjs": {
@@ -2818,7 +2975,7 @@
         },
         ".agents/skills/code-review/CREDITS.md": {
           "type": "file",
-          "sha256": "34b37f6a6bf25894a3f87ec1bbaf332f2947dcc3d88488fdd3c275a531c1d244",
+          "sha256": "ea129e8d69c24fff36394505d5e0c5571626beefafc9f8d43cead56ceb5dddec",
           "executable": false
         },
         ".agents/skills/code-review/SKILL.md": {
@@ -2833,7 +2990,7 @@
         },
         ".agents/skills/code-review/ownership-facts.mjs": {
           "type": "file",
-          "sha256": "906fdcf6301db6188c79c550d9f2e43c704a9bdda0bcb9eb67d5e1f5ea353b1f",
+          "sha256": "e5f19cb4be6fd10c2a42a330314ba257517e3826e01b23b556dbbd1ea28c24f2",
           "executable": false
         },
         ".agents/skills/codebase-design/CREDITS.md": {
@@ -2913,7 +3070,7 @@
         },
         ".agents/skills/factory/SKILL.md": {
           "type": "file",
-          "sha256": "302620b9aa5a48174a7822604b443e88f2726225f66387e7f85d2ee7dee7934e",
+          "sha256": "6396f5a09d76322b364db0002b4ee4b7255ddb49ec578a0dcf98a8d477e912f7",
           "executable": false
         },
         ".agents/skills/grill-with-docs/CREDITS.md": {
@@ -2948,12 +3105,12 @@
         },
         ".agents/skills/implement/CREDITS.md": {
           "type": "file",
-          "sha256": "fe70d824559620aebab6ff1efaef04ef64b22d86877c04c732d521056084056a",
+          "sha256": "dd03e98730283f229f6890402a508cae287b5f480eee880480805b5e3c5fafbf",
           "executable": false
         },
         ".agents/skills/implement/SKILL.md": {
           "type": "file",
-          "sha256": "672ab5a2453f51e12fe42dcc421a475eaee533fad18137bd8b6d215f774d83e2",
+          "sha256": "187191d738336ead04534281d31ecdf0e2ce18f2e0054881c56f30109c834dbc",
           "executable": false
         },
         ".agents/skills/implement/agents/openai.yaml": {
@@ -3053,7 +3210,7 @@
         },
         ".agents/skills/review/SKILL.md": {
           "type": "file",
-          "sha256": "a459001f1f52246dc4233c4220a719a7115468df7cdb9c57d19cc188d8e987be",
+          "sha256": "9017b022092cbcef79d0a4d5801d31baa27ac653e653ced37ab05a4c3842791c",
           "executable": false
         },
         ".agents/skills/review/round.mjs": {
@@ -3103,12 +3260,12 @@
         },
         ".agents/skills/to-tickets/CREDITS.md": {
           "type": "file",
-          "sha256": "ddb3ec22b0de7c4e071a890fa72e7abc17145c49c48c4bf2724a212c9663e79b",
+          "sha256": "913ea3773185e3145e70ebafb6ed5e77c3838764eec5d78b74e791d065c84913",
           "executable": false
         },
         ".agents/skills/to-tickets/SKILL.md": {
           "type": "file",
-          "sha256": "e07e532190ec55a7749238e0f2b66b48f8e9dd7f315b4f11e3961ad45e052d66",
+          "sha256": "fae1237838949f58947dc4236a958c132165229d17707ab43a5c81d44228c70d",
           "executable": false
         },
         ".agents/skills/to-tickets/agents/openai.yaml": {
@@ -3118,12 +3275,12 @@
         },
         ".agents/skills/triage/AGENT-BRIEF.md": {
           "type": "file",
-          "sha256": "3e3f4fcc784acc1d8de456eda8d39f603ebf7997d6d27284d13c14a0d6398aa1",
+          "sha256": "3425e6c5c61b3ba23cb9df66b8ad4f6d9208bef2763ae7482c8d089c4772081c",
           "executable": false
         },
         ".agents/skills/triage/CREDITS.md": {
           "type": "file",
-          "sha256": "1e59e2a0ed9af4fc107014c2575fc0b3d6f4bd32a19dc639fc74706a6e0eba70",
+          "sha256": "1032cc5b59d6fd8bace312494b7c0713ab631bd01d182d5494956b3c00b0bb50",
           "executable": false
         },
         ".agents/skills/triage/OUT-OF-SCOPE.md": {
@@ -3133,7 +3290,7 @@
         },
         ".agents/skills/triage/SKILL.md": {
           "type": "file",
-          "sha256": "af298b3a72183eb2b0f3e333dbd82c565943add67c06b145aedcb0a3f12305c1",
+          "sha256": "dc9d37b220631d5a745cd9b3201fd24ac1502f80084fba377a4084f1bbe6f87a",
           "executable": false
         },
         ".agents/skills/triage/agents/openai.yaml": {
@@ -3327,22 +3484,22 @@
         },
         ".github/workflows/issue-contracts.yml": {
           "type": "file",
-          "sha256": "12259993d462dc9e0f7915a4142b68ab16dcbef0b70e8de2b47d2a650d42ae8a",
+          "sha256": "d7633de46b96cb7c8086c881a0be67d523e1134caa14420e2025afe2f8820931",
           "executable": false
         },
         ".github/workflows/pr-metadata.yml": {
           "type": "file",
-          "sha256": "4b39ef848f5aaf887d0fa2f4e154534b247318fe8b81b413baca2a58b0122dc1",
+          "sha256": "fb3629bf7df1ecb16607247e75287a148cbe54f72944ad5f71f1e2f38a887791",
           "executable": false
         },
         ".github/workflows/sandbox-image.yml": {
           "type": "file",
-          "sha256": "0078387a573507d5c8b97adb5d53c5fd13e33fd2c640ab8870c06bf02c5dff69",
+          "sha256": "8860c64b4af257fce92066c971989327566371f1664d6e7c13b5d0bf09225924",
           "executable": false
         },
         ".github/workflows/standards-update.yml": {
           "type": "file",
-          "sha256": "0a83bd932b528b37f817acfeae56cfc35728a95ecd373e868bc8dceecfbb1226",
+          "sha256": "a32adef9ed68ae32b0569529c95653b6e747284edc6945100490bac48f46800b",
           "executable": false
         },
         ".gitignore": {
@@ -3352,12 +3509,12 @@
         },
         ".oxlintrc.json": {
           "type": "file",
-          "sha256": "6c845fd45e4fca041da026dd386cc3a9205c8be108db72e60853f9ea59ba080a",
+          "sha256": "0ff631ee441a0636fc6762bf2d22612b72d0f0b63812e3808f616c58cb43791f",
           "executable": false
         },
         ".prettierignore": {
           "type": "file",
-          "sha256": "2634cd8f7db3fade7b3c541a9580ae04b6f3408a43eefa4319f7b67108c27c3b",
+          "sha256": "cf71b0fe64a32df5580658c9ee839ad1b31c38bf059fd13a4522d02c01003bd0",
           "executable": false
         },
         ".scriptorium/Dockerfile": {
@@ -3367,7 +3524,7 @@
         },
         ".scriptorium/config.json": {
           "type": "file",
-          "sha256": "5229d7eb8c3077471691aae4ed0a1fba8ac6910553d67754cfcfdd2e4c1293c8",
+          "sha256": "8754cf4cda0209ecaf1ea221525c5b0383dd8a9bbc2b538fc85c72fae8c9b0de",
           "executable": false
         },
         "AGENTS.md": {
@@ -3377,12 +3534,12 @@
         },
         "CONTRIBUTING.md": {
           "type": "file",
-          "sha256": "721e953e83d762024615eb7b3bf08373cf196eab1c85f120ffb4f069f5e7780f",
+          "sha256": "3c60e0474b997789d1fb1cf604f0c0fc005b82d356d7df60ba54dec99d595988",
           "executable": false
         },
         "GLOSSARY.md": {
           "type": "file",
-          "sha256": "a1b794e56a0f9666ad6937f1c74a5b5157055d8715a065537672f6d7daac9562",
+          "sha256": "7227fa99f06b32d007b3dfc8c8133afeb0f3bad5c0040e603d9d3c18fd474492",
           "executable": false
         },
         "LICENSE": {
@@ -3392,7 +3549,7 @@
         },
         "README.md": {
           "type": "file",
-          "sha256": "79ed73bbf6fe4f88736f82c25dac1fa6dd40f993b12e579efae542f287f334de",
+          "sha256": "6769d95a834582ed0df7a3793f382442b4ff351401c25586db4b443d5f51ae38",
           "executable": false
         },
         "docs/README.md": {
@@ -3432,7 +3589,7 @@
         },
         "docs/adr/0007-read-the-contract-decision-from-the-validators-posted-result.md": {
           "type": "file",
-          "sha256": "258b12932f70ae1a60d8eec2c87860052c36977e74722800cd2e75afe87206f7",
+          "sha256": "db84d17e2a5ef1efd96f801eb8e4930bf4fc6959437effa2986c6d529b885300",
           "executable": false
         },
         "docs/adr/0008-split-work-into-run-kinds-handed-off-by-the-host.md": {
@@ -3447,7 +3604,7 @@
         },
         "docs/adr/0010-link-run-results-and-mention-whoever-must-act.md": {
           "type": "file",
-          "sha256": "7fc00a1d6ad49b6b826ac562f9cb38c874d2b3c6737bdeada929102c23c4a80f",
+          "sha256": "404f9b9bfe06e83d8e17b49f332fa626008836eac17b7ec23cf8fb9ff98669ed",
           "executable": false
         },
         "docs/adr/0011-own-the-formats-the-factory-reads.md": {
@@ -3467,12 +3624,12 @@
         },
         "docs/adr/0014-give-each-run-a-private-git-directory.md": {
           "type": "file",
-          "sha256": "e60b5437f91839eb4af8717b7ba5236403bf1702c5c825c865937aebc1106c77",
+          "sha256": "61da1b39650ccbe86ae5ba8e157b88b753879a36fcb741d69163b8987452a82e",
           "executable": false
         },
         "docs/adr/0015-file-a-runs-findings-from-its-run-result.md": {
           "type": "file",
-          "sha256": "3a75355d6147b9e99a509816790954576e0dc72740a0ef2934640c13a83ddd0f",
+          "sha256": "2eeca04b145c045ba02a87a3af05a63f8d3a530c7603d2204d98ab2938aa32e8",
           "executable": false
         },
         "docs/adr/0016-wait-on-pending-required-checks-in-the-handoff-gate.md": {
@@ -3480,9 +3637,19 @@
           "sha256": "df8e1d33427237f961b1244e3511e1b31769c6e4a2272ad53d359c573ebf4960",
           "executable": false
         },
+        "docs/adr/0017-consolidate-factory-pass-records.md": {
+          "type": "file",
+          "sha256": "6756481f1a274bf7da36024c5dda807672c8cbcb625ebe32d1f65cd230ec6bfc",
+          "executable": false
+        },
+        "docs/adr/0018-read-repo-canons-v5-grant-verdict.md": {
+          "type": "file",
+          "sha256": "50379bcaac2ff21dc9df7b9eb5bca1c607d52392336c4ce533b8383717c9a510",
+          "executable": false
+        },
         "docs/adr/README.md": {
           "type": "file",
-          "sha256": "d9a473a219dd713aae0a1d44d3dc60b9253246e2527a8194d22e68ec5a9cc478",
+          "sha256": "77a721183f1df25d2df4c06f771b8958b7caeeee087032d742fd6462e3ecd54d",
           "executable": false
         },
         "docs/agents/README.md": {
@@ -3507,7 +3674,7 @@
         },
         "docs/development/README.md": {
           "type": "file",
-          "sha256": "d0e6457423671957e7fbf8dadb70b1a9305563b57186281c60c9b33c08dd43ae",
+          "sha256": "5e2cebf77c1d886cb5deea3f9b705395d9cf10a7f15003d54794e04bb7843b5c",
           "executable": false
         },
         "docs/development/release.md": {
@@ -3522,27 +3689,27 @@
         },
         "docs/usage/body-contracts.md": {
           "type": "file",
-          "sha256": "0c1434ecfcbd5ea5d86413bf095e21966e4132eae2f80b9f364578e6cb7929d3",
+          "sha256": "3150f08e5336f9fae2dd404369b31c6f3e71a8a26b69018b07a5e694f9ef1261",
           "executable": false
         },
         "docs/usage/factory-configuration.md": {
           "type": "file",
-          "sha256": "db4ecc220a4dc6da3f7e60dbc6531cb48775952117e9838ec455830dd6c6bf54",
+          "sha256": "740c118086edae171af0e8901f44f2806ae7b5786c1f303b865f989e78f32d16",
           "executable": false
         },
         "docs/usage/host.md": {
           "type": "file",
-          "sha256": "1ffeb3dbb80d53217e0a1a5ec89913c3099ad278bff5f743201fec0480a4e57c",
+          "sha256": "3a17e6b8dfa38f717f537979274d08cc57d0791a0c517b04d4055c743c14f342",
           "executable": false
         },
         "docs/usage/sandbox-image.md": {
           "type": "file",
-          "sha256": "c951850998e8ac4855a8bdc8dde7b158081add440e663041a39bb657c3672a97",
+          "sha256": "0a5668533d464fed2e1b4ef04fad486f813487fbe177c8d62f76a8c67db71f88",
           "executable": false
         },
         "docs/usage/terminal-results.md": {
           "type": "file",
-          "sha256": "342e4bcf70895a534beedf1aebe3796b272dadda3959ade4104be1e6725369b4",
+          "sha256": "4f1b5e0e8d7a51811612cad71e47342722fdbb1d365c4cd21e8452e993a77b2c",
           "executable": false
         },
         "operations/lib/canonical-labels.mjs": {
@@ -3562,7 +3729,7 @@
         },
         "package.json": {
           "type": "file",
-          "sha256": "d2bd43d0d1fcea1f75cce38b27edfd5dcce073c8930a2d6572137543b6778568",
+          "sha256": "0c5d4714ed5feb7ff7bbbe5d5d0de6f2ca658ee3c1d08c53965f844692564893",
           "executable": false
         },
         "pnpm-lock.yaml": {
@@ -3577,12 +3744,12 @@
         },
         "schemas/factory-configuration.schema.json": {
           "type": "file",
-          "sha256": "d542f0ba3503ee8ada2122ac61debc7ff31a681ccca902072021ea9510289482",
+          "sha256": "f77ac60a409f7c5fe15222491c7419e16ced7529133c2084dc69f26005c9934d",
           "executable": false
         },
         "scripts/check-release-artifact.ts": {
           "type": "file",
-          "sha256": "f96d72890a1db6b20209a341a944ef2a4c22c04b09196a42f5621ed81d0e5855",
+          "sha256": "a1f80427d45ff226249afa01c3577410c27454f6aeeb1f978bd502ba7e94e0a5",
           "executable": false
         },
         "scripts/issue-contract-cutoff.mjs": {
@@ -3600,34 +3767,49 @@
           "sha256": "5da91198d8cd83f4114377e24ecbd336530777e5b8de27f59128c4ec3df17909",
           "executable": false
         },
+        "src/action-requests.ts": {
+          "type": "file",
+          "sha256": "f68e228f3a56e0511164e489c23ade9f5812a33669d514d0f469b04517c80385",
+          "executable": false
+        },
         "src/agent-layer.Dockerfile": {
           "type": "file",
-          "sha256": "996b17d8f2e9485f090b19b35955570765e1d142d2d27980dd9e545c94110a07",
+          "sha256": "ae77a2559ce4588ba78f8cb2dde0c8a3d7d77df1da49263c98721304240b41bd",
+          "executable": false
+        },
+        "src/canon-run-line.ts": {
+          "type": "file",
+          "sha256": "2a6b6394919f45e281069951bbe40cd74396a9f9bb8e84e6e51419df4cd0753c",
           "executable": false
         },
         "src/clone.ts": {
           "type": "file",
-          "sha256": "72aff252119e391fba055ef7217d7ea85fdca4ebcd6800796cf3b4f3028d001a",
+          "sha256": "17a2cf01ba94493c6dadc7f936864ad8fda3035b6f207b8f5dbb7f2946d5257d",
           "executable": false
         },
         "src/comment-template.ts": {
           "type": "file",
-          "sha256": "410d352c8f6d6131ba337267a7e2da414ece9bbbaadc912f80caa3c4ca71c041",
+          "sha256": "c9c91a2dd4ea69f7e6a33e50cdc04211bedd838de723b1065e03b6a4ce14c3f6",
           "executable": false
         },
         "src/contract-protocol.ts": {
           "type": "file",
-          "sha256": "c4434116595e03ffc2741d5d060375432c1cbaab31be6b25f6f437240e6b0502",
+          "sha256": "102d8068eec0d40e9db3ce5f5af3441dac41231c97e364000f6f64cc7cfe7716",
           "executable": false
         },
         "src/contract-publication.ts": {
           "type": "file",
-          "sha256": "f3b84b20444f20b4f6522adabe038787fd52a46e93f50209b7d9a6efab216de3",
+          "sha256": "4e59e7075adcb100893e0d9839c257111f356fe4d586118053ca6ba4ea4163d5",
+          "executable": false
+        },
+        "src/contract-result-v5.ts": {
+          "type": "file",
+          "sha256": "ee51ecb741accee230d671923c21ea24a0028ba0240f8fd1e7b0e3a78952dc6a",
           "executable": false
         },
         "src/contract-result.ts": {
           "type": "file",
-          "sha256": "736312cce3d84df4569dcb783860e5be0441ef3ffe61a02b0977fda2b2848a8c",
+          "sha256": "cae42598862ef3819976ed42df1fcfa23e2fea3d32c8e4ddaaf49cf723d1d0e5",
           "executable": false
         },
         "src/credentials.ts": {
@@ -3635,19 +3817,34 @@
           "sha256": "bafbd71b7f1c072bd41e8ba4ee02b270afb3a7ea637f7e895cb56ccd54438742",
           "executable": false
         },
+        "src/durable-append.ts": {
+          "type": "file",
+          "sha256": "34d7f7c7d692f0e14d082ca46a5ebfe952b19b0ac594a4fa5239abe7b5714051",
+          "executable": false
+        },
         "src/events.ts": {
           "type": "file",
-          "sha256": "f42a426c6e148647de77a13feb048ada6475d054f401ad57d605cf76ccb2f133",
+          "sha256": "b788118bbac5249bea92d87f61b2d6a6b82515ad8f9c1082b0dc459d8c979919",
           "executable": false
         },
         "src/factory-configuration.ts": {
           "type": "file",
-          "sha256": "4fb2a5517d70685e8a0dfa1224da828f3f42e4348302a6704792bd646ac2342b",
+          "sha256": "f1d54012a3dbb79f30f10e4061433149ae80eb07c5f9727663ff62ead8058f9f",
           "executable": false
         },
         "src/factory.ts": {
           "type": "file",
-          "sha256": "4af25533e1fb0bcf28cd0a44be501e5eba717b355a64effbb2a75153c2c71276",
+          "sha256": "9ee2c331178eec69c253ff58b48ba1acc59058f119e99fcbdeb37be67e5a2be5",
+          "executable": false
+        },
+        "src/findings.ts": {
+          "type": "file",
+          "sha256": "f94662626a4541ff7621b9e7fb3fb371123781c05de337ac2756731fa42f4716",
+          "executable": false
+        },
+        "src/git.ts": {
+          "type": "file",
+          "sha256": "0071bedf4ec6e8476d43e93f473109836db9ab84521731fd0b8b5483489c2d4c",
           "executable": false
         },
         "src/github-token.ts": {
@@ -3657,17 +3854,17 @@
         },
         "src/hold-comments.ts": {
           "type": "file",
-          "sha256": "c43b1af47578e98c4e595992580c747dc21e2c923f974c3af57413a45901e028",
+          "sha256": "14669c1e2ae8c788b223600453257f2959b620002f766bc868fc59244e60d3e1",
           "executable": false
         },
         "src/host-configuration.ts": {
           "type": "file",
-          "sha256": "a7476ad290a01796f0df8bbde7b14c73de2b612217791f6c760167486a55a4b4",
+          "sha256": "c0039ba5e2bbfe7c5f790e69670702265702fb995a6fffe71d331d767693e247",
           "executable": false
         },
         "src/host.ts": {
           "type": "file",
-          "sha256": "2bc43c3050556b68bd9d0a9e05b82eae4ef0671913d5b02202adde2435d2b463",
+          "sha256": "71235de15675deef2df9f098a901b4ed7bb2e0c1efe49a0706e40100b86521cf",
           "executable": false
         },
         "src/image-retention.ts": {
@@ -3682,12 +3879,12 @@
         },
         "src/label-roles.ts": {
           "type": "file",
-          "sha256": "7f634cda2cd520dcfe5d58d794bf1d1e714c44c77c90fe60100cd9ec4ed17e19",
+          "sha256": "1f89cf2415aa7571aa03699feb5c5e96633fcc73f66fe71c9d0e6b4778f104dc",
           "executable": false
         },
         "src/main.ts": {
           "type": "file",
-          "sha256": "9f3d5b4be3e7cc6db1cf7187bfd749f51a815fe056dfd978610433497ad5e07b",
+          "sha256": "72ae155f5c60f1a9a5eeccad2248bf55a34a7e3f94d293d57cf1b59a48f95a72",
           "executable": false
         },
         "src/model-policy.ts": {
@@ -3707,17 +3904,22 @@
         },
         "src/platform.ts": {
           "type": "file",
-          "sha256": "a04b6cabf173820ea233603a28fa6cf9c9a411ebd9974aedae59f1082c3486d9",
+          "sha256": "bd482dff22a77cd9c40e17de6ec5c1ff97b30d26c2a84ad75559135a5728873d",
           "executable": false
         },
         "src/prompt.ts": {
           "type": "file",
-          "sha256": "853256f5bf28bcac864bbd07cfdac0c5f5fc920df7854f7e2f826d8c40039894",
+          "sha256": "141311da8a85d8d0503470d8178b34f8287045b349b54dacc3c9e39ad02aa3ac",
+          "executable": false
+        },
+        "src/protocol/issue-contract-v5.schema.json": {
+          "type": "file",
+          "sha256": "19b1047bca968aa2c289949fca98f83da8d92749e4b97bd7e8981748b77dd5e6",
           "executable": false
         },
         "src/providers.ts": {
           "type": "file",
-          "sha256": "3f29ff36aa33ed451dcf5c2ceb1f67f9694730cf404e2d65b73c231757bddbeb",
+          "sha256": "5df70b71b30ae91f0c09b367f9d6185f5147d33134335d06eddd788c6d825b41",
           "executable": false
         },
         "src/providers/claude-code.ts": {
@@ -3727,12 +3929,12 @@
         },
         "src/providers/codex.ts": {
           "type": "file",
-          "sha256": "a62da216f1d7253496330e9a738db7ea10779439e00f4a7d40cc05b2c35797c3",
+          "sha256": "4bb392413900b1cde9d5bb175f9027c53a8c34891b0b8c5250743c16d2ab28de",
           "executable": false
         },
         "src/providers/launch.ts": {
           "type": "file",
-          "sha256": "cdb3c81e0ac275cede8c2c34bb1ec48e10aba9211db14a57e47c3cf1195cc434",
+          "sha256": "26a4fa0f0de0e3dea7805ab5d0def0846d65dc47a37325b4a54d7d97e164b0b3",
           "executable": false
         },
         "src/providers/limit.ts": {
@@ -3742,7 +3944,7 @@
         },
         "src/providers/usage.ts": {
           "type": "file",
-          "sha256": "ff0445fcfd13775d654856bf953c924d8208f39dabba819170aa98f56390ec5e",
+          "sha256": "411aa0892985309bc6d5f718be27934f998df85190ec0ef94d084a2554bbd2ee",
           "executable": false
         },
         "src/quota.ts": {
@@ -3752,7 +3954,7 @@
         },
         "src/readiness.ts": {
           "type": "file",
-          "sha256": "f7c08860c664096ebdc4b4d148fd7e31029f27eff32689a62b3cfbc3db701de5",
+          "sha256": "6ca1960e4865cf8556be5620540f2e9aa4f1831c0c5992e9233ade99dac1e814",
           "executable": false
         },
         "src/redaction.ts": {
@@ -3777,12 +3979,12 @@
         },
         "src/run-comment.ts": {
           "type": "file",
-          "sha256": "44d6160c9cb4c3faa8b966a9bc123d649ed52f2689254ae294b6bca00bd9d043",
+          "sha256": "6e85acf51b52437e66e939fa3879227893b11a036bd216865398c68571b14af1",
           "executable": false
         },
         "src/run-ending.ts": {
           "type": "file",
-          "sha256": "d0ce44302de869ecb76d1869d86cc9c5c83336ef44119662c5dfdcbc2e368faf",
+          "sha256": "d5d301310e9b7f798b8097c5d294f8d9c6ba965f793d2c3f510df48c8f5d8bfb",
           "executable": false
         },
         "src/run-log.ts": {
@@ -3792,22 +3994,32 @@
         },
         "src/run-result.ts": {
           "type": "file",
-          "sha256": "cdbdf6f724f559568f7d224a4d8ba5e7652c9c9a51a0dfe9721dbfcaa3d55540",
+          "sha256": "4a27cf10f219fed69eaffd14290c1c8af3b46bf910281dabd0af3b48047b803b",
+          "executable": false
+        },
+        "src/runner-github.ts": {
+          "type": "file",
+          "sha256": "3481a62a9c7a8bb2950827922cc654eff3a1deb1a158295a5e5f995709ef2d80",
+          "executable": false
+        },
+        "src/runner.ts": {
+          "type": "file",
+          "sha256": "f310cd3f80da0fdf9135f95a44f2a466a34bf2229591d47a95915a8d698cd9f4",
           "executable": false
         },
         "src/sandbox-image.ts": {
           "type": "file",
-          "sha256": "0d1c5c5478b793743ffb72b06aede9abe049935a32b6c747501429c51af193ce",
+          "sha256": "4455d65acbb66349dffecef99828c64b3553c8124d4519357240a5acab41f823",
           "executable": false
         },
         "src/status-command.ts": {
           "type": "file",
-          "sha256": "1c90149ab829ac8005a66dc6592d3e36eb2c631c630acffdab398ff953bbe8a2",
+          "sha256": "e491807953da725c95c73977206e97eb753bf4a62554bb55d440a02d3d288eee",
           "executable": false
         },
         "src/status.ts": {
           "type": "file",
-          "sha256": "ee7ea94c79f6758f13fe0c16ff7f4e76551a6bb38382b2bef48d4fddd4bf8087",
+          "sha256": "7afe7196e2c5e0132f36729f29ae05a7ab60c5ca1c6b7121816243c7fbd85efa",
           "executable": false
         },
         "src/storage-filesystem.ts": {
@@ -3822,17 +4034,22 @@
         },
         "src/triggers.ts": {
           "type": "file",
-          "sha256": "725c7d4a78c9be55c5002a48b16a8372848291fb7830d5914820f8fdc70b5132",
+          "sha256": "24641bfe10c35bb29f3705aa6f5a4706537797a4650b4ac0e34126b338cbeef3",
           "executable": false
         },
         "src/usage.ts": {
           "type": "file",
-          "sha256": "43f2e4cb3fafb379bf8e50cba1b02810e98bb460684a9d6251dcddda235fbd5b",
+          "sha256": "e986cfc6b879271f5e0953018af95fcc8af3defc7aa49abe23ea762c38ca1a1c",
           "executable": false
         },
         "src/wait.ts": {
           "type": "file",
           "sha256": "563117b5789337e871a4ff387759e79073f3973bda73e2de2d50e3a366f5fd1b",
+          "executable": false
+        },
+        "test/action-requests.test.ts": {
+          "type": "file",
+          "sha256": "4255bebc5a38206643d12eedef1e043af3bc0e3cf17db7977174cd51fe59f39f",
           "executable": false
         },
         "test/agent-layer-fixture.ts": {
@@ -3857,7 +4074,7 @@
         },
         "test/claude-code.test.ts": {
           "type": "file",
-          "sha256": "6aef13b5a9bf5b1dce2dd26b88602592e62d90380e39b79fda146b73108fb7e6",
+          "sha256": "94098da5c628610ee9a1a7048a13d03e0b67fe88bb71085a8299f718ac322f94",
           "executable": false
         },
         "test/claude-foreground.test.ts": {
@@ -3865,24 +4082,29 @@
           "sha256": "56e97c87f554a48367250a7248deb57ea335839915593de977fac94bedfa9ba4",
           "executable": false
         },
+        "test/cli-output.test.ts": {
+          "type": "file",
+          "sha256": "9ac80f664eb5ebc4c6ba976e9e4661a48f1c23719a4149dac20292f7a05542e5",
+          "executable": false
+        },
         "test/codex.test.ts": {
           "type": "file",
-          "sha256": "dea98f71444842ab8591494960fca5fbdbea8e9c9e3690b02875f1efe196e9e3",
+          "sha256": "46b40ed5477464c4329182397f5470f182adb8f2b3663d80540f343b62b9e9bb",
           "executable": false
         },
         "test/comment-template.test.ts": {
           "type": "file",
-          "sha256": "a6b8ecf75cf6933c5e14fca7776cf629f7d400af74758356068c941650d2be9c",
+          "sha256": "2a12eb7da39ed69e8cdc45494ed61dbf94f8050032dd866738170407e0909bcd",
           "executable": false
         },
         "test/configuration-schema.test.ts": {
           "type": "file",
-          "sha256": "037f32a6fe614e2efac95dcbeaa07152f99c9fa478dce9b69435984fa71bcbde",
+          "sha256": "c4848dd97ebbd38afb1c220196ba696e85483a2ba343cc5ff7ba14945469f3c2",
           "executable": false
         },
         "test/contract-fixture.ts": {
           "type": "file",
-          "sha256": "4bc032f4134adc60df482936408188858d0ec090a926f3e80e1dedf94ff4caf1",
+          "sha256": "e9d82eac4eda016672580432a0efd6f2b6afb2d6b356b4b859f0abd2f9d69ae2",
           "executable": false
         },
         "test/contract-protocol.test.ts": {
@@ -3892,7 +4114,7 @@
         },
         "test/contract-publication.test.ts": {
           "type": "file",
-          "sha256": "8933038b26dbd8351f6b92b689f8449b3cf33091f15c7394d1f3ef6fb6985cab",
+          "sha256": "f06bce9b627b842cf5877f6a56111da4ee6228b34e904f10a5b426a464f55da1",
           "executable": false
         },
         "test/contract-result-fixture.ts": {
@@ -3907,7 +4129,7 @@
         },
         "test/factory-configuration.test.ts": {
           "type": "file",
-          "sha256": "adb3f6a429228b8061f8ad3a20c756436773acb59b78d6ef59d3009295c89ae0",
+          "sha256": "5b66221fb3d8ad5dbaec0dbf420ed74566eb4ad5d702744e48e99cbcccfd86a8",
           "executable": false
         },
         "test/factory.test.ts": {
@@ -3917,7 +4139,12 @@
         },
         "test/fakes.ts": {
           "type": "file",
-          "sha256": "9f2e4c9febdc643ca88449d38aaeb5d5cff930922af170680b6f39a51cce97ea",
+          "sha256": "fe6ca22ef55235753bcbfa3ce61131f73113517fd0795b690719139d1526441b",
+          "executable": false
+        },
+        "test/findings.test.ts": {
+          "type": "file",
+          "sha256": "3cd9302d0c163737fafae1e915d2b345ac42b197528b3ddfdfee820f1773f0ca",
           "executable": false
         },
         "test/fixtures/babysit-github.mjs": {
@@ -4045,6 +4272,16 @@
           "sha256": "278ccaa54df24d3df7052b5575a8faf899d155ef338cc9f63f90d1341f57ff29",
           "executable": false
         },
+        "test/fixtures/issue-contract-v5.json": {
+          "type": "file",
+          "sha256": "ad1717c737e206f47338b11bc76e76e0e3ae8ea989434a9474384251f2ab6d96",
+          "executable": false
+        },
+        "test/git.test.ts": {
+          "type": "file",
+          "sha256": "4a67c81e172d18c12b0bdd55ea86b2df8945b392599e366f788671f03b1143e3",
+          "executable": false
+        },
         "test/github-token.test.ts": {
           "type": "file",
           "sha256": "375d44f10335aa81818b9565cb8285e652f2b6812ab64a840563c38cbfb58fdc",
@@ -4057,12 +4294,12 @@
         },
         "test/host-configuration.test.ts": {
           "type": "file",
-          "sha256": "aa8fdaf208b48ca727274d4f78c5b517697183d353bd88c53310cb2e5f25c276",
+          "sha256": "95950841ae5fa50d9b45a5e7bff7e774581bf2d565a5cd77a94a580d03af595d",
           "executable": false
         },
         "test/host.test.ts": {
           "type": "file",
-          "sha256": "20ca9bb61342cdb572de62d3f82c34ea34f2b93b2a29c34051976b3395b4d7b5",
+          "sha256": "b77f21f301176ee7e1a83cbc828e166246dca60cdb5e28303e582e9149493bc1",
           "executable": false
         },
         "test/image-retention.test.ts": {
@@ -4077,7 +4314,7 @@
         },
         "test/label-roles.test.ts": {
           "type": "file",
-          "sha256": "9d83846291e49c527e2094346ce36fc1b5412a8c23ee09c4f902254522e6415d",
+          "sha256": "cd992811c71189312458abbb03cb285ed972cf47a627dc081919e312c249ab9a",
           "executable": false
         },
         "test/model-policy.test.ts": {
@@ -4097,12 +4334,17 @@
         },
         "test/platform.test.ts": {
           "type": "file",
-          "sha256": "572c44e88a96a6dc423d6b0608aebecc799c3be299311d69cc3ef2dc84862d81",
+          "sha256": "20c94b7977c6a6097500f6aca3497a0735c857db03c4ff8534a827015a87b455",
           "executable": false
         },
         "test/prompt.test.ts": {
           "type": "file",
-          "sha256": "e45f4a14c62b6378bdca6eb48a534934109f38107e5ddee7dd77d7c962a3bed0",
+          "sha256": "f1d30c24582116c70dc7be99913e05ededd3e898178f8bb83bd4dfcf3ac76f4a",
+          "executable": false
+        },
+        "test/provider-log.test.ts": {
+          "type": "file",
+          "sha256": "d84a36f15454d5fd709ab3d3db6713993096205c2f1476d1cf440d6269f5810e",
           "executable": false
         },
         "test/providers.test.ts": {
@@ -4132,7 +4374,7 @@
         },
         "test/run-comment.test.ts": {
           "type": "file",
-          "sha256": "347866437037ad56128ac673fd60a8ac82458b7fdfcf574bc125328dd8f4e00e",
+          "sha256": "eb426f5546286685d8f019bec0094d1b7b3411ba3f0d869b59dac9d1b2eb49ed",
           "executable": false
         },
         "test/run-ending.test.ts": {
@@ -4142,7 +4384,7 @@
         },
         "test/run-kinds.test.ts": {
           "type": "file",
-          "sha256": "23a617b2b440811de6c834c705f08fc0f4e57740a579b60f875803534fd286a8",
+          "sha256": "3aab92c934bd2ab20bcc73a211a8e7961b7e1b3d13441ab4c7e5b84e4459e5df",
           "executable": false
         },
         "test/run-log.test.ts": {
@@ -4152,37 +4394,47 @@
         },
         "test/run-result.test.ts": {
           "type": "file",
-          "sha256": "284550db8507324532af01e40bbb21b8d6ee153d9f5e8f637d705c8f0056a976",
+          "sha256": "81320aa3f54dc844c08996d6972886dbd297766d4a43998d92edef48f591be77",
+          "executable": false
+        },
+        "test/runner-world.ts": {
+          "type": "file",
+          "sha256": "8ab5472fe7f53307eb278d68f2d22478bb791dce3371ced62d702bb3ecd7e874",
+          "executable": false
+        },
+        "test/runner.test.ts": {
+          "type": "file",
+          "sha256": "43e123e077bf4376fddf8f4f7f5ab6ed8860bd9e211c0089d603e77d78b91df9",
           "executable": false
         },
         "test/sandbox-image-build.test.ts": {
           "type": "file",
-          "sha256": "4515256a961587005e7f8e8d71c77a15d4cbf3c3d6695b2fed49ab33415d78ee",
+          "sha256": "3ffedad215530c28195bf60546d52395c6ebd7b8c99a1ff5c3f927dec4f15a52",
           "executable": false
         },
         "test/sandbox-image.test.ts": {
           "type": "file",
-          "sha256": "cc3c651a305c1f055f6653d7bd395c5a57cd3d508443cae751858ffad7bf287c",
+          "sha256": "56d8e72aa6a549a471e3453e83109b2b90fcb2e4db117172558a1e55e62779a6",
           "executable": false
         },
         "test/sandcastle.test.ts": {
           "type": "file",
-          "sha256": "14a283784d3ba751913fa88958fe052d737cff3563cda4cbe9e221f90f9fd0e4",
+          "sha256": "642ba5cbb6484fde3a2142fee1378c31f37acbe9ff5d4bdc88d3221fb8ade667",
           "executable": false
         },
         "test/status-command.test.ts": {
           "type": "file",
-          "sha256": "587eb41f42c7064fa162c85313331515b0d656ba2ced33ba4fdfb78858a8f33e",
+          "sha256": "bcb979495a04f1afcbdacfb9e6f3ca192656b648efd73f555ecf097204a8b178",
           "executable": false
         },
         "test/status.test.ts": {
           "type": "file",
-          "sha256": "6eb23d596f84074fa08210ca71970d43af96f6bb8730595d3d86add603934838",
+          "sha256": "26f3b9ac02f303ebc9a31805884252e46d77f0bc745d1621bb6814ab1e7c1771",
           "executable": false
         },
         "test/terminal-results.test.ts": {
           "type": "file",
-          "sha256": "29f91ce688bde108a99c36267c2ab7a161c4243538d097470d074ba672a8edf2",
+          "sha256": "a8f5774c736b5567653e7c7375606d4c501439b0847f96ea7d68878b57a42964",
           "executable": false
         },
         "test/triggers.test.ts": {
@@ -4192,7 +4444,7 @@
         },
         "test/usage.test.ts": {
           "type": "file",
-          "sha256": "bbc2fcd477dcbf7ef3e0dd08f637fb67bdbef82239b67601bd3899ea55ff383a",
+          "sha256": "0c8f8eebc0c8c6b6c4b28916e3cd2ee518103410a26b426e2088b45c6d0ba038",
           "executable": false
         },
         "tsconfig.json": {
@@ -4252,7 +4504,7 @@
         },
         "vendor/repo-canon/validate-issue-contract.mjs": {
           "type": "file",
-          "sha256": "ea9f35773077993efc842d674251790f24502f155f787059073ddad40ccdacf9",
+          "sha256": "7a9d3b1f357ae6762bdcd96a4e6601fa97a4d5bbcc6606aa32c68490732919c1",
           "executable": false
         },
         "vendor/repo-canon/validate.mjs": {
@@ -4584,6 +4836,8 @@
           "docs/adr/0014-give-each-run-a-private-git-directory.md",
           "docs/adr/0015-file-a-runs-findings-from-its-run-result.md",
           "docs/adr/0016-wait-on-pending-required-checks-in-the-handoff-gate.md",
+          "docs/adr/0017-consolidate-factory-pass-records.md",
+          "docs/adr/0018-read-repo-canons-v5-grant-verdict.md",
           "docs/adr/README.md"
         ],
         "docs/agents": [
@@ -4622,16 +4876,22 @@
           "scripts/issue-contract-store.mjs"
         ],
         "src": [
+          "src/action-requests.ts",
           "src/agent-layer.Dockerfile",
+          "src/canon-run-line.ts",
           "src/clone.ts",
           "src/comment-template.ts",
           "src/contract-protocol.ts",
           "src/contract-publication.ts",
+          "src/contract-result-v5.ts",
           "src/contract-result.ts",
           "src/credentials.ts",
+          "src/durable-append.ts",
           "src/events.ts",
           "src/factory-configuration.ts",
           "src/factory.ts",
+          "src/findings.ts",
+          "src/git.ts",
           "src/github-token.ts",
           "src/hold-comments.ts",
           "src/host-configuration.ts",
@@ -4645,6 +4905,7 @@
           "src/pause.ts",
           "src/platform.ts",
           "src/prompt.ts",
+          "src/protocol",
           "src/providers",
           "src/providers.ts",
           "src/quota.ts",
@@ -4657,6 +4918,8 @@
           "src/run-ending.ts",
           "src/run-log.ts",
           "src/run-result.ts",
+          "src/runner-github.ts",
+          "src/runner.ts",
           "src/sandbox-image.ts",
           "src/status-command.ts",
           "src/status.ts",
@@ -4666,6 +4929,9 @@
           "src/usage.ts",
           "src/wait.ts"
         ],
+        "src/protocol": [
+          "src/protocol/issue-contract-v5.schema.json"
+        ],
         "src/providers": [
           "src/providers/claude-code.ts",
           "src/providers/codex.ts",
@@ -4674,12 +4940,14 @@
           "src/providers/usage.ts"
         ],
         "test": [
+          "test/action-requests.test.ts",
           "test/agent-layer-fixture.ts",
           "test/agent-layer-upstream.test.ts",
           "test/agent-layer.test.ts",
           "test/boundary.test.ts",
           "test/claude-code.test.ts",
           "test/claude-foreground.test.ts",
+          "test/cli-output.test.ts",
           "test/codex.test.ts",
           "test/comment-template.test.ts",
           "test/configuration-schema.test.ts",
@@ -4691,7 +4959,9 @@
           "test/factory-configuration.test.ts",
           "test/factory.test.ts",
           "test/fakes.ts",
+          "test/findings.test.ts",
           "test/fixtures",
+          "test/git.test.ts",
           "test/github-token.test.ts",
           "test/host-cleanup.test.ts",
           "test/host-configuration.test.ts",
@@ -4704,6 +4974,7 @@
           "test/pause.test.ts",
           "test/platform.test.ts",
           "test/prompt.test.ts",
+          "test/provider-log.test.ts",
           "test/providers.test.ts",
           "test/pull-request-reviewer.test.ts",
           "test/quota.test.ts",
@@ -4714,6 +4985,8 @@
           "test/run-kinds.test.ts",
           "test/run-log.test.ts",
           "test/run-result.test.ts",
+          "test/runner-world.ts",
+          "test/runner.test.ts",
           "test/sandbox-image-build.test.ts",
           "test/sandbox-image.test.ts",
           "test/sandcastle.test.ts",
@@ -4728,7 +5001,8 @@
           "test/fixtures/claude-usage.json",
           "test/fixtures/factory-configuration",
           "test/fixtures/host-configuration",
-          "test/fixtures/issue-contract-v2.json"
+          "test/fixtures/issue-contract-v2.json",
+          "test/fixtures/issue-contract-v5.json"
         ],
         "test/fixtures/factory-configuration": [
           "test/fixtures/factory-configuration/array.json",
@@ -4959,6 +5233,9 @@
           "type": "directory"
         },
         "src": {
+          "type": "directory"
+        },
+        "src/protocol": {
           "type": "directory"
         },
         "src/providers": {
@@ -5192,6 +5469,9 @@
         "src/.gitignore": {
           "type": "missing"
         },
+        "src/protocol/.gitignore": {
+          "type": "missing"
+        },
         "src/providers/.gitignore": {
           "type": "missing"
         },
@@ -5231,5 +5511,14 @@
       }
     }
   },
-  "scopeChanges": []
+  "scopeChanges": [
+    {
+      "id": "documentation",
+      "additions": [
+        "docs/adr/0017-consolidate-factory-pass-records.md",
+        "docs/adr/0018-read-repo-canons-v5-grant-verdict.md"
+      ],
+      "removals": []
+    }
+  ]
 }
