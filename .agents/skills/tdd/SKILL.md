@@ -9,7 +9,7 @@ A prompt or brief naming this skill is its invocation.
 
 TDD is the red → green loop. This skill is the reference that makes that loop produce tests worth keeping: what a good test is, where tests go, the anti-patterns, and the rules of the loop. Every section applies on every cycle: consult them before and during the loop, not after.
 
-When exploring the codebase, read `GLOSSARY.md` (if it exists) so test names and interface vocabulary match the project's domain language, and respect ADRs in the area you're touching.
+Use the project's glossary for test and interface names. Check the reasons for the existing design in relevant ADRs against the behavior the contract requires at the agreed seam.
 
 ## What a good test is
 
@@ -44,5 +44,5 @@ When the shape of that interface is itself in question (how deep the module is, 
 Paths are relative to the repository root.
 
 - `GLOSSARY.md` and the ADRs in `docs/adr/`: the project's domain language
-  and its decisions in the area you're touching. When either is missing,
+  and reasons for its design choices. When either is missing,
   explore without it.

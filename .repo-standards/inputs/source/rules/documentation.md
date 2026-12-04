@@ -44,10 +44,16 @@ as a tag, run ID, or commit permalink. An adoption or update pull request
 carries the tool's summary, a release carries its notes and any machine-readable
 records as release assets, and bulk raw output remains a CI artifact. CI
 artifacts expire, so base each conclusion on a lasting record, such as a pull request
-summary or a release asset. There is no evidence documentation category. Delete
-a superseded document other than an ADR rather than keeping it under a
-historical label, and repair the links to it.
+summary or a release asset. There is no evidence documentation category.
 
-An ADR is never deleted. When a later ADR supersedes it, keep it and mark it
-superseded, naming and linking the superseding ADR. A superseded ADR is
-maintained material, not a point-in-time record.
+When the same design question persists, amend the ADR in place and keep the
+reasons that still apply. When a decision fully reverses an earlier ADR, record
+the decisive reason for rejecting the old approach with the current decision.
+For a cited ADR that has been fully replaced, keep its numbered path and title
+as a compact pointer to the current decision or recorded fate and to the last
+full revision by commit permalink. Inspect incoming links and their fragments
+first. Repair references to current policy, preserve any anchors that readers
+still need, and defer shortening when a needed fragment cannot be preserved or
+repaired. Update the index. Delete any other superseded document, including
+an uncited fully replaced ADR, rather than keeping it under a historical label,
+and repair the links to it.

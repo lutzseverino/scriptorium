@@ -1,14 +1,17 @@
+import { runtimeModule } from "./runtime-module.mjs";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import {
-  connect,
-  detectPlatform,
-  PlatformError,
-} from "../../../vendor/postern/postern.mjs";
+const { connect, detectPlatform, PlatformError } =
+  /** @type {typeof import("../../../vendor/postern/postern.mjs")} */ (
+    await import(runtimeModule("vendor/postern/postern.mjs"))
+  );
+
+export const requestTimeoutMs = 45_000;
 
 // The only credential is the GitHub CLI's currently authenticated credential.
-export function connectionFor(repository) {
+/** @param {string} [repository] @param {{fetch?: typeof globalThis.fetch}} [options] */
+export function connectionFor(repository, { fetch } = {}) {
   let remote = repository ?? process.env.GH_REPO ?? defaultRemote();
   if (!remote.includes(":")) {
     // CLI selectors accept [HOST/]OWNER/REPO; retain an explicit host.
@@ -38,7 +41,11 @@ export function connectionFor(repository) {
     throw new Error(
       "The currently authenticated GitHub CLI credential is empty.",
     );
-  return connect(identity, { credential, timeoutMs: 45_000 });
+  return connect(identity, {
+    credential,
+    timeoutMs: requestTimeoutMs,
+    ...(fetch ? { fetch } : {}),
+  });
 }
 
 // --view deliberately omits the host. Recover it from the configured remote,
@@ -104,6 +111,33 @@ function defaultRemote() {
 
 export async function requestData(connection, request) {
   return (await connection.access.request(request)).data;
+}
+
+export async function pullDestination(connection, pull) {
+  const [owner, name] = connection.repository.path.split("/");
+  const response = await requestData(connection, {
+    method: "POST",
+    path: "/graphql",
+    body: {
+      query: `query BabysitPullDestination($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+          headRefOid
+          baseRef { name target { __typename oid } }
+        } }
+      }`,
+      variables: { owner, name, number: pull.number },
+    },
+  });
+  const current = response?.data?.repository?.pullRequest;
+  const target = current?.baseRef?.target;
+  if (
+    response?.errors?.length ||
+    current?.headRefOid !== pull.headCommit ||
+    current?.baseRef?.name !== pull.baseBranch ||
+    target?.__typename !== "Commit"
+  )
+    throw new Error("Could not verify the current PR destination and head.");
+  return { base: target.oid, head: current.headRefOid };
 }
 
 // Paths are named by the caller. An existing snapshot keeps later reads at the
@@ -192,14 +226,88 @@ export async function pinnedFiles(connection, paths, snapshot) {
   }
 }
 
+// Transition evidence only. Callers must supply the destination's trusted
+// commit pin. A complete Git tree can prove absence without reading a blob.
+export async function legacyFactoryInputPresent(
+  connection,
+  { revision, evidence },
+) {
+  const isOid = (value) =>
+    typeof value === "string" && /^[0-9a-f]{40}$/i.test(value);
+  const getGit = (path) =>
+    requestData(connection, {
+      path: `/repos/${connection.repository.path}/git/${path}`,
+    });
+  const fail = (message) => {
+    throw new Error(`${evidence}: ${message}`);
+  };
+  if (!isOid(revision)) fail("Could not verify the pinned commit ID.");
+  const commit = await getGit(`commits/${revision}`);
+  if (commit?.sha !== revision || !isOid(commit.tree?.sha))
+    fail("Could not read the pinned commit and its tree.");
+
+  const entries = async (sha) => {
+    const tree = await getGit(`trees/${sha}`);
+    if (
+      tree?.sha !== sha ||
+      tree.truncated !== false ||
+      !Array.isArray(tree.tree)
+    )
+      fail(`Could not read complete tree ${sha}.`);
+    const byName = new Map();
+    const types = {
+      "040000": "tree",
+      100644: "blob",
+      100755: "blob",
+      120000: "blob",
+      160000: "commit",
+    };
+    for (const entry of tree.tree) {
+      const name = entry?.path;
+      if (
+        typeof name !== "string" ||
+        !name ||
+        /[/\0]/.test(name) ||
+        name === "." ||
+        name === ".." ||
+        !isOid(entry.sha) ||
+        typeof entry.mode !== "string" ||
+        !Object.hasOwn(types, entry.mode) ||
+        types[entry.mode] !== entry.type ||
+        byName.has(name)
+      )
+        fail(`Could not verify a tree entry in ${sha}.`);
+      byName.set(name, entry);
+    }
+    return byName;
+  };
+  const directory = (await entries(commit.tree.sha)).get(".scriptorium");
+  if (!directory) return false;
+  if (directory.type !== "tree")
+    fail("Expected .scriptorium to be a directory.");
+  const configuration = (await entries(directory.sha)).get("config.json");
+  if (!configuration) return false;
+  if (!["100644", "100755"].includes(configuration.mode))
+    fail("Expected .scriptorium/config.json to be a regular file.");
+  return true;
+}
+
 export async function pages(connection, path) {
   return (await connection.access.requestPages({ path })).map(
     (page) => page.data,
   );
 }
 
+// GraphQL's Bot login omits the suffix that REST authors and variables carry.
+const restLogin = (actor) =>
+  !actor?.login
+    ? null
+    : actor.__typename === "Bot" && !actor.login.endsWith("[bot]")
+      ? `${actor.login}[bot]`
+      : actor.login;
+
 // CheckResult omits links, workflow identity and start time. Access retains
-// those GitHub facts so the existing check/attempt ordering stays unchanged.
+// those GitHub facts; job links tie workflow checks to their attempts.
 export async function checkRollup(connection, head) {
   const [owner, name] = connection.repository.path.split("/");
   const items = [];
@@ -212,7 +320,7 @@ export async function checkRollup(connection, head) {
       body: {
         query: `query BabysitChecks($owner: String!, $name: String!, $head: String!, $after: String) {
           repository(owner: $owner, name: $name) { object(expression: $head) { ... on Commit { statusCheckRollup { contexts(first: 100, after: $after) {
-            nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } }
+            nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl createdAt creator { __typename login } } }
             pageInfo { hasNextPage endCursor }
           } } } } }
         }`,
@@ -247,7 +355,8 @@ export async function checkRollup(connection, head) {
           : item?.__typename === "StatusContext" &&
             typeof item.context === "string" &&
             item.context.length > 0 &&
-            statusStates.has(item.state);
+            statusStates.has(item.state) &&
+            (item.creator == null || typeof item.creator.login === "string");
       if (!valid)
         throw new PlatformError(
           "invalidResponse",
@@ -257,6 +366,9 @@ export async function checkRollup(connection, head) {
         ...item,
         workflowName:
           item.checkSuite?.workflowRun?.workflow?.name ?? item.workflowName,
+        ...(item.__typename === "StatusContext"
+          ? { creator: restLogin(item.creator) }
+          : {}),
       });
     }
     if (!page.pageInfo.hasNextPage) return items;
@@ -313,16 +425,24 @@ export function workflowRuns(pages) {
     if (!Array.isArray(page?.workflow_runs)) unreadable("workflow runs");
     for (const run of page.workflow_runs) {
       if (
-        !Number.isSafeInteger(run?.workflow_id) ||
+        !Number.isSafeInteger(run?.id) ||
+        run.id <= 0 ||
+        !Number.isSafeInteger(run.workflow_id) ||
         run.workflow_id <= 0 ||
         typeof run.name !== "string" ||
         !run.name ||
-        !checkStatuses.has(run.status?.toUpperCase()) ||
+        typeof run.status !== "string" ||
+        !checkStatuses.has(run.status.toUpperCase()) ||
+        typeof run.html_url !== "string" ||
+        !run.html_url ||
+        !Number.isFinite(Date.parse(run.run_started_at ?? run.created_at)) ||
         (run.status === "completed" &&
-          (!checkConclusions.has(run.conclusion?.toUpperCase()) ||
-            !Number.isFinite(Date.parse(run.run_started_at))))
+          (typeof run.conclusion !== "string" ||
+            !checkConclusions.has(run.conclusion.toUpperCase())))
       )
         unreadable("a workflow run");
+      if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt <= 0)
+        unreadable(`the latest attempt number for workflow run ${run.id}`);
       runs.push(run);
     }
   }
@@ -336,6 +456,26 @@ export function workflowRuns(pages) {
   )
     unreadable("complete workflow runs");
   return runs;
+}
+
+export async function currentHeadCheckEvidence(connection, head) {
+  const path = `/repos/${connection.repository.path}/actions/runs`;
+  const rollup = await checkRollup(connection, head);
+  const runs = workflowRuns(
+    await pages(connection, `${path}?head_sha=${head}&per_page=100`),
+  );
+  const readAttemptJobs = async (run) => {
+    const endpoint = `${path}/${run.id}/attempts/${run.run_attempt}/jobs`;
+    try {
+      return await pages(connection, `${endpoint}?per_page=100`);
+    } catch (error) {
+      throw new PlatformError(
+        error.reason ?? "invalidResponse",
+        `Could not read GET ${endpoint}: ${error.message}`,
+      );
+    }
+  };
+  return { rollup, runs, readAttemptJobs };
 }
 
 export function reviewComments(pages) {
@@ -491,13 +631,8 @@ export async function unresolvedReviewerThreads(connection, number, reviewer) {
         throw new Error(
           "Could not read a configured-reviewer thread opener or resolution.",
         );
-      const author = comments[0].author;
-      // GraphQL omits the bot suffix that REST and reviewer declarations use,
-      // matching Postern's GraphQL account interpretation.
-      const login =
-        author.__typename === "Bot" && !author.login.endsWith("[bot]")
-          ? `${author.login}[bot]`
-          : author.login;
+      // Matches Postern's GraphQL account interpretation.
+      const login = restLogin(comments[0].author);
       if (
         login.toLowerCase() === reviewer.account.toLowerCase() &&
         !thread.isResolved

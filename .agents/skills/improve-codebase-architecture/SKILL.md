@@ -13,7 +13,7 @@ Surface architectural friction and propose **deepening opportunities**: refactor
 This command is _informed_ by the project's domain model and built on a shared design vocabulary:
 
 - Call the Skill tool with "codebase-design" for the architecture vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and its principles (the deletion test, "the interface is the test surface", "one adapter = hypothetical seam, two = real"). Use these terms exactly in every suggestion, and don't drift into "component," "service," "API," or "boundary."
-- The domain language in `GLOSSARY.md` gives names to good seams; ADRs in `docs/adr/` record decisions this command should not re-litigate.
+- The domain language in `GLOSSARY.md` gives names to good seams; relevant ADRs explain why the current design was chosen.
 
 ## Orchestrated launch
 
@@ -26,9 +26,9 @@ When launched by the orchestrating agent, explore, write the candidates in Markd
 **Scope before you scan: YAGNI.** Deepening a module pays off by making future changes to it easier, so put extra weight on the parts of the codebase that have recently changed. Decide *where* to look before you look:
 
 - If the user named a direction (a module, a subsystem, a pain point), take it, and skip the inference below.
-  **Ownership** is a named direction: use `codebase-design`'s **Ownership check**
-  section to explore misplaced values, configuration kinds and surprising
-  layout. Pass that section to the exploring sub-agent; it supplies the
+  **Ownership** is a named direction: use `codebase-design`'s [Ownership check](../codebase-design/OWNERSHIP.md)
+  to explore misplaced values, configuration kinds and surprising
+  layout. Pass that reference to the exploring sub-agent; it supplies the
   judgments and recording routes rather than a second rule set here.
 - Otherwise, walk back a good stretch of the commit history (`git log --oneline`) to find the codebase's hot spots, the files and areas that keep coming up, and let those paths pull your attention first. If the changes are scattered with no clear hot spot, widen the net.
 
@@ -63,7 +63,7 @@ End the report with a **Top recommendation** section: which candidate you'd tack
 
 **Use GLOSSARY.md vocabulary for the domain, and the `/codebase-design` vocabulary for the architecture.** If `GLOSSARY.md` defines "Order," talk about "the Order intake module," not "the FooBarHandler," and not "the Order service."
 
-**ADR conflicts**: if a candidate contradicts an existing ADR, only surface it when the friction is real enough to warrant revisiting the ADR. Mark it clearly in the card (e.g. a warning callout: _"contradicts ADR-0007, but worth reopening because…"_). Don't list every theoretical refactor an ADR forbids.
+**ADR conflicts**: surface a conflicting candidate only when observed friction warrants revisiting the choice. Cite the ADR in the card, explain which reasons still hold, and show where the friction changes the trade-off.
 
 See [HTML-REPORT.md](HTML-REPORT.md) for the full HTML scaffold, diagram patterns, and styling guidance.
 
@@ -87,8 +87,8 @@ Paths are relative to the repository root.
 - `GLOSSARY.md`: the domain language that names good seams. When it is
   missing, use the code's own names, and create it lazily when a deepened
   module needs a new term, as step 3 says.
-- The ADRs in `docs/adr/`: decisions not to re-litigate. When it is missing,
-  no recorded decision constrains the candidates.
+- The ADRs in `docs/adr/`: reasons for earlier design choices. If missing,
+  assess candidates from the observed friction.
 
 - The `codebase-design` skill: shared design vocabulary and the Ownership check
   direction. When it is missing, report the dependency before exploring.

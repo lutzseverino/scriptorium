@@ -129,17 +129,26 @@ export function assessUpdate(
   };
 }
 
-// Recompute proof against the actual platform head at each request/wait. No
-// caller-supplied boolean, host state or configuration can waive review.
-export function unchangedUpdate(proof, head, root = process.cwd()) {
-  if (proof === undefined) return null;
+// Bind the Git proof to the live PR destination and head on each observation.
+export function unchangedUpdate(proof, destination, root = process.cwd()) {
   const commits = proof.split(":");
   if (commits.length !== 3)
     throw new Error(
       "--updated-from needs <previous base>:<previous head>:<new base> (full SHAs).",
     );
   const [base, previous, next] = commits;
-  const result = assessUpdate(base, previous, next, 1, head, root);
+  if (
+    typeof destination?.base !== "string" ||
+    !sha.test(destination.base) ||
+    typeof destination.head !== "string" ||
+    !sha.test(destination.head)
+  )
+    throw new Error("Could not verify the current PR destination and head.");
+  if (next !== destination.base)
+    throw new Error(
+      "--updated-from new base does not match the current PR destination.",
+    );
+  const result = assessUpdate(base, previous, next, 1, destination.head, root);
   if (!result.nonOverlapping || !result.patchUnchanged)
     throw new Error(
       "Update is overlapping or its patch changed; repeat internal and external review without --updated-from.",

@@ -104,6 +104,8 @@
           "docs/adr/0014-give-each-run-a-private-git-directory.md",
           "docs/adr/0015-file-a-runs-findings-from-its-run-result.md",
           "docs/adr/0016-wait-on-pending-required-checks-in-the-handoff-gate.md",
+          "docs/adr/0017-consolidate-factory-pass-records.md",
+          "docs/adr/0018-read-repo-canons-v5-grant-verdict.md",
           "docs/adr/README.md",
           "docs/development/README.md",
           "docs/development/release.md",
@@ -158,6 +160,14 @@
       }
     },
     {
+      "id": "factory-sandbox-image-command",
+      "checks": [],
+      "fixes": [],
+      "kind": "file",
+      "target": "vendor/repo-canon/sandbox-image.mjs",
+      "exact": "vendor/repo-canon/sandbox-image.mjs"
+    },
+    {
       "id": "factory-sandbox-image-workflow",
       "check-locations": [
         "github"
@@ -170,7 +180,27 @@
     },
     {
       "id": "factory-workflow",
-      "checks": [],
+      "checks": [
+        {
+          "id": "factory-label-roles",
+          "run": {
+            "executable": "node",
+            "script": "operations/check-factory-label-roles.mjs",
+            "resources": [
+              "operations/lib/local-check.mjs",
+              "operations/lib/factory-label-roles.mjs"
+            ],
+            "arguments": []
+          },
+          "prerequisite": {
+            "version-arguments": [
+              "--version"
+            ],
+            "version": ">=24.0.0 <25.0.0 || >=26.0.0 <27.0.0"
+          },
+          "timeout-seconds": 30
+        }
+      ],
       "fixes": [],
       "kind": "repository",
       "guidance": "guidance/factory-workflow.md",
@@ -206,7 +236,9 @@
             "executable": "node",
             "script": "operations/check-required-checks.mjs",
             "resources": [
-              ".agents/skills/babysit/required-checks.mjs"
+              "operations/lib/local-check.mjs",
+              ".agents/skills/babysit/required-checks.mjs",
+              ".agents/skills/babysit/trusted-result-account.mjs"
             ],
             "arguments": []
           },
@@ -224,6 +256,7 @@
             "executable": "node",
             "script": "operations/check-pull-request-reviewer.mjs",
             "resources": [
+              "operations/lib/local-check.mjs",
               ".agents/skills/babysit/pull-request-reviewer.mjs"
             ],
             "arguments": []
@@ -242,6 +275,7 @@
             "executable": "node",
             "script": "operations/check-factory-review-policy.mjs",
             "resources": [
+              "operations/lib/local-check.mjs",
               ".agents/skills/babysit/review-policy.mjs"
             ],
             "arguments": []
@@ -500,6 +534,18 @@
       "exact": "vendor/parse5/README.md"
     },
     {
+      "id": "planning",
+      "checks": [],
+      "fixes": [],
+      "kind": "repository",
+      "guidance": "guidance/planning.md",
+      "rules": "rules/planning.md",
+      "targets": {
+        "paths": [],
+        "directories": []
+      }
+    },
+    {
       "id": "postern-bundle",
       "checks": [],
       "fixes": [],
@@ -741,6 +787,14 @@
       "kind": "skill",
       "name": "prototype",
       "source": ".agents/skills/prototype"
+    },
+    {
+      "id": "skill-release",
+      "checks": [],
+      "fixes": [],
+      "kind": "skill",
+      "name": "release",
+      "source": ".agents/skills/release"
     },
     {
       "id": "skill-research",

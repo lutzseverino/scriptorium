@@ -1,4 +1,8 @@
-import { marked } from "../../../vendor/marked/marked.esm.js";
+import { runtimeModule } from "./runtime-module.mjs";
+const { marked } =
+  /** @type {typeof import("../../../vendor/marked/marked.esm.js")} */ (
+    await import(runtimeModule("vendor/marked/marked.esm.js"))
+  );
 
 // The comment rules' Reviews section defines this review. The wait prints its
 // template; merge accepts only a completed review of the current head.
@@ -321,7 +325,7 @@ function readRecord(lines, tables) {
 
 // A review in either shape, or null when it is neither. A visible footer line
 // makes it the lead-line record; otherwise it is read as the five-line record.
-function readReview(body) {
+export function readReview(body) {
   if (typeof body !== "string") return null;
   const context = { elements: [], tables: [] };
   const lines = visibleLines(marked.lexer(body), false, context);

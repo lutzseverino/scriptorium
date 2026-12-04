@@ -3,7 +3,12 @@ name: repo-canon
 description: Repository documentation, contribution, agent workflow, and GitHub
   validation standards
 requires:
-  repo-standards: ">=11.0.0"
+  repo-standards: ">=12.0.0"
+adopter-action: Record execution-lane policy before resuming execution handoffs,
+  verify source-reader visibility for cross-repository readiness, audit
+  superseded ADR links, and update gate-wait queries where applicable.
+update-command: npm exec --yes --package @lutzseverino/repo-standards@12.0.0 --
+  repo-standards-update
 defaults:
   declarations: {}
 profiles:
@@ -122,6 +127,12 @@ profiles:
             - .factory/Dockerfile
             - .factory/config.json
           directories: []
+      factory-sandbox-image-command:
+        checks: []
+        fixes: []
+        kind: file
+        target: vendor/repo-canon/sandbox-image.mjs
+        exact: vendor/repo-canon/sandbox-image.mjs
       factory-sandbox-image-workflow:
         check-locations:
           - github
@@ -131,7 +142,20 @@ profiles:
         target: .github/workflows/sandbox-image.yml
         exact: .github/workflows/sandbox-image.yml
       factory-workflow:
-        checks: []
+        checks:
+          - id: factory-label-roles
+            run:
+              executable: node
+              script: operations/check-factory-label-roles.mjs
+              resources:
+                - operations/lib/local-check.mjs
+                - operations/lib/factory-label-roles.mjs
+              arguments: []
+            prerequisite:
+              version-arguments:
+                - --version
+              version: ">=24.0.0 <25.0.0 || >=26.0.0 <27.0.0"
+            timeout-seconds: 30
         fixes: []
         kind: repository
         guidance: guidance/factory-workflow.md
@@ -157,7 +181,9 @@ profiles:
               executable: node
               script: operations/check-required-checks.mjs
               resources:
+                - operations/lib/local-check.mjs
                 - .agents/skills/babysit/required-checks.mjs
+                - .agents/skills/babysit/trusted-result-account.mjs
               arguments: []
             prerequisite:
               version-arguments:
@@ -169,6 +195,7 @@ profiles:
               executable: node
               script: operations/check-pull-request-reviewer.mjs
               resources:
+                - operations/lib/local-check.mjs
                 - .agents/skills/babysit/pull-request-reviewer.mjs
               arguments: []
             prerequisite:
@@ -181,6 +208,7 @@ profiles:
               executable: node
               script: operations/check-factory-review-policy.mjs
               resources:
+                - operations/lib/local-check.mjs
                 - .agents/skills/babysit/review-policy.mjs
               arguments: []
             prerequisite:
@@ -368,6 +396,13 @@ profiles:
         kind: file
         target: vendor/parse5/README.md
         exact: vendor/parse5/README.md
+      planning:
+        checks: []
+        fixes: []
+        kind: repository
+        guidance: guidance/planning.md
+        rules: rules/planning.md
+        discovery: discovery/planning.md
       postern-bundle:
         checks: []
         fixes: []
@@ -547,6 +582,12 @@ profiles:
         kind: skill
         name: prototype
         source: .agents/skills/prototype
+      skill-release:
+        checks: []
+        fixes: []
+        kind: skill
+        name: release
+        source: .agents/skills/release
       skill-research:
         checks: []
         fixes: []

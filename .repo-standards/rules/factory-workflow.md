@@ -2,7 +2,7 @@
 
 These rules apply to all work in a repository a factory serves, including
 tracker work that changes no file. The contribution guide holds the general
-implementation contract, readiness, owner-question, credential and pull request
+implementation contract, credential and pull request
 requirements, and the `comments` rules hold what agents and the factory post on
 issues and pull requests. The `factory` skill holds the method for handing work
 to the factory, interpreting holds, delivering skipped work, and pausing or
@@ -16,20 +16,20 @@ uncovered stages are factory gaps.
 | Stage                      | Configured factory coverage                                                                                                                                                                                                                                       | Hand skill                                                                            | Input                                                                 |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | Intake                     | An owner's idea enters through conversation with the orchestrating agent, then a grill unless the owner approves a shorter path. No run kind covers ideas. Filed requests enter through triage; its run covers them where enabled, within Triage run's limits.    | `triage` for filed requests; ideas stay conversation, with no launch                  | The filed issue                                                       |
-| Grill                      | No run kind conducts the owner grill. Triage can gather facts and prepare questions; the owner answers under the contribution guide.                                                                                                                              | `grill-with-docs`                                                                     | The request's issue; owner-facing, started by the orchestrating agent |
-| Specification              | No run kind publishes the grill's specification; the contribution guide governs publication.                                                                                                                                                                      | `to-spec`                                                                             | The grill's decision record                                           |
+| Grill                      | No run kind conducts the owner grill. Triage can gather facts and prepare questions; the decision maker answers under the planning rules.                                                                                                                         | `grill-with-docs`                                                                     | The request's issue; owner-facing, started by the orchestrating agent |
+| Specification              | No run kind publishes the grill's specification; the planning rules govern publication.                                                                                                                                                                           | `to-spec`                                                                             | The grill's decision record                                           |
 | Tickets                    | No run kind publishes the ticket split; retain native parent and blocking links.                                                                                                                                                                                  | `to-tickets`                                                                          | The specification issue                                               |
 | Brief review and readiness | Triage accepts its own brief or a direct contract it reviewed and did not write under Triage run's exception. Other direct contracts need independent authorized acceptance of exact revisions. Plan approval remains the owner's gate; Parent readiness applies. | `triage` in accept mode                                                               | The contract's issue                                                  |
 | Implement                  | Implement takes an eligible ready ticket through code and checks to a draft PR. Readiness never bypasses blockers.                                                                                                                                                | `implement`                                                                           | The ticket issue                                                      |
 | Review                     | Configured review independently reviews the implemented draft and handles findings under Run kinds.                                                                                                                                                               | `review`                                                                              | The pull request                                                      |
 | Merge                      | Configured review delivers through merge; otherwise implement follows Run kinds' delivery route. Skipped work retains separate merge ownership.                                                                                                                   | `babysit`                                                                             | The pull request                                                      |
-| Release                    | No configured run kind supplies release; follow the repository's existing rules.                                                                                                                                                                                  | None yet (gap)                                                                        | The release's planning issue                                          |
+| Release                    | No configured run kind supplies release; follow the repository's existing rules.                                                                                                                                                                                  | `release`                                                                             | The release's planning issue                                          |
 | Live acceptance            | No run kind supplies live access. In the contribution guide's split case, the separately blocked live-acceptance ticket closes only on recorded live evidence, as Skipped work says.                                                                              | `implement`, under a time-bounded grant                                               | The live-acceptance issue                                             |
 | Close                      | Issue closure follows the contract and Issue closure below. A merged source PR never closes its live-acceptance ticket. No run kind supplies plan closure.                                                                                                        | `improve-codebase-architecture` for architecture Close reviews; `retro` for the retro | The plan row; owner-facing                                            |
 
 Owner grills, plan approval, independent contract acceptance outside Triage
 run's direct-contract exception, and live access retain their existing gates.
-The contribution guide owns publication authority and amendment rules.
+The planning rules own decision rights, publication, acceptance and amendments.
 Consumers reference this definition.
 
 ## Run kinds
@@ -91,8 +91,10 @@ access is unchanged.
 ## Contract publication mode
 
 Before publishing triage, the host verifies the repository's mode and cutoff.
-Preparation retains legacy comment publication and v1 authorization. An explicit
-per-repository cutoff activates body publication, v2 decisions and rejection of
+Preparation retains legacy comment publication and v1 authorization. Follow
+the GitHub rules' Agent Brief section for content-selected precedence and their
+Labels and Readiness roles sections for classification-only categories and
+authenticated source-change approval invalidation. An explicit per-repository cutoff activates body publication, v2 decisions and rejection of
 new comment contracts together, after a bridge reader/poster is installed.
 Freeze new/revised publication during complete inventory and its final re-read;
 include held and skip-routed issues. Unknown mode or proof holds publication.
@@ -114,9 +116,10 @@ live-acceptance ticket, never to source closure.
 
 A parent (a specification or any issue with sub-issues) never runs; its
 readiness releases its tickets, which each also need their own readiness.
-Parenthood grants no Agent Brief exemption: a non-specification parent with a
-`type:` label needs its own complete Agent Brief and revision-bound
-readiness under the contribution guide and issue-contract validator.
+Parenthood grants no contract exemption: each parent needs its own complete
+content-selected contract and revision-bound readiness under the planning rules
+and issue-contract validator. Category labels neither create an Agent Brief
+requirement nor exempt a parent from one.
 
 With complete sub-issue link actor history, later links preserve the parent's
 readiness only when every addition at or after readiness was made by a person
@@ -132,6 +135,69 @@ appears in the parent's timeline. Readiness recorded in the same second as that
 link holds the tickets. A platform reporting no link times skips the link
 check; contract-review and authorization gates still apply.
 
+## Canon label roles
+
+The factory profile installs this policy in
+`.repo-standards/rules/factory-workflow.md`. These are Repo Canon's defaults
+where each role applies:
+
+| Role            | Default                | Applicability                                                                                                                                                       |
+| --------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Repository hold | `factory:hold`         | Open issues and PRs. The merging PR is exempt from its own hold.                                                                                                    |
+| Release hold    | `factory:release-hold` | Open PRs. The merging PR is exempt from its own hold.                                                                                                               |
+| Model companion | `model:`               | Readiness for implementation work in destinations with installed factory rules where the serving factory uses `state:ready`. Parents and specifications are exempt. |
+
+Standard mappings require no repository declaration. For custom mappings or a
+disabled role, the repository may supply `.github/factory-label-roles.json`.
+
+```json
+{
+  "version": 1,
+  "repositoryHold": "ops:hold",
+  "releaseHold": false,
+  "modelLabelPrefix": "llm:"
+}
+```
+
+The object requires `version: 1` and accepts only the three optional role
+fields shown. Each field takes a nonempty, trimmed string or `false`.
+Omission uses the default where applicability has been established.
+`false` disables only its role. An already inapplicable model role stays
+inapplicable. The `factory-label-roles` check validates
+the optional declaration during adoption and standalone checks. A supplied
+malformed or unreadable declaration fails validation.
+
+### Delivery during the transition
+
+The R1 bridge carries this policy, its declaration check and a detector for
+`.scriptorium/config.json` at a pinned destination revision. The detector
+reads tree metadata only and distinguishes verified absence from a failed,
+incomplete or malformed observation. R1 leaves it disconnected from
+delivery. Merge still reads its holds from `.scriptorium/config.json` as
+Repository and release holds describes. The readiness command still
+checks for installed factory rules and uses the ready label and model prefix
+from that configuration.
+
+The switch comes after Repo Canon adopts R1. The switched commands use
+effective policy from the installed factory rules at the pinned destination
+default revision, plus the valid repository declaration there when supplied.
+Verify agreement with the serving factory. Installed rules without this
+policy, a source merge, a release version or a candidate adoption alone
+cannot establish the effective policy.
+[Repo Canon #1333](https://github.com/lutzseverino/repo-canon/issues/1333)
+
+For switched merge, a destination with legacy input but without installed
+factory rules needs separately established, trusted Canon hold policy that
+agrees with the serving factory. Until then, merge refuses and names the
+bridge adoption. In that case the model role remains inapplicable because
+the factory rules are absent. When the rules are installed but lack this
+policy, the switched merge and readiness commands refuse. A verified plain
+destination has no applicable Canon factory policy, installed factory rules
+or legacy factory input. Failed observations never establish plain status.
+Both commands retain their existing contract, review, authorization and
+delivery gates. Retire the detector only when supported destinations have
+migrated or equivalent trusted applicability evidence replaces it.
+
 ## Model selection
 
 The factory runs each ready ticket on its own. Whoever applies `state:ready`
@@ -146,6 +212,12 @@ fit, choose the one the host declares narrower than another fitting model,
 otherwise the cheaper one. The host owns the fit, narrower-model and cost
 information; Repo Canon supplies no model ranking or task-difficulty ladder.
 The one-line model reason identifies the actual guidance used.
+
+A model without guidance is never chosen by judgment: it runs only when the
+owner explicitly names it for a launch or as a configured default. When guidance
+leaves the choice open, use the configured host default (`models.default`), even
+if unguided, and say in the one-line model reason that guidance did not settle
+the choice.
 
 For model resolution, fallback and provider diversity, follow
 [Scriptorium's model selection documentation](https://github.com/lutzseverino/scriptorium/blob/scriptorium-v4.3.0/docs/usage/host.md#model-selection).
@@ -176,21 +248,23 @@ workbench or decision inbox. It only reads: no posts, labels, pushes or fixes.
 Its result asks the factory to post its brief, question or cited carrier and
 apply its chosen labels, never a `gate:` label.
 
-It applies the contribution guide's inference test with sources recorded only
+It applies the planning rules' inference test with sources recorded only
 in the repository: its ADRs, its glossary, and linked issues and their
 decisions, each cited with its date. The brief's triage notes list every
-inferred answer for the owner to veto, in place of the orchestrating agent's
+inferred answer for veto, in place of the orchestrating agent's
 report. Every other intent question, and any it is unsure of, moves the issue
 to `state:grill` with the facts gathered and the open questions. A fact only
 an outside reporter holds moves it to `state:reporter`, and one only the owner
 holds to `state:owner`, each with its question. A disposition no record
-settles is the owner's. When the records settle it, the run asks for
+settles takes the planning rules' Decision rights route. When the records settle it, the run asks for
 `state:carried`, citing the carrier: the change on the default branch, the
 duplicate, the ticket whose pull request closes it, or a past rejection the
 request adds nothing to. A request that brings a new argument against a
 rejection stays `state:owner`. For an intake request,
-a bug report, feature request or triaged request, every outcome carries the
-issue's one `type:` label. A directly authored specification or implementation
+a bug report, feature request or triaged request, the result reports its
+classification through `type:` metadata. Missing, multiple or mismatched labels
+never hold its notice, validation or readiness; the host need not repair them
+to publish a valid contract. A directly authored specification or implementation
 ticket needs no category label under the contribution guide's Implementation
 contracts rule, so a run on one asks for no `type:` label in any outcome.
 
@@ -200,9 +274,9 @@ needs: one `model:` label it chooses under Model selection, any
 `factory:skip` that Skipped work requires, and a `priority:` label as the
 GitHub rules' Labels section says.
 
-A directly authored specification or implementation ticket, an issue-body
-contract with no category label, gets no Agent Brief. The run reviews the
-revision the validator's current notice names, as `triage`'s accept mode
+A directly authored specification or implementation ticket, recognized from
+its body content regardless of category labels, gets no Agent Brief. The run
+reviews the revision the validator's current notice names, as `triage`'s accept mode
 reviews a direct contract. A body that holds and that this run did not write
 is accepted at that exact `sha256:` revision, as the GitHub rules' Readiness
 roles exception allows: the result asks the host for acceptance with
@@ -211,8 +285,9 @@ findings. A run that wrote the issue refuses acceptance and stops in
 `state:owner`, naming `state:triage` for an independent run to review it.
 A body that needs correction stops in `state:owner`, naming
 the correction a separate writer makes before the issue returns to
-`state:triage`, as the contribution guide's Owner questions section says. An
-open intent question stops in `state:grill`. Without a notice naming the
+`state:triage`, as the planning rules' Owner questions section says. An
+open intent question stops in `state:grill` for the decision maker selected by
+the planning rules' Decision rights. Without a notice naming the
 revision, the run stops in `state:owner` and says the notice is missing.
 
 ## Gates
@@ -224,14 +299,23 @@ triage never sets one. A contract that designates owner review under the
 `github-repository-configuration` rules' Designated owner review section gets
 `gate:owner-review` with its readiness. A taste call in copy, UI or look is
 the owner's intent, which a grill settles before the work under the
-contribution guide's Triage section, never a gate.
+planning rules' Triage section, never a gate.
 
 A `gate:` label on a pull request or its issue stops its review at
 ready-to-merge: the pull request is ready for review with its current head
-reviewed and its checks passed, its issue waits in `state:owner`, and nothing
-merges it until the owner removes the gate. Clearing a gate resumes
-automation: a later review merges the pull request without reviewing an
-unchanged head again. No merge is manual; an agent always merges.
+reviewed and its checks passed. The existing gate label carries this wait;
+a gate-only stop applies no workflow stop label to the PR or its issue.
+The action comment names each applicable gate and the PR or issue carrying it.
+Nothing merges until the owner clears all applicable gates, including those
+on closing issues. Clearance permits automation to resume on the same PR
+without reapplying readiness or reviewing an unchanged head whose review
+already holds. Required checks, current-head owner approval and merge ownership
+still apply. No merge is manual; an agent always merges.
+
+A genuine owner question before or during a gate wait keeps its separate
+workflow stop under Questions and stops. Gate clearance neither clears that
+stop nor answers the question. Owner-wait views include open gates on ready
+PRs and their issues alongside question stops.
 
 Skipped work whose live steps need host access stays gated on the
 maintainer's grant, as Skipped work says.
@@ -260,7 +344,7 @@ nobody removes it by hand. After fixing a failure's cause, remove
 Skip and hold labels follow Skipped work and Repository and release holds.
 
 `state:owner` is for an answer, an account, a credential or a grant only the
-owner has, and for work an owner gate stopped.
+owner has. Gate-only waits use Gates instead.
 
 `state:carried` means another record or ticket carries the request's fate, and
 the factory leaves it; it mentions nobody. The orchestrating agent closes a
@@ -294,14 +378,20 @@ and owns the merge under the contribution guide and applicable review rules.
 Apply the `github-repository-configuration` rules' Designated owner review gate
 for designation, provenance and current-head approval. The skip marker alone
 requires no owner review. While a designated PR waits for that approval, its
-issue keeps `factory:skip` in `state:owner` and the PR stays open; once the
-approval of its current head is verified and recorded, the issue returns to
-`state:ready` and the orchestrating agent resumes `babysit` on the same PR.
-Any head change returns it to `state:owner` until renewed approval.
+issue keeps `factory:skip` and the PR stays open. If a live `gate:` label
+holds delivery, use Gates and preserve the issue's existing workflow state.
+Without a live gate, missing approval takes the planning rules' owner-question
+handoff in `state:owner`, including a designation recorded only in the handoff
+or renewed approval after a head change. No agent adds a gate to avoid that
+question route. Once current-head approval is verified and recorded, all
+applicable gates are cleared and any question stop is answered under Questions
+and stops, the orchestrating agent resumes `babysit` on the same PR.
+Every head change requires renewed current-head approval, taking the live-gate
+or question route on the new head.
 
 An owner question on skipped work keeps `factory:skip` and the question's
 workflow state while unanswered, and the worker or merging agent stops under
-the contribution guide's owner-question handoff. Once the issue is back in
+the planning rules' owner-question handoff. Once the issue is back in
 `state:ready`, as Questions and stops says, the orchestrating agent resumes or
 relaunches the worker, or continues the same open PR from its handoff. This is
 not a factory retry and needs no factory pickup.
@@ -332,10 +422,10 @@ immediately before every merge write, including mid-run release openings,
 orchestrator recovery and handed-off worker PRs. The labelled PR is exempt
 from its own hold; merges outside babysit are unaffected by its check.
 
-Babysit reads the hold configuration from the destination default branch at
-the same pinned revision as trusted review configuration; proposed PR changes
-cannot remove their own hold. Missing configuration or an absent label key
-adds no corresponding hold; unreadable or invalid configuration permits no
+Through R1, babysit reads the hold configuration from the destination default
+branch at the same pinned revision as trusted review configuration. Proposed
+PR changes cannot remove their own hold. A missing configuration or label key
+adds no corresponding hold. Unreadable or invalid configuration permits no
 merge. The check accepts configuration versions 1, 2 and 3.
 
 ## External review of factory pull requests
@@ -358,7 +448,7 @@ supplied-credential restrictions still apply.
 ## Questions and stops
 
 When an agent needs an answer only the owner can give, it follows the
-contribution guide's owner-question handoff and moves the issue's workflow
+planning rules' owner-question handoff and moves the issue's workflow
 state to whoever must answer: `state:owner` for the owner's answer,
 `state:grill` for the owner's intent, or `state:reporter` for a fact only its
 outside reporter holds. A factory run asks for that state in its run result.
@@ -373,7 +463,7 @@ state that answers it, one of these:
   is open or closed unmerged; the factory never opens a replacement. An answer
   that changes the implementation contract first needs the edited revision's
   validator notice, independent review and renewed readiness under the
-  contribution guide; an unchanged contract needs none. Skipped work resumes
+  planning rules; an unchanged contract needs none. Skipped work resumes
   as Skipped work says.
 - `state:triage` starts triage again.
 - `state:carried` holds the request, as State labels says.

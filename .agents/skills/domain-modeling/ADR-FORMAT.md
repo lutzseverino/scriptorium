@@ -18,7 +18,6 @@ That's it. An ADR can be a single paragraph. The value is in recording *that* a 
 
 Only include these when they add genuine value. Most ADRs won't need them.
 
-- **Status** frontmatter (`proposed | accepted | deprecated | superseded by ADR-NNNN`): useful when decisions are revisited
 - **Considered Options**: only when the rejected alternatives are worth remembering
 - **Consequences**: only when non-obvious downstream effects need to be called out
 
@@ -30,9 +29,17 @@ Scan `docs/adr/` for the highest existing number and increment by one.
 
 When the repo indexes its documentation directories with a `README.md`, keep `docs/adr/README.md` as the ADR index, creating it with the directory, and add each new ADR to it in the index's own format: a link titled with the ADR's title and a short description.
 
-## Superseding
+## Amendments and replacements
 
-Keep every ADR. When a new decision replaces an earlier one, mark the earlier ADR superseded, naming and linking the ADR that supersedes it, and update its index entry to say so; the earlier ADR is never deleted.
+Follow the installed documentation rule named in the skill's Reads. For a
+cited ADR that has been fully replaced, a compact pointer can look like this:
+
+```md
+# {Original title}
+
+Replaced by [ADR NNNN](NNNN-current-decision.md).
+[Last full revision and rationale](https://github.com/owner/repo/blob/<full-commit-sha>/docs/adr/NNNN-original.md).
+```
 
 ## When to offer an ADR
 

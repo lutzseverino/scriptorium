@@ -9,7 +9,7 @@ setup seeds.
 - [Triage labels](triage-labels.md): the label strings and meanings for the
   five canonical triage roles.
 - [Domain docs](domain.md): reading the glossary and ADRs, the single- and
-  multi-context layouts, and flagging ADR conflicts.
+  multi-context layouts, and revisiting recorded choices.
 
 When present, `project.md` records project-specific constraints that supplement
 the shared guidance. Keep development commands in `docs/development/README.md`

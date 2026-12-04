@@ -433,7 +433,19 @@ export function markdownTokenSpans(markdown, tokens) {
   const source = markdown.replace(/\r\n?/g, "\n");
   let cursor = 0;
   return (tokens ?? marked.lexer(source)).map((token) => {
-    const index = source.indexOf(token.raw, cursor);
+    let index = source.indexOf(token.raw, cursor);
+    if (index === -1 && token.type === "list" && token.raw.endsWith("\n")) {
+      // Marked can fold a single trailing space or tab into a list's raw
+      // text as a newline. Match the entire list against the source suffix.
+      const start = source.length - token.raw.length;
+      if (
+        start >= cursor &&
+        /[ \t]$/.test(source) &&
+        source.startsWith(token.raw.slice(0, -1), start)
+      ) {
+        index = start;
+      }
+    }
     if (index === -1)
       throw new Error(
         `Could not locate parsed Markdown token after offset ${cursor}.`,

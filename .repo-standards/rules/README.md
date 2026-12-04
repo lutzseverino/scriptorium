@@ -1,6 +1,6 @@
 # Installed rules
 
-These rules come from https://github.com/lutzseverino/repo-canon v0.31.0, profile factory.
+These rules come from https://github.com/lutzseverino/repo-canon v0.34.0, profile factory.
 Repo Standards installs and verifies them; adopt again to change them.
 Run `repo-standards rules <path>` to print the rules that cover a path.
 
@@ -24,6 +24,8 @@ Run `repo-standards rules <path>` to print the rules that cover a path.
   - `docs/adr/0014-give-each-run-a-private-git-directory.md`
   - `docs/adr/0015-file-a-runs-findings-from-its-run-result.md`
   - `docs/adr/0016-wait-on-pending-required-checks-in-the-handoff-gate.md`
+  - `docs/adr/0017-consolidate-factory-pass-records.md`
+  - `docs/adr/0018-read-repo-canons-v5-grant-verdict.md`
   - `docs/adr/README.md`
   - `docs/development/README.md`
   - `docs/development/release.md`
@@ -41,6 +43,7 @@ Run `repo-standards rules <path>` to print the rules that cover a path.
 - [`git-attributes`](git-attributes.md) covers:
   - `.gitattributes`
 - [`github-repository-configuration`](github-repository-configuration.md) covers the whole repository.
+- [`planning`](planning.md) covers the whole repository.
 - [`project-agent-guidance`](project-agent-guidance.md) covers:
   - `docs/agents/project.md`
 - [`project-readmes`](project-readmes.md) covers the whole repository.

@@ -1,0 +1,15 @@
+{
+  "vendor/postern/postern.mjs": "5203c7e825a065c33aaa02ea4b6dbe776704ccd55b220aee75eb82427a8b83d5",
+  "vendor/marked/marked.esm.js": "2e70fea3ee49f98ab67ee395e5af51cc6bee4fafed15910da9ccb7f650df8014",
+  "vendor/parse5/parse5.esm.js": "bdf861eb0bce411afe5fcc312c770c3fe18dac9b5296771d40217d52a6ae7a93",
+  "vendor/repo-canon/validate-issue-contract.mjs": "9b2ca625e3eae5aedd5ec5f8d8cfaef05d1301be8a5f84c88810b9573a24d063",
+  "operations/lib/canonical-labels.mjs": "5cbff3cc62b3276823d787d269a4eaf5e9649920f54bb6d73dfffcc713b5147d",
+  "operations/lib/rendered-markdown.mjs": "e2293bc0757571ce74767abff2d2274fac67beac199ff32bef0842e58b8ffbd3",
+  "scripts/issue-contract-sources.mjs": "75edba9b1ac66854ddd7775694c7f604c71dd90efa7e15838e6cb986015703ae",
+  "scripts/issue-contract-store.mjs": "c10b8f9ca2464b0bb9b7671fb9664a9e2f12499aa1347bd2acff3c3f7601c37c",
+  ".agents/skills/babysit/runtime/module-digests.json": "ba5cbbf8c3e395fe4b3a6756e4fe83abba6338af16b7931d0c56d400aef367f4",
+  ".agents/skills/babysit/platform.mjs": "d73a22496182f45feb8e72b86fd5ace32bdb3c124ad78e3403358926b202481f",
+  ".agents/skills/babysit/review-outcome.mjs": "e6c8895b261ce779ab0e3cceb439d7fe289561e00ce5dd9000b2d23ecd71b845",
+  ".agents/skills/babysit/owner-gates.mjs": "2d0beceaf2c1a39c52f9dc046240483a2383941fac0e14ec528d9e9d52f344e1",
+  ".agents/skills/babysit/runtime-module.mjs": "0592ebc0a71ec14e31e94a8d77ac9a19725ba37ae6ca967a8a7d593c32304b81"
+}

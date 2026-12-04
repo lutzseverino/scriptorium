@@ -1,8 +1,10 @@
 format: repo-standards/v2
 name: repo-canon
 description: Repository documentation, contribution, agent workflow, and GitHub validation standards
+update-command: npm exec --yes --package @lutzseverino/repo-standards@12.0.0 -- repo-standards-update
+adopter-action: Record execution-lane policy before resuming execution handoffs, verify source-reader visibility for cross-repository readiness, audit superseded ADR links, and update gate-wait queries where applicable.
 requires:
-  repo-standards: ">=11.0.0"
+  repo-standards: ">=12.0.0"
 
 defaults:
   declarations:
@@ -26,6 +28,12 @@ defaults:
       rules: rules/comments.md
       guidance: guidance/comments.md
       discovery: discovery/comments.md
+
+    planning:
+      kind: repository
+      rules: rules/planning.md
+      guidance: guidance/planning.md
+      discovery: discovery/planning.md
 
     contribution-guidance:
       kind: file
@@ -99,7 +107,9 @@ defaults:
             executable: node
             script: operations/check-required-checks.mjs
             resources:
+              - operations/lib/local-check.mjs
               - .agents/skills/babysit/required-checks.mjs
+              - .agents/skills/babysit/trusted-result-account.mjs
             arguments: []
           prerequisite:
             version-arguments: ["--version"]
@@ -110,6 +120,7 @@ defaults:
             executable: node
             script: operations/check-pull-request-reviewer.mjs
             resources:
+              - operations/lib/local-check.mjs
               - .agents/skills/babysit/pull-request-reviewer.mjs
             arguments: []
           prerequisite:
@@ -121,6 +132,7 @@ defaults:
             executable: node
             script: operations/check-factory-review-policy.mjs
             resources:
+              - operations/lib/local-check.mjs
               - .agents/skills/babysit/review-policy.mjs
             arguments: []
           prerequisite:
@@ -453,6 +465,11 @@ defaults:
       name: prototype
       source: .agents/skills/prototype
 
+    skill-release:
+      kind: skill
+      name: release
+      source: .agents/skills/release
+
     skill-research:
       kind: skill
       name: research
@@ -640,6 +657,19 @@ profiles:
         rules: rules/factory-workflow.md
         guidance: guidance/factory-workflow.md
         discovery: discovery/factory-workflow.md
+        checks:
+          - id: factory-label-roles
+            run:
+              executable: node
+              script: operations/check-factory-label-roles.mjs
+              resources:
+                - operations/lib/local-check.mjs
+                - operations/lib/factory-label-roles.mjs
+              arguments: []
+            prerequisite:
+              version-arguments: ["--version"]
+              version: ">=24.0.0 <25.0.0 || >=26.0.0 <27.0.0"
+            timeout-seconds: 30
 
       factory-sandbox-image:
         kind: repository
@@ -649,6 +679,11 @@ profiles:
           directories: []
         rules: rules/factory-sandbox-image.md
         guidance: guidance/factory-sandbox-image.md
+
+      factory-sandbox-image-command:
+        kind: file
+        target: vendor/repo-canon/sandbox-image.mjs
+        exact: vendor/repo-canon/sandbox-image.mjs
 
       factory-sandbox-image-workflow:
         kind: file
@@ -679,6 +714,7 @@ profiles:
       agent-guidance: { exclude: true }
       bug-report-template: { exclude: true }
       comments: { exclude: true }
+      planning: { exclude: true }
       contribution-guidance: { exclude: true }
       documentation: { exclude: true }
       domain-configuration: { exclude: true }

@@ -9,6 +9,9 @@ Reference for writing any document an agent consumes: a skill, an `AGENTS.md` / 
 
 When the document you're writing is a skill, read [`SKILL-MECHANICS.md`](SKILL-MECHANICS.md) for frontmatter, invocation choice, and router skills.
 
+For issue-facing hand records, use [Posting](POSTING.md) with the target
+repository's installed comment policy.
+
 ## Context pointers
 
 A **context pointer** is a reference held in the agent's context that names some out-of-context material and encodes the condition for reaching it. A skill's description is one; a line in `AGENTS.md` naming a doc is the same object. The pointer's _wording_, not its target, decides when the agent reaches the material, and how reliably. A must-have target behind a weakly worded pointer is a variance bug: sharpen the wording first, and inline the material only if sharpening fails.
@@ -77,6 +80,7 @@ You win twice: fewer tokens, and a sharper hook for the agent to hang its thinki
 
 ## Pruning
 
+- Describe a bundled script only through its command, exit codes and the agent's next step. Keep its implementation in the script and policy in its rule home. Ship the runtime a standalone installation needs. When commands cannot start, stop and report the startup error and remedy; this replaces a by-hand fallback.
 - Keep each meaning in a **single source of truth**: one authoritative place, so changing the behaviour is a one-place edit. **Duplication** (the same meaning in more than one place) costs maintenance and tokens, and inflates a meaning's prominence on the ladder past its real rank. (The accidental inverse of a leading word, which repeats a token on purpose, never the meaning.)
 - Put each meaning in the home the repository gives it. A requirement lives in the rules or contribution guide that hold it; a skill states the method and points at them. Where the repository installs `AGENTS.md` as shared content, put repository-specific agent constraints in the file it names for them, such as `docs/agents/project.md`.
 - The **environment** is a source of truth too (`package.json` scripts, config files, the directory layout, `--help` output), and a document that restates it is a **cache**: a copy of a lookup, earning its load only when the lookup is expensive. Cache what the agent cannot find by looking: the unwritten convention, the reason behind a choice, the gotcha no config confesses. Leave the one-file, one-command lookups to the environment, where they cannot go stale.
@@ -84,6 +88,13 @@ You win twice: fewer tokens, and a sharper hook for the agent to hang its thinki
 - Hunt **no-ops** sentence by sentence: an instruction the model already obeys by default pays load to say nothing. The test (does it change behaviour versus the default?) is model-relative, not reader-relative: two people disagreeing about a no-op disagree about the default, and settle it by running the document, not by debate. When a sentence fails, delete the whole sentence rather than trim words from it. The test also grades leading words: a word too weak to beat the default (_be thorough_ when the agent is already thorough-ish) is a no-op, and the fix is a stronger word (_relentless_), not a different technique.
 
 ## Reads
+
+- `vendor/repo-canon/validate-issue-contract.mjs` at supported reader revisions,
+  and supplied `<before>.json` / `<after>.json` contract snapshots: optional
+  embedded-example verification in `POSTING-CHECK.md`. If a reader or complete
+  authenticated snapshot is missing or unavailable, use evidence links instead of examples.
+- `.repo-standards/rules/comments.md`: posting policy. If missing, preserve
+  the repository's existing publication and disclosure requirements.
 
 Paths are relative to the repository root.
 

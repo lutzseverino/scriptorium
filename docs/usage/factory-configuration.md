@@ -250,10 +250,13 @@ checks:
   mentions nobody and posts no action comment. The issue is excluded as "carried by another record or
   ticket" and is never claimed. Removing the carried label starts nothing; a
   new trusted trigger is needed.
-- **A gate**: with a gate label on the issue or its PR, review stops at
-  ready-to-merge and moves the issue to the owner state. Once no gate label
-  remains on either, the factory claims the issue again and restarts review to
-  merge, without waiting for the ready state. An unreadable gate read keeps it
+- **A gate**: Repo Canon v0.34.0 uses the gate label on the PR or a closing
+  issue to hold delivery at ready-to-merge. An owner question has its own
+  workflow state. Scriptorium's existing automatic continuation uses the
+  legacy stop-state record. For a gate-only wait, clear every applicable gate
+  and resume review through the repository's delivery rules on the same PR.
+  [Scriptorium #334](https://github.com/lutzseverino/scriptorium/issues/334)
+  tracks stopped review continuation. An unreadable gate keeps delivery
   waiting.
 
 Version 3 has no needs-input label: state labels name who must act, or that
