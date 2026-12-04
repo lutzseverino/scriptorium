@@ -5,6 +5,13 @@
 // are served from the same state.
 export const worldRepository = "acme/widgets";
 
+type SourceEdit = {
+  id: string;
+  editedAt: string;
+  editor: string;
+  body: string;
+};
+
 export type WorldComment = {
   id: number;
   body: string;
@@ -12,6 +19,7 @@ export type WorldComment = {
   editor: string | null;
   createdAt: string;
   lastEditedAt: string | null;
+  edits: SourceEdit[];
 };
 type WorldEvent = {
   id: number;
@@ -40,7 +48,7 @@ export type WorldItem = {
   labels: string[];
   comments: WorldComment[];
   events: WorldEvent[];
-  edits: { id: string; editedAt: string; editor: string }[];
+  edits: SourceEdit[];
   head?: string;
   base?: string;
   draft?: boolean;
@@ -199,6 +207,29 @@ export function runnerWorld({
     };
   }
 
+  function sourceHistory(id: string, limit?: number) {
+    const source =
+      items.find((item) => !item.pull && `I_${item.number}` === id) ??
+      items
+        .flatMap((item) => item.comments)
+        .find((comment) => `IC_${comment.id}` === id);
+    if (!source) return null;
+    const edits = source.edits
+      .toReversed()
+      .slice(0, limit)
+      .map((edit) => ({
+        id: edit.id,
+        editedAt: edit.editedAt,
+        deletedAt: null,
+        diff: edit.body,
+      }));
+    return {
+      id,
+      lastEditedAt: source.lastEditedAt,
+      userContentEdits: { ...page(edits), totalCount: source.edits.length },
+    };
+  }
+
   function graphql(
     query: string,
     variables: Record<string, any>,
@@ -311,25 +342,10 @@ export function runnerWorld({
         };
       case "ContractSourceEdits":
         return {
-          nodes: variables.ids.map((id: string) => {
-            const issue = issues.find((item) => `I_${item.number}` === id);
-            const comment = items
-              .flatMap((item) => item.comments)
-              .find((comment) => `IC_${comment.id}` === id);
-            const editedAt = issue?.lastEditedAt ?? comment?.lastEditedAt;
-            return issue || comment
-              ? {
-                  id,
-                  lastEditedAt: editedAt ?? null,
-                  userContentEdits: {
-                    nodes: editedAt
-                      ? [{ id: `EDIT_${id}_${editedAt}`, editedAt }]
-                      : [],
-                  },
-                }
-              : null;
-          }),
+          nodes: variables.ids.map((id: string) => sourceHistory(id, 1)),
         };
+      case "ContractSourceHistory":
+        return { node: sourceHistory(variables.id) };
       case "PosternIssues":
         return {
           repository: {
@@ -512,6 +528,7 @@ export function runnerWorld({
         id: `EDIT_${nextId++}`,
         editedAt: time,
         editor: login,
+        body,
       });
       touch(item, time);
     },
@@ -525,6 +542,7 @@ export function runnerWorld({
         editor: null,
         createdAt: time,
         lastEditedAt: null,
+        edits: [],
       };
       item.comments.push(comment);
       touch(item, time);
@@ -542,6 +560,12 @@ export function runnerWorld({
       comment.body = body;
       comment.editor = login;
       comment.lastEditedAt = time;
+      comment.edits.push({
+        id: `EDIT_${nextId++}`,
+        editedAt: time,
+        editor: login,
+        body,
+      });
       touch(item, time);
       return comment;
     },

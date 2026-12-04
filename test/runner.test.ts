@@ -958,7 +958,12 @@ function installedValidator(): Record<string, string> {
         files[relative(root, path)] = readFileSync(path, "utf8");
       }
   };
-  for (const directory of ["vendor", ".github/scripts", "operations/lib"])
+  for (const directory of [
+    "vendor",
+    ".github/scripts",
+    "operations/lib",
+    ".agents/skills/babysit",
+  ])
     add(directory);
   for (const name of readdirSync(join(root, "scripts")))
     if (name.endsWith(".mjs"))
@@ -969,9 +974,7 @@ function installedValidator(): Record<string, string> {
   return files;
 }
 
-// Repo Canon v0.31.0, installed here, recognizes its own notices only as
-// `github-actions[bot]`; acting-login resolution for other runner accounts
-// arrives with its next release (Repo Canon #1226).
+// Use Scriptorium's configured GitHub Actions identity for validator notices.
 const installedRunner = "github-actions[bot]";
 
 // Runs the pinned validator's own neutral entry point in this process, over
