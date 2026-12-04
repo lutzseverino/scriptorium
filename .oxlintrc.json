@@ -6,6 +6,7 @@
     "vendor/**",
     ".repo-standards/**",
     ".agents/skills/**",
+    ".claude/skills/**",
     "scripts/issue-contract-cutoff.mjs",
     "scripts/issue-contract-sources.mjs",
     "scripts/issue-contract-store.mjs",
