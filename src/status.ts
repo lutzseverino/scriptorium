@@ -171,7 +171,10 @@ type Skip = Extract<Decision, { kind: "skip" }>;
 
 export type ModelAdmission = Pick<Decision, "repository" | "issue"> &
   (
-    | (Pick<Launch, "kind" | "selection" | "modelDecision" | "standIn"> & {
+    | (Pick<
+        Launch,
+        "kind" | "selection" | "modelDecision" | "standIn" | "diversity"
+      > & {
         actual: Model;
         runKind: RunKindName;
         attempt: Launch["continuation"]["attempt"];
@@ -194,8 +197,15 @@ function modelAdmissions(decisions: readonly Decision[]): ModelAdmission[] {
       entries.set(key, { ...at, kind: "skip", reason, ...(hold && { hold }) });
       continue;
     }
-    const { provider, model, effort, selection, standIn, continuation } =
-      decision;
+    const {
+      provider,
+      model,
+      effort,
+      selection,
+      standIn,
+      diversity,
+      continuation,
+    } = decision;
     entries.set(key, {
       ...at,
       kind: "launch",
@@ -204,6 +214,7 @@ function modelAdmissions(decisions: readonly Decision[]): ModelAdmission[] {
       runKind: continuation.runKind ?? "implement",
       attempt: continuation.attempt,
       ...(standIn && { standIn }),
+      ...(diversity && { diversity }),
     });
   }
   return [...entries.values()];

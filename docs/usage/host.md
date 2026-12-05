@@ -490,8 +490,9 @@ by canonical identity. An unrestricted provider does not enumerate every
 possible model. Guidance is optional, including on a configured default.
 
 Model guidance is the host owner's short statement of which work a model in
-the host's catalog suits, from which every launcher chooses a model by fit,
-the cheaper one where several fit. A model without guidance is used only when
+the host's catalog suits. Where several models fit, choose one the host
+declares narrower than another fitting model, otherwise choose the cheaper
+one. A model without guidance is used only when
 named for a launch or as a configured default. Triage receives validated
 catalog, guidance, effort and default facts through the shared run prompt;
 Repo Canon owns the judgment rule. Factory review and implement retry remain
@@ -2758,13 +2759,15 @@ available. When selection reached a primary, `modelDecision` preserves its
 source, actual model or wait, authorization, declined candidates and requested
 diversity outcome. A repository hold can stop admission before selection
 reaches a primary. A recorded relaunch can carry its earlier `modelDecision`
-or `standIn` explanation. Provider capacity, usage denials, and shared
+or `standIn` explanation. Older reviews can carry their outcome as
+`diversity: "unavailable"`. Provider capacity, usage denials, and shared
 implement capacity have distinct reasons. Repository-level pauses, including
 GitHub quota holds, are shown in [coverage](#coverage) when the host could
 not evaluate issues in that repository.
 
 An empty list means the observed pass recorded no launch or skip entries
-for the configured repositories. A missing, older or unusable record leaves
+for the configured repositories. A missing, older or unusable record, or one
+that predates a configured repository's first observed pass, leaves
 `admissions` at `null` and the observation unavailable. The text shows the
 observation followed by the recorded decisions. Both decision and provider
 observations leave `launchPermission` at `not-established`.

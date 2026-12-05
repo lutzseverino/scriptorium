@@ -716,7 +716,7 @@ export async function readBudget(
     },
     capacity: readCapacity(configuration, workFile, pending, now),
     coverage: readCoverage(configuration, workFile, entries),
-    modelAdvice: readModelAdvice(configuration, workFile, pending, now),
+    modelAdvice: readModelAdvice(configuration, workFile, pending, entries),
     health: readHealth(configuration, workFile, entries, now),
     credentials: readCredentials(configuration, workFile, now),
     models: registry.modelFacts,
@@ -1059,6 +1059,7 @@ function isModelAdmission(value: unknown): value is ModelAdmission {
     entry.kind === "launch" &&
     typeof entry.selection === "string" &&
     (entry.attempt === 1 || entry.attempt === 2) &&
+    (entry.diversity === undefined || entry.diversity === "unavailable") &&
     runKindNames.includes(entry.runKind as RunKindName) &&
     actual !== null &&
     [actual.provider, actual.model, actual.effort].every(
@@ -1071,14 +1072,14 @@ function readModelAdvice(
   configuration: HostConfiguration,
   work: ReturnType<typeof readObservation>,
   pending: boolean,
-  now: Date,
+  coverage: Map<string, CoverageEntry> | null,
 ): ModelAdvice {
   const recorded = work.data?.modelAdmissions;
   const at = work.data?.updatedAt;
   const known =
     !pending &&
+    coverage !== null &&
     time(at) &&
-    Date.parse(at) <= now.getTime() &&
     Array.isArray(recorded) &&
     recorded.every(isModelAdmission);
   return {
@@ -1298,6 +1299,10 @@ function admissionText(entry: ModelAdmission): string {
     entry.kind === "launch" &&
       entry.standIn &&
       `standIn=${JSON.stringify(entry.standIn)}`,
+    entry.kind === "launch" &&
+      entry.diversity === "unavailable" &&
+      !entry.modelDecision?.diversity &&
+      "provider diversity was unavailable",
   ].filter(Boolean);
   return [`${entry.repository}#${entry.issue}: ${outcome}`, ...details].join(
     " · ",

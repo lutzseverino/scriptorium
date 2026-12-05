@@ -777,6 +777,7 @@ test("a narrower model's pick is unknown while status cannot establish a fact th
 
 test("status reports the factory's model admission and identifies provider-only advice as partial", async (t) => {
   const { write, path, state, config } = pairFixture(t);
+  config.repositories = ["acme/widgets"];
   config.models.default = "codex/gpt-narrow";
   config.models.alternatives = {
     initial: ["claude-code/claude-broad"],
@@ -804,7 +805,7 @@ test("status reports the factory's model admission and identifies provider-only 
     shared?: boolean;
     held?: boolean;
     review?: boolean;
-    recorded?: boolean;
+    recorded?: "implement" | "review";
     reason: string;
   })[] = [
     {
@@ -841,8 +842,13 @@ test("status reports the factory's model admission and identifies provider-only 
     },
     {
       usage: { codex: weekly(20), "claude-code": weekly(60) },
-      recorded: true,
+      recorded: "implement",
       reason: "chosen provider cannot launch",
+    },
+    {
+      usage: { codex: weekly(20), "claude-code": weekly(60) },
+      recorded: "review",
+      reason: "provider diversity was unavailable",
     },
     {
       usage: { codex: weekly(20), "claude-code": weekly(60) },
@@ -874,6 +880,12 @@ test("status reports the factory's model admission and identifies provider-only 
       reason: "codex already runs its cap of 1 agent",
     },
   };
+  const reviewTarget = {
+    number: 42,
+    headCommit: "a".repeat(40),
+    baseBranch: "main",
+    createdAt: "2026-11-08T11:30:00Z",
+  };
   for (const facts of cases) {
     write(facts);
     const runs: Run[] = Object.entries(facts.running ?? {}).flatMap(
@@ -891,25 +903,27 @@ test("status reports the factory's model admission and identifies provider-only 
           ended: null,
         })),
     );
+    const recordedReview = facts.recorded === "review";
     if (facts.review || facts.recorded) {
       runs.push({
         repository: "acme/widgets",
         issue: 4,
         ...(facts.review ? narrow : broad),
-        continuation: { attempt: 2 },
+        continuation: {
+          attempt: 2,
+          ...(recordedReview && { runKind: "review", target: reviewTarget }),
+        },
         startedAt: "2026-11-08T11:00:00Z",
         log: "/srv/factory/logs/issue-4.log",
         exited: true,
-        ...(facts.recorded && { standIn: historicalStandIn }),
+        ...(facts.recorded === "implement" && { standIn: historicalStandIn }),
+        ...(recordedReview && { diversity: "unavailable" }),
         ended: facts.review
           ? {
               timedOut: false,
               pullRequest: "open",
               openPullRequest: {
-                number: 42,
-                headCommit: "a".repeat(40),
-                baseBranch: "main",
-                createdAt: "2026-11-08T11:30:00Z",
+                ...reviewTarget,
                 draft: true,
               },
             }
@@ -945,7 +959,7 @@ test("status reports the factory's model admission and identifies provider-only 
             modelLabelPrefix: "model:",
             runKinds: {
               implement: { skill: "implement", arguments: "#{issue}" },
-              ...(facts.review && {
+              ...((facts.review || recordedReview) && {
                 review: {
                   skill: "review",
                   arguments: "#{pullRequest}",
@@ -1041,7 +1055,13 @@ test("status reports the factory's model admission and identifies provider-only 
     if (facts.recorded) {
       assert.equal(entry.kind, "launch");
       assert.equal(entry.selection, "recorded");
-      assert.deepEqual(entry.standIn, historicalStandIn);
+      if (recordedReview) {
+        assert.equal(entry.runKind, "review");
+        assert.equal(entry.diversity, "unavailable");
+        assert.equal(entry.modelDecision, undefined);
+      } else {
+        assert.deepEqual(entry.standIn, historicalStandIn);
+      }
     }
     assert.deepEqual(
       entry.kind === "launch" ? entry.actual : entry.reason,
@@ -1071,8 +1091,10 @@ test("a host with no pair still identifies provider observations as partial", as
   assert.match(text, /provider-only model advice is partial/);
 });
 
-test("legacy status and a pending transaction do not establish full model admission advice", async (t) => {
-  const { path, state, write } = pairFixture(t);
+test("model admission advice requires a recorded pass covering the configured repositories", async (t) => {
+  const { path, state, write, config } = pairFixture(t);
+  config.repositories = ["acme/widgets"];
+  writeFileSync(path, JSON.stringify(config));
   write({ usage: { codex: weekly(20), "claude-code": weekly(30) } });
   const json = async (): Promise<LaunchBudget> =>
     JSON.parse((await command([path, "--json"])).output[0]);
@@ -1086,9 +1108,34 @@ test("legacy status and a pending transaction do not establish full model admiss
   const recorded = JSON.parse(readFileSync(statusPath, "utf8"));
   writeFileSync(
     statusPath,
-    JSON.stringify({ ...recorded, modelAdmissions: [] }),
+    JSON.stringify(
+      hostStatus(
+        recorded.updatedAt,
+        [
+          {
+            name: "acme/widgets",
+            configuration: valid,
+            modelPolicy: { state: "absent" },
+            paused: null,
+          },
+        ],
+        [],
+        recorded.providers,
+      ),
+    ),
   );
   assert.deepEqual((await json()).modelAdvice.admissions, []);
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...config,
+      repositories: ["acme/widgets", "acme/gadgets"],
+    }),
+  );
+  const incomplete = (await json()).modelAdvice;
+  assert.equal(incomplete.observation.state, "unavailable");
+  assert.equal(incomplete.admissions, null);
+  writeFileSync(path, JSON.stringify(config));
   writeFileSync(
     join(state, "events-state.json"),
     JSON.stringify({ pending: {} }),
