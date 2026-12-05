@@ -1008,7 +1008,7 @@ function continuation(
         : undefined,
     exclusions: gatedReview
       ? skipped(classified, "its review is stopped at a gate")
-      : continuationExclusions(classified, parents),
+      : continuationExclusions(classified, parents, launchTarget?.number),
     afterModel: mergeExcluded
       ? skipped(classified, mergeExcluded, undefined, "merge relaunch waits: ")
       : typeof expanded === "object"
@@ -1127,10 +1127,26 @@ function continuationExclusions(
   next: ContinuationState &
     Pick<Admission, "repository" | "issue" | "previous">,
   parents: ParentRepositories,
+  targetNumber: number | undefined,
 ): Decision[] | null {
   const { repository, issue } = next;
   const { labels } = repository.configuration;
   const at = { repository: repository.name, issue: issue.number };
+  // The target PR can opt out independently of the issue that owns the claim.
+  // The source issue still supplies the continuation's other label roles.
+  const skip = labels.skip;
+  const issueLabels =
+    skip !== undefined &&
+    targetNumber !== undefined &&
+    targetNumber !== issue.number &&
+    repository.issues.some(
+      (item) =>
+        item.number === targetNumber &&
+        item.pullRequest &&
+        item.labels.includes(skip),
+    )
+      ? [...issue.labels, skip]
+      : issue.labels;
   const pause =
     next.kind === "resume" && next.run.ended && "paused" in next.run.ended
       ? next.run.ended
@@ -1138,7 +1154,7 @@ function continuationExclusions(
   if (next.kind === "resume") {
     if (
       exclusionReason(
-        issue.labels,
+        issueLabels,
         labels,
         "resume",
         next.run.continuation.runKind,
@@ -1157,11 +1173,11 @@ function continuationExclusions(
     const answered = next.kind === "review" && next.claim;
     const reason = exclusionReason(
       answered
-        ? issue.labels.filter(
+        ? issueLabels.filter(
             (label) =>
               label === labels.wontfix || !stopLabels(labels).includes(label),
           )
-        : issue.labels,
+        : issueLabels,
       labels,
       "merge",
     );
@@ -1195,7 +1211,13 @@ function continuationExclusions(
       return next.kind === "retry"
         ? [unretried(next.retry, `it no longer carries ${labels.ready}`)]
         : [];
-    const excluded = exclusion(issue, repository, next.kind, parents);
+    const excluded = exclusion(
+      issue,
+      issueLabels,
+      repository,
+      next.kind,
+      parents,
+    );
     if (next.kind === "retry" && excluded) {
       const readiness = readinessExclusion(
         issue,
@@ -2035,12 +2057,13 @@ function finishes({ issue, launch }: { issue: Issue; launch: Continuation }) {
 // then its blockers.
 function exclusion(
   issue: Issue,
+  issueLabels: string[],
   repository: Repository,
   continuing: Continuing,
   parents: ParentRepositories,
 ): { reason: string; key?: HoldKey } | null {
   const labelled = exclusionReason(
-    issue.labels,
+    issueLabels,
     repository.configuration.labels,
     continuing,
   );

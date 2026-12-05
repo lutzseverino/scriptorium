@@ -1307,6 +1307,73 @@ test("the configured skip label on a pull request excludes independent review", 
   }
 });
 
+const ownedPullRequestContinuations = [
+  {
+    name: "review handoff",
+    previous: ended({}, true),
+    continuation: { runKind: "review", target: pr },
+    excluded: "skip",
+  },
+  {
+    name: "interrupted review",
+    previous: run({
+      continuation: { runKind: "review", target: pr },
+      ended: { interrupted: true },
+    }),
+    continuation: { runKind: "review", target: pr, relaunch: true },
+    excluded: "release",
+  },
+  {
+    name: "review hand-back",
+    previous: ended({ continuation: { runKind: "review", target: pr } }, true),
+    continuation: { target: pr, handBacks: 1 },
+    excluded: "skip",
+  },
+  {
+    name: "review hand-back retry",
+    previous: run({
+      continuation: { target: pr, handBacks: 1 },
+      ended: { timedOut: false, pullRequest: "none" },
+    }),
+    continuation: { target: pr, attempt: 2 },
+    excluded: "fail",
+  },
+] as const;
+
+for (const {
+  name,
+  previous,
+  continuation,
+  excluded,
+} of ownedPullRequestContinuations) {
+  test(`the configured skip label on an owned pull request excludes its ${name}`, () => {
+    const skip = "manual-delivery";
+    const target = issue(pr.number, [skip], {
+      author: owner,
+      pullRequest: { target: pr, draft: true },
+    });
+    const input = {
+      issues: [issue(4, claimed), target],
+      runs: [previous],
+      details: {
+        configuration: { ...configuration(), labels: { ...labels, skip } },
+        ownedPullRequests: [pr.number],
+      },
+    };
+    const decisions = decide(input);
+    assert.equal(launchOf(decisions), undefined);
+    assert.ok(
+      decisions.some(({ issue, kind }) => issue === 4 && kind === excluded),
+    );
+
+    target.labels = [];
+    assert.partialDeepStrictEqual(launchOf(decide(input)), {
+      ...at,
+      continuation,
+    });
+  });
+}
+
 test("a triage label from a bot, or an untraceable one, never starts triage", () => {
   for (const triage of [
     { at: now, actor: { kind: "bot", login: "github-actions[bot]" } as Actor },
