@@ -635,22 +635,21 @@ test("text and JSON show a narrower model's stand-in or chosen model, with why, 
     "narrower codex/gpt-narrow: runs claude-code/claude-broad@xhigh; stand-in: spare usage (30% used, 50% elapsed)",
   ]);
 
-  // The chosen provider cannot launch; the broader one is over pace but
-  // below drain.
-  write({ usage: { codex: weekly(92), "claude-code": weekly(60) } });
+  // The chosen provider cannot launch even with spare usage on the broader provider.
+  write({ usage: { codex: weekly(92), "claude-code": weekly(30) } });
   shown = await read();
   const drained = "codex usage 92% is at or above the 90% drain threshold";
   assert.deepEqual(
     shown.picks,
     entry({
-      state: "stand-in",
-      runs: broad,
-      reason: { kind: "chosen provider cannot launch", reason: drained },
+      state: "chosen model",
+      runs: narrow,
+      chosenCannotLaunch: drained,
       declined: [],
     }),
   );
   assert.deepEqual(shown.lines, [
-    `narrower codex/gpt-narrow: runs claude-code/claude-broad@xhigh; stand-in: chosen provider cannot launch (${drained})`,
+    `narrower codex/gpt-narrow: waits for codex/gpt-narrow@high; ${drained}`,
   ]);
 
   // The broader provider is over pace, and the chosen one can launch.
@@ -701,11 +700,10 @@ test("text and JSON show a narrower model's stand-in or chosen model, with why, 
     `narrower codex/gpt-narrow: runs codex/gpt-narrow@high; chosen model: claude-code/claude-broad cannot launch (${capped})`,
   ]);
 
-  // A stale broader reading is unknown usage, never spare, even while the
-  // chosen provider cannot launch.
+  // A stale broader reading is unknown usage.
   write({
     usage: {
-      codex: weekly(92),
+      codex: weekly(20),
       "claude-code": weekly(10, "2026-11-08T11:39:59.000Z"),
     },
   });
@@ -715,7 +713,7 @@ test("text and JSON show a narrower model's stand-in or chosen model, with why, 
     entry({
       state: "chosen model",
       runs: narrow,
-      chosenCannotLaunch: drained,
+      chosenCannotLaunch: null,
       declined: [
         {
           broader: "claude-code/claude-broad",
@@ -726,7 +724,7 @@ test("text and JSON show a narrower model's stand-in or chosen model, with why, 
     }),
   );
   assert.deepEqual(shown.lines, [
-    `narrower codex/gpt-narrow: runs codex/gpt-narrow@high; chosen model: claude-code/claude-broad spare usage unknown (no-fresh-reading); the chosen provider cannot launch either (${drained})`,
+    "narrower codex/gpt-narrow: runs codex/gpt-narrow@high; chosen model: claude-code/claude-broad spare usage unknown (no-fresh-reading)",
   ]);
 
   // A live read replaces that stale reading.
@@ -785,7 +783,7 @@ test("the status pick and the factory's launch decision agree on one snapshot", 
   const ready: Issue = {
     number: 4,
     createdAt: "2026-11-01T00:00:00Z",
-    labels: ["state:ready", "model:gpt-narrow"],
+    labels: ["state:ready"],
     ready: { at: "2026-11-01T00:00:00Z", actor: owner },
     editedAt: null,
     contractHold: null,
@@ -875,7 +873,7 @@ test("the status pick and the factory's launch decision agree on one snapshot", 
       holds: {},
       owners: facts.owners ?? {},
       settings: {
-        defaultModel: "claude-sonnet-5-5",
+        defaultModel: "codex/gpt-narrow",
         retryModel: "claude-opus-5-5@xhigh",
         caps: { "claude-code": 2, codex: 1 },
         drainThreshold: pairPolicy.drainThreshold,

@@ -1217,9 +1217,11 @@ function pickText({ model, pick }: NarrowerModel): string {
   if (pick.state === "unknown")
     return `${prefix} pick unknown; unavailable: ${pick.unavailable.join(", ")}`;
   const percent = (value: number) => Math.round(value * 10) / 10;
-  const runs = `runs ${pick.runs.provider}/${pick.runs.model}@${pick.runs.effort}`;
+  const identity = `${pick.runs.provider}/${pick.runs.model}@${pick.runs.effort}`;
   if (pick.state === "stand-in")
-    return `${prefix} ${runs}; stand-in: ${standInReason(pick.reason)}`;
+    return `${prefix} runs ${identity}; stand-in: ${standInReason(pick.reason)}`;
+  if (pick.chosenCannotLaunch !== null)
+    return `${prefix} waits for ${identity}; ${pick.chosenCannotLaunch}`;
   const declined = pick.declined.map((entry) => {
     switch (entry.kind) {
       case "outside capabilities":
@@ -1236,12 +1238,5 @@ function pickText({ model, pick }: NarrowerModel): string {
       }
     }
   });
-  return `${prefix} ${runs}; chosen model: ${[
-    ...declined,
-    ...(pick.chosenCannotLaunch
-      ? [
-          `the chosen provider cannot launch either (${pick.chosenCannotLaunch})`,
-        ]
-      : []),
-  ].join("; ")}`;
+  return `${prefix} runs ${identity}; chosen model: ${declined.join("; ")}`;
 }
