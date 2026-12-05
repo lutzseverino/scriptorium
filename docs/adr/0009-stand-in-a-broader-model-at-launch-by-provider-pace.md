@@ -6,14 +6,33 @@ provider's allowance went unspent. The owner settled the remedy on
 2026-11-13: the host configuration declares which models are narrower than
 others (such as `gpt-6.1-sol` narrower than `claude-opus-5-5`), and the
 factory decides at launch, in code, whether to run the broader model as a
-stand-in, from the providers' usage at that moment. A stand-in runs only when
-the broader model's provider can launch right now and either has spare usage
-or, when the narrower model's provider cannot launch, has a fresh usage reading
-below its drain threshold. Spare usage is judged by pace: the longest reported
-window with a length and a reset is used less than the share of that window
-already elapsed, with every shorter window below the drain threshold. A window
-without a length or a reset gives no pace. `scriptorium status` prints the same
-choice, so hand launches and the factory never disagree.
+stand-in, from the providers' usage at that moment.
+
+The [shipped #191 decision](https://github.com/lutzseverino/scriptorium/issues/191)
+allowed pace and provider-unavailability stand-ins, including for label-selected
+models. That delivery and its completed source tickets
+[#192](https://github.com/lutzseverino/scriptorium/issues/192),
+[#193](https://github.com/lutzseverino/scriptorium/issues/193), and
+[#194](https://github.com/lutzseverino/scriptorium/issues/194) remain part of the
+project's history.
+
+## Amendment under #333
+
+The [decisions approved December 1–2, 2026](https://github.com/lutzseverino/scriptorium/issues/333)
+preserve directly declared fit pairs and pace for an available fresh host
+stage default. The first qualifying broader model must be able to launch
+with fresh spare usage while respecting requested review diversity. Spare
+usage compares the longest reported window with a length and reset against
+the share already elapsed. Each shorter window must remain below the drain
+threshold.
+
+A stage that selects the issue label binds it, including initial implementation
+and implementation hand-backs that carry a label. A provider denial opens only
+the stage alternatives authorized by repository policy and host configuration.
+Requested review diversity also uses authorized candidates. A fit pair alone
+expresses suitability for the work. The ordered stage policy supplies authority
+for an outage. A recorded relaunch keeps its selected model and provenance,
+including historical provider-unavailability stand-in reasons.
 
 ## Considered options
 
@@ -32,14 +51,11 @@ choice, so hand launches and the factory never disagree.
 
 ## Consequences
 
-- The only setting is the narrower-than pair. A host that declares none
-  behaves as before; there is no pace margin and no switch.
-- A label names a model by fit: where several fit and the host declares one
-  narrower, label the narrower model; otherwise the cheaper one. A broader
-  label is never moved down to a narrower model, so a fitting model never gives
-  way to one that may not fit.
-- A stand-in needs a fresh usage reading; unknown usage keeps the labelled
-  model. A recorded relaunch keeps its model, and a review never stands in
-  onto the provider that implemented its change, so provider diversity holds.
-- Pace needs every window a provider reports with its length, not only the
-  fullest one; the drain and pause thresholds still apply to the fullest.
+- The host owns fit declarations, capabilities, stage defaults and alternative
+  lists. The repository owns stage preferences and fallback permission. The
+  issue owns its chosen label. Scriptorium owns resolution and its formats.
+- Status shows the actual decision from admission when the last pass evaluated
+  the work. Model and provider observations alone give partial pace advice.
+  Hand launchers establish their model authority and applicable gates independently.
+- Pace uses the lengths of the reported usage windows. The fullest window
+  still determines drain and pause thresholds.

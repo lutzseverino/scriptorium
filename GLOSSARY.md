@@ -163,17 +163,24 @@ _Avoid_: Model profile, model card
 
 **Narrower model**:
 A model the host configuration declares suits a subset of the work another
-model in its catalog suits, so a launch chosen for it may run that broader
-model instead. Each such pair is declared on its own; the host declares no
-ranking of its models.
+model in its catalog suits. Each pair describes fit and can supply a pace
+candidate for an available host default.
 _Avoid_: Weaker model, cheaper model, lower-ranked model
 
+**Model pin**:
+An issue's model label when the selection stage binds it. The stage waits
+when that model cannot launch.
+
 **Stand-in**:
-A launch that runs a broader model in place of the narrower model chosen for
-it. The broader model's provider must be able to launch now and either have
-spare usage or, when the narrower model's provider cannot launch, have a fresh
-usage reading below its drain threshold.
+A directly declared broader model that runs in place of an available host
+stage default when the broader model can launch with fresh spare usage and
+respects requested review diversity.
 _Avoid_: Upgrade, fallback, substitution
+
+**Stage alternative**:
+A model from the stage's authorized host choices that can run when provider
+admission denies the primary or to satisfy requested review diversity.
+The host declares the stage choices and repository policy governs access to them.
 
 **Spare usage**:
 A provider's fresh usage reading that runs below its pace: its longest

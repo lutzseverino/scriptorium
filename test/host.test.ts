@@ -47,6 +47,7 @@ import { createHost, type HostPorts } from "../src/host.ts";
 import { entryPoints, type EntryPointRequest } from "../src/runner.ts";
 import type { HostConfiguration } from "../src/host-configuration.ts";
 import type { Retention } from "../src/image-retention.ts";
+import type { ModelAdmission } from "../src/status.ts";
 import { createRegistry } from "../src/providers.ts";
 import { UsageReadError, type UsageWindow } from "../src/providers/usage.ts";
 import { directory } from "./fakes.ts";
@@ -2821,6 +2822,7 @@ test("the status file lists each repository's state and its held issues", async 
     capacity: _capacity,
     unresolvedRuns: _runs,
     credentials: _credentials,
+    modelAdmissions,
     ...repositoryStatus
   } = run.status();
   assert.deepEqual(repositoryStatus, {
@@ -2876,6 +2878,18 @@ test("the status file lists each repository's state and its held issues", async 
   assert.deepEqual(
     run.launched.map(({ options }) => options.name),
     ["acme/widgets#4"],
+  );
+  assert.deepEqual(
+    modelAdmissions.map(({ repository, issue, kind }: ModelAdmission) => [
+      repository,
+      issue,
+      kind,
+    ]),
+    [
+      ["acme/gadgets", 2, "skip"],
+      ["acme/widgets", 4, "launch"],
+      ["acme/widgets", 5, "skip"],
+    ],
   );
   assert.deepEqual(run.github.find("acme/gadgets", 2).labels, [
     "ready-for-agent",
@@ -11638,6 +11652,7 @@ for (const consolidated of [false, true])
       /<details>[\s\S]*Declined codex\/gpt-candidate-0-.*\n[\s\S]*348 more candidates declined/,
     );
     const wait = run.status().repositories[0].held[0].modelDecision;
+    assert.deepEqual(run.status().modelAdmissions[0].modelDecision, wait);
     assert.equal(wait.actual, null);
     assert.equal(wait.primaryDenial.kind, "usage-threshold");
     assert.equal(wait.declined.length, 351);
@@ -11659,6 +11674,14 @@ for (const consolidated of [false, true])
     assert.equal(record.effort, "medium");
     assert.equal(record.modelDecision.primaryDenial.kind, "usage-threshold");
     assert.equal(record.modelDecision.authorization, "host-alternatives");
+    const admission = run.status().modelAdmissions[0];
+    assert.equal(admission.selection, record.selection);
+    assert.deepEqual(admission.actual, {
+      provider: record.provider,
+      model: record.model,
+      effort: record.effort,
+    });
+    assert.deepEqual(admission.modelDecision, record.modelDecision);
     assert.deepEqual(
       record.modelDecision.declined.map(
         ({ model }: { model: { model: string } }) => model.model,
@@ -11683,6 +11706,10 @@ for (const consolidated of [false, true])
     assert.equal(resumed.selection, "recorded");
     assert.equal(resumed.provider, "claude-code");
     assert.deepEqual(resumed.modelDecision, record.modelDecision);
+    assert.deepEqual(
+      run.status().modelAdmissions[0].modelDecision,
+      resumed.modelDecision,
+    );
     assert.match(
       runComment(issue),
       /Implement model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives/,
@@ -12952,9 +12979,27 @@ test("host implement limits span providers, persist counts and release ended slo
     /repository.*implement/,
   );
   assert.match(run.status().repositories[2].held[0].reason, /host.*implement/);
+  for (const [repository, issue, scope] of [
+    ["acme/widgets", 2, "repository"],
+    ["acme/third", 4, "host"],
+  ] as const) {
+    const admission: ModelAdmission | undefined = run
+      .status()
+      .modelAdmissions.find(
+        (entry: ModelAdmission) =>
+          entry.repository === repository && entry.issue === issue,
+      );
+    assert.equal(admission?.kind, "skip");
+    assert.equal(admission.modelDecision?.reason, "shared-capacity");
+    assert.match(admission.reason, new RegExp(`^the ${scope}.*implement`));
+  }
   // An ended implement awaiting merge retains its claim but frees capacity.
   run.github.find("acme/widgets", 1).pullRequests.push("OPEN");
-  run.launched[0].finish();
+  const ending = run.launched.find(
+    ({ options }) => options.name === "acme/widgets#1",
+  );
+  assert.ok(ending);
+  ending.finish();
   await until(() => recordOf(run.state, 1, 1).exited);
   await run.tick();
   assert.equal(run.launched.length, 3);
