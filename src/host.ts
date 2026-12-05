@@ -1021,8 +1021,8 @@ export function createHost(
           !("invalid" in run.result) &&
           !run.resultPosted
         ) {
-          // Publication is an unsettled run's own progress. A protocol hold
-          // must not invalidate the repository observation or sibling endings.
+          // Publication is an unsettled run's own progress. An issue-local
+          // failure must not invalidate the repository read or sibling endings.
           run.ended = null;
           // Findings are filed before the comment that lists them.
           const { findings } = run.result;
@@ -1069,32 +1069,32 @@ export function createHost(
               : (run.resultLink ?? null);
           let waiting =
             "Publication waits for the configured validator's matching notice; restore automatic evaluation and retry the retained result";
-          if (link === null)
-            try {
-              // The validator can supersede an earlier readiness request when
-              // our owner stop lands. A repaired notice can authorize another
-              // request through the same publication checkpoints.
-              const wait = run.publicationWait;
+          if (link === null) {
+            // The validator can supersede an earlier readiness request when
+            // our owner stop lands. A repaired notice can authorize another
+            // request through the same publication checkpoints.
+            const wait = run.publicationWait;
+            if (
+              wait?.readyAtStop &&
+              run.publication?.readyRequested &&
+              wait.ownerLabelAdded &&
+              issue.labels.includes(wait.ownerLabelAdded) &&
+              !issue.labels.includes(ready)
+            ) {
+              const change = (await tracker.labelChanges(run.issue)).findLast(
+                (change) => change.label === ready,
+              );
               if (
-                wait?.readyAtStop &&
-                run.publication?.readyRequested &&
-                wait.ownerLabelAdded &&
-                issue.labels.includes(wait.ownerLabelAdded) &&
-                !issue.labels.includes(ready)
+                change?.action === "removed" &&
+                change.actor?.login?.toLowerCase() ===
+                  contractResult.author.toLowerCase()
               ) {
-                const change = (await tracker.labelChanges(run.issue)).findLast(
-                  (change) => change.label === ready,
-                );
-                if (
-                  change?.action === "removed" &&
-                  change.actor?.login?.toLowerCase() ===
-                    contractResult.author.toLowerCase()
-                ) {
-                  delete run.publication.readyRequested;
-                  delete wait.readyAtStop;
-                  record(run);
-                }
+                delete run.publication.readyRequested;
+                delete wait.readyAtStop;
+                record(run);
               }
+            }
+            try {
               link = await platform.postResult(run.issue, post, {
                 state: run.publication,
                 now: ports.now,
@@ -1127,8 +1127,15 @@ export function createHost(
                 issue.labels = [...new Set([...issue.labels, state])];
                 record(run);
                 report(`${name}#${run.issue} ${reason}`);
-              } else throw error;
+              } else {
+                if (repositoryWide(error)) throw error;
+                report(
+                  `${name}#${run.issue} standalone result post failed. A later pass will retry it: ${error}`,
+                );
+                continue;
+              }
             }
+          }
           if (link === null) {
             try {
               await reportPublicationWait(run, issue, waiting);
