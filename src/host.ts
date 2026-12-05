@@ -40,6 +40,7 @@ import {
 import {
   updateClone,
   prepareRunClone,
+  readRunCloneBranch,
   readRecovery,
   removeRunClone as removeRunCloneDirectory,
   type Git,
@@ -2536,6 +2537,20 @@ export function createHost(
         report(`${pass.name} is paused: ${pass.paused.reason}`);
       const held = repositoryHold("factory", pass)?.reason;
       if (held) report(`${pass.name} is held: ${held}`);
+    }
+    // Capture runs before inspecting the clones. A worker still active in
+    // the snapshot cannot exit into another launch using an older branch read.
+    for (const repository of snapshot.repositories) {
+      const git = hostGit(repository.name);
+      const branches = new Map<number, string | null>();
+      for (const { number } of repository.issues) {
+        const branch = await readRunCloneBranch(
+          git,
+          runClone(repository.name, number),
+        );
+        if (branch !== undefined) branches.set(number, branch);
+      }
+      repository.retainedCloneBranches = branches;
     }
     const decisions = decideFactory(snapshot, registry);
     // Hold comments retry independently; their availability never prevents

@@ -9771,6 +9771,124 @@ function skipRemote(
 }
 
 for (const config of skipConfigurations) {
+  test(`restart checks the retained clone's branch against a skipped partial PR, v${config.version}`, async (t) => {
+    const bare = skipRemote(t, config);
+    const pr = {
+      ...publishedPR(bare, "implement/partial-369"),
+      body: "Part of #4",
+    };
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [
+          { number: 4, labels: [config.labels.ready] },
+          {
+            number: pr.number,
+            isPullRequest: true,
+            labels: [],
+            branchPullRequests: [pr],
+          },
+        ],
+      },
+      remotes: { [skipRepository]: bare },
+    });
+
+    await run.tick();
+    assert.equal(run.launched.length, 1);
+    const checkout = run.launched[0].options.cwd!;
+    const approvedBranch = git(checkout, ["branch", "--show-current"]).trim();
+    git(checkout, ["switch", "--quiet", pr.headBranch]);
+    assert.equal(git(checkout, ["rev-parse", "HEAD"]).trim(), pr.headCommit);
+    write(checkout, { "untracked.txt": "unfinished work" });
+    const target = run.github.find(skipRepository, pr.number);
+    target.labels = [skipLabel];
+    run.interrupt();
+    const restarted = run.restart();
+
+    const skipped = await restarted.tick();
+    await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    assert.ok(
+      skipped.some(
+        (decision) =>
+          decision.kind === "skip" &&
+          decision.issue === 4 &&
+          decision.reason.includes(`PR #${pr.number}`) &&
+          decision.reason.includes(skipLabel),
+      ),
+    );
+    assert.equal(
+      git(checkout, ["branch", "--show-current"]).trim(),
+      pr.headBranch,
+    );
+    assert.ok(
+      run.github.find(skipRepository, 4).labels.includes(config.labels.running),
+    );
+
+    target.labels = [];
+    const mismatched = await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    assert.ok(
+      mismatched.some(
+        (decision) =>
+          decision.kind === "skip" &&
+          decision.issue === 4 &&
+          decision.reason.includes(pr.headBranch) &&
+          decision.reason.includes(approvedBranch),
+      ),
+    );
+
+    git(checkout, ["switch", "--quiet", approvedBranch]);
+    const [launch] = launchesOf(await restarted.tick());
+    assert.equal(run.launched.length, 2, run.reports.join("\n"));
+    assert.equal(invocation(run.launched[1].options.prompt), "/implement #4");
+    assert.equal(run.launched[1].options.cwd, checkout);
+    assert.equal(launch?.continuation.relaunch, true);
+    assert.equal(
+      readFileSync(join(checkout, "untracked.txt"), "utf8"),
+      "unfinished work",
+    );
+  });
+
+  test(`restart holds when the retained clone's branch cannot be read, v${config.version}`, async (t) => {
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [{ number: 4, labels: [config.labels.ready] }],
+      },
+      remotes: { [skipRepository]: skipRemote(t, config) },
+    });
+    await run.tick();
+    const checkout = run.launched[0].options.cwd!;
+    const head = join(checkout, ".git", "HEAD");
+    const original = readFileSync(head, "utf8");
+    run.interrupt();
+    const restarted = run.restart();
+
+    for (const unreadable of [
+      git(checkout, ["rev-parse", "HEAD"]),
+      "ref: refs/heads/missing\n",
+    ]) {
+      writeFileSync(head, unreadable);
+      const decisions = await restarted.tick();
+      assert.equal(run.launched.length, 1);
+      assert.ok(
+        decisions.some(
+          (decision) =>
+            decision.kind === "skip" &&
+            decision.issue === 4 &&
+            decision.reason.includes(
+              "retained clone's branch could not be read",
+            ),
+        ),
+      );
+    }
+
+    writeFileSync(head, original);
+    const [launch] = launchesOf(await restarted.tick());
+    assert.equal(run.launched.length, 2, run.reports.join("\n"));
+    assert.equal(run.launched[1].options.cwd, checkout);
+    assert.equal(launch?.continuation.relaunch, true);
+  });
+
   test(`fresh pickup checks the PR on a released claim's branch, v${config.version}`, async (t) => {
     const bare = skipRemote(t, config);
     const pr = publishedPR(bare);
