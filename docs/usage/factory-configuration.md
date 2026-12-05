@@ -432,7 +432,7 @@ values are invalid.
 | `labels.failed`         | The label the factory adds after a final failure. Remove it to allow another run.                                                               |
 | `labels.needsInput`     | The label an agent adds when it needs an answer. After answering, remove it to allow a fresh first attempt.                                     |
 | `labels.paused`         | The label the factory swaps in for the running label when it pauses a run: the factory paused the run and resumes it by itself; leave it alone. |
-| `labels.skip`           | Optional repository-owned label that prevents pickup for a new run. The factory never creates, adds, removes or recolours it.                   |
+| `labels.skip`           | Optional repository-owned label that excludes work from factory continuations.                                                                  |
 | `labels.releaseHold`    | Optional repository-owned label on open release PRs that holds merges in this repository. The factory never creates or changes it.              |
 | `labels.hold`           | Optional repository-owned label on open issues or PRs that pauses the factory in this repository. The factory never creates or changes it.      |
 | `contractResult.marker` | The marker of the issue-contract validator's state line, `<!-- <marker> {…} -->`. See [contract result](#contract-result).                      |
@@ -459,14 +459,16 @@ or updates the four state labels (running, failed, needs input and paused) with
 its state descriptions and colors on every pass, leaving the ready, skip, release-hold
 and hold labels to the repository.
 
-When `labels.skip` is configured, a ready issue carrying that label is not
-picked up for a new run, including a fresh attempt after the failed or needs
-input label is removed. For example, `"skip": "manual-delivery"` produces the
-skip reason ``labelled `manual-delivery`; delivered outside the factory`` in
-status and logs. Removing the skip label returns the issue to the frontier on
-the next pass under the usual rules. Adding it to an existing run does not
-stop or change that run, its retry, or its resumption after a pause. Omitting
-`labels.skip` leaves pickup unchanged.
+When `labels.skip` is configured, an issue carrying that label stays outside
+factory triage, fresh pickup, retry, resume and merge or review continuations.
+Before launching a writer or reviewer, the factory checks the label on the
+PRs the launch continues and on PRs sharing a branch it will use. This
+includes a closed, unmerged PR that a worker could reopen after a stop.
+A failed PR skip lookup defers these launches until the next complete read.
+Adding the label while a writer is running lets that run continue.
+For example, `"skip": "manual-delivery"` produces the fresh pickup reason
+``labelled `manual-delivery`; delivered outside the factory`` in status and logs.
+Removing the label makes the work eligible again under the usual rules.
 
 When `labels.releaseHold` is set, every pass reads the numbers of open PRs
 carrying that label through Postern's authenticated GraphQL transport. Closed

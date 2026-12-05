@@ -40,6 +40,7 @@ import {
 import {
   updateClone,
   prepareRunClone,
+  readRunCloneBranch,
   readRecovery,
   removeRunClone as removeRunCloneDirectory,
   type Git,
@@ -994,6 +995,17 @@ export function createHost(
         ...(pass.gated !== undefined && { gated: pass.gated }),
         claims: [],
       };
+      // Admission also needs branch heads and closed PRs a worker can reopen.
+      // Review's open inventory alone cannot supply either version's evidence.
+      if (labels.skip !== undefined) {
+        try {
+          repository.skippedPullRequests =
+            await platform.readSkippedPullRequests();
+        } catch (error) {
+          repository.skippedPullRequests = null;
+          report(`${name} skipped pull request read failed: ${error}`);
+        }
+      }
       for (const run of runs.filter(
         (run) => run.repository === name && run.exited,
       )) {
@@ -1007,9 +1019,23 @@ export function createHost(
         // An interrupted or paused run launches again; only its owned PRs
         // accumulate.
         if (run.interrupted || pausedEnding(run)) {
-          run.ownedPullRequests = (
-            await observeOwnership(platform, ended)
-          ).owned;
+          const { observation, owned } = await observeOwnership(
+            platform,
+            ended,
+          );
+          run.ownedPullRequests = owned;
+          // Older targets carry only a number and SHA. Recover the local
+          // branch from the same observation so its other PRs are checked too.
+          for (const target of [
+            run.continuation.target,
+            run.continuation.mergeRelaunch,
+          ]) {
+            if (!target || target.headBranch) continue;
+            const pr = observation.pullRequests.find(
+              ({ number }) => number === target.number,
+            );
+            if (pr && !pr.crossRepository) target.headBranch = pr.headBranch;
+          }
           record(run);
           continue;
         }
@@ -2511,6 +2537,20 @@ export function createHost(
         report(`${pass.name} is paused: ${pass.paused.reason}`);
       const held = repositoryHold("factory", pass)?.reason;
       if (held) report(`${pass.name} is held: ${held}`);
+    }
+    // Capture runs before inspecting the clones. A worker still active in
+    // the snapshot cannot exit into another launch using an older branch read.
+    for (const repository of snapshot.repositories) {
+      const git = hostGit(repository.name);
+      const branches = new Map<number, string | null>();
+      for (const { number } of repository.issues) {
+        const branch = await readRunCloneBranch(
+          git,
+          runClone(repository.name, number),
+        );
+        if (branch !== undefined) branches.set(number, branch);
+      }
+      repository.retainedCloneBranches = branches;
     }
     const decisions = decideFactory(snapshot, registry);
     // Hold comments retry independently; their availability never prevents

@@ -76,17 +76,20 @@ export function runBranch(issue: number): string {
 export type MergeRelaunch = Pick<
   PullRequest,
   "number" | "headCommit" | "baseBranch" | "createdAt"
->;
+> & { headBranch?: string };
+
+// Branches are included when requested, and only for this repository's PRs.
+export type LabelledItem = { number: number; headBranch?: string };
 
 // Work a stop released, which resumes on the same PRs once it is answered. A
 // review stopped with its PR ready to merge resumes as review, and one
 // stopped at a gate resumes once the gate is cleared.
 export type InputResume = {
   since?: string;
-  pullRequests: Pick<
+  pullRequests: (Pick<
     PullRequest,
     "number" | "headBranch" | "state" | "createdAt"
-  >[];
+  > & { crossRepository?: true })[];
   review?: {
     target: MergeRelaunch;
     implementedBy?: string;
@@ -466,7 +469,7 @@ export function repositoryPlatform(
     return states.includes("closed") ? "closed" : "none";
   }
 
-  // The numbers of open items of one kind carrying `label`. Postern has no
+  // The items of one kind carrying `label`. Postern has no
   // label-filtered listing port, so this GitHub fact stays on its
   // authenticated transport, including every page of the labelled set. An
   // incomplete or malformed set never reads as a smaller one.
@@ -475,9 +478,10 @@ export function repositoryPlatform(
     kind: "issues" | "pullRequests",
     label: string,
     subject: string,
-  ): Promise<number[]> {
+    includeReopenableBranches = false,
+  ): Promise<LabelledItem[]> {
     const [owner, name] = path.split("/");
-    const numbers = new Set<number>();
+    const items = new Map<number, LabelledItem>();
     let after: string | null = null;
     const cursors = new Set<string>();
     for (;;) {
@@ -487,9 +491,9 @@ export function repositoryPlatform(
         body: {
           query: `query ${operation}($owner: String!, $name: String!, $label: String!, $after: String) {
               repository(owner: $owner, name: $name) {
-                ${kind}(first: 100, after: $after, states: OPEN, labels: [$label]) {
+                ${kind}(first: 100, after: $after, states: ${includeReopenableBranches ? "[OPEN, CLOSED]" : "OPEN"}, labels: [$label]) {
                   totalCount
-                  nodes { number }
+                  nodes { number ${includeReopenableBranches ? "headRefName isCrossRepository" : ""} }
                   pageInfo { hasNextPage endCursor }
                 }
               }
@@ -499,7 +503,11 @@ export function repositoryPlatform(
       });
       type Page = {
         totalCount?: number;
-        nodes?: { number?: number }[];
+        nodes?: {
+          number: number;
+          headRefName?: unknown;
+          isCrossRepository?: unknown;
+        }[];
         pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
       };
       const result = response.data as {
@@ -522,13 +530,26 @@ export function repositoryPlatform(
       )
         throw invalid();
       for (const node of page.nodes) {
-        if (!Number.isInteger(node?.number) || node.number! <= 0)
+        if (
+          !Number.isSafeInteger(node?.number) ||
+          node.number <= 0 ||
+          (includeReopenableBranches &&
+            (typeof node.headRefName !== "string" ||
+              node.headRefName.length === 0 ||
+              typeof node.isCrossRepository !== "boolean"))
+        )
           throw invalid();
-        numbers.add(node.number!);
+        items.set(node.number, {
+          number: node.number,
+          ...(node.isCrossRepository === false &&
+            typeof node.headRefName === "string" && {
+              headBranch: node.headRefName,
+            }),
+        });
       }
       if (!page.pageInfo.hasNextPage) {
-        if (numbers.size !== page.totalCount) throw invalid();
-        return [...numbers].sort((a, b) => a - b);
+        if (items.size !== page.totalCount) throw invalid();
+        return [...items.values()].sort((a, b) => a.number - b.number);
       }
       const cursor = page.pageInfo.endCursor;
       if (typeof cursor !== "string" || !cursor || cursors.has(cursor))
@@ -572,11 +593,25 @@ export function repositoryPlatform(
     // The open PRs carrying the release hold label.
     async readReleaseHold(): Promise<number[]> {
       if (labels.releaseHold === undefined) return [];
+      return (
+        await readLabelled(
+          "FactoryReleaseHold",
+          "pullRequests",
+          labels.releaseHold,
+          "Release hold",
+        )
+      ).map(({ number }) => number);
+    },
+
+    // Include closed unmerged PRs because an answered stop can reopen them.
+    async readSkippedPullRequests(): Promise<LabelledItem[]> {
+      if (labels.skip === undefined) return [];
       return readLabelled(
-        "FactoryReleaseHold",
+        "FactorySkippedPullRequests",
         "pullRequests",
-        labels.releaseHold,
-        "Release hold",
+        labels.skip,
+        "Skipped pull requests",
+        true,
       );
     },
 
@@ -596,14 +631,16 @@ export function repositoryPlatform(
         labels.hold,
         "Factory hold",
       );
-      return [...new Set([...issues, ...pullRequests])].sort((a, b) => a - b);
+      return [
+        ...new Set([...issues, ...pullRequests].map(({ number }) => number)),
+      ].sort((a, b) => a - b);
     },
 
     // The open PRs carrying a configured gate label.
     async readGated(): Promise<number[]> {
       const numbers = new Set<number>();
       for (const label of gateLabels(labels))
-        for (const number of await readLabelled(
+        for (const { number } of await readLabelled(
           "FactoryGatedPullRequests",
           "pullRequests",
           label,
@@ -722,9 +759,9 @@ export function repositoryPlatform(
                 headCommit: pr.headCommit,
                 baseBranch: pr.baseBranch,
                 createdAt: pr.createdAt,
+                ...(!pr.crossRepository && { headBranch: pr.headBranch }),
               },
               draft: node.isDraft,
-              headBranch: pr.headBranch,
             },
             ready: null,
             editedAt: null,
@@ -993,11 +1030,12 @@ export function repositoryPlatform(
         ownedPullRequests: owned.map((pr) => pr.number),
         pullRequests: found
           .filter((pr) => typeof pr.number === "number")
-          .map(({ number, headBranch, state, createdAt }) => ({
+          .map(({ number, headBranch, state, createdAt, crossRepository }) => ({
             number,
             headBranch,
             state,
             createdAt,
+            ...(crossRepository && { crossRepository: true as const }),
           })),
         ...(state(found) === "merged" &&
           found.some(
@@ -1009,6 +1047,7 @@ export function repositoryPlatform(
             headCommit: pr.headCommit,
             baseBranch: pr.baseBranch,
             createdAt: pr.createdAt,
+            ...(!pr.crossRepository && { headBranch: pr.headBranch }),
             ...(draft && (await readDraft(pr.number)) && { draft: true }),
           },
         }),
