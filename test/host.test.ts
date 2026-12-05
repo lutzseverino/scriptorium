@@ -8573,7 +8573,7 @@ test("an actionable hold comment is edited, resolved and reactivated across pass
   held.labels = ["ready-for-agent"];
   await run.tick();
   assert.match(held.comments[0], /Resolved/);
-  assert.match(held.comments[1], /hold:model-admission.*\n.*waits/);
+  assert.match(held.comments[1], /hold:model-admission[^]*Primary .* · waits/);
   run.interrupt();
   const restarted = run.restart();
   held.labels = ["ready-for-agent", "model:again"];
@@ -8650,7 +8650,10 @@ for (const reason of [
       roles.casey = "admin";
     await run.tick();
     assert.match(held.comments[0], /Resolved/);
-    assert.match(held.comments[1], /hold:model-admission.*\n.*waits/);
+    assert.match(
+      held.comments[1],
+      /hold:model-admission[^]*Primary .* · waits/,
+    );
     if (reason === holdKeys.readiness || reason === holdKeys.parentReadiness)
       roles.casey = "read";
     await run.tick();
@@ -8737,7 +8740,7 @@ test("admission explains a provider cap while blockers and factory states stay q
   assert.equal(admission.length, 1);
   assert.match(
     admission[0],
-    /hold:model-admission.*\n.*claude-code already runs its cap of 0 agents/,
+    /hold:model-admission[^]*\nThe factory is holding this issue\.\n\nPrimary .* · waits · claude-code already runs its cap of 0 agents/,
   );
   assert.equal(run.launched.length, 0);
 });
@@ -8812,7 +8815,7 @@ test("concurrent readiness, parent, model and configuration holds resolve only w
   assert.equal(issue.comments.length, 5);
   for (const comment of issue.comments.slice(0, 4))
     assert.match(comment, /Resolved/);
-  assert.match(issue.comments[4], /hold:model-admission.*\n.*waits/);
+  assert.match(issue.comments[4], /hold:model-admission[^]*Primary .* · waits/);
 });
 
 const releaseHoldFiles = {
