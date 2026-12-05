@@ -33,7 +33,7 @@ import {
   runBranch,
   type MergeRelaunch,
   type InputResume,
-  type SkippedPullRequest,
+  type LabelledItem,
 } from "./platform.ts";
 import {
   noTriageTrigger,
@@ -205,8 +205,11 @@ export type Repository = {
   issues: Issue[];
   claims: Claim[];
   ownedPullRequests?: number[];
+  // Absent entries get a prepared checkout. Null means a retained clone's
+  // checked-out branch could not be established.
+  retainedCloneBranches?: ReadonlyMap<number, string | null>;
   // Open or reopenable PRs carrying skip. Null means the label read failed.
-  skippedPullRequests?: SkippedPullRequest[] | null;
+  skippedPullRequests?: LabelledItem[] | null;
   // Open labelled PR numbers; null means the configured hold read failed.
   releaseHold?: number[] | null;
   // Open issue and PR numbers carrying `labels.hold`; null means the
@@ -1204,13 +1207,7 @@ function continuationExclusions(
       return next.kind === "retry"
         ? [unretried(next.retry, `it no longer carries ${labels.ready}`)]
         : [];
-    const excluded = exclusion(
-      issue,
-      issue.labels,
-      repository,
-      next.kind,
-      parents,
-    );
+    const excluded = exclusion(issue, repository, next.kind, parents);
     if (next.kind === "retry" && excluded) {
       const readiness = readinessExclusion(
         issue,
@@ -1232,18 +1229,17 @@ function continuationExclusions(
 }
 
 // A launch can name several PRs and can write to a branch without naming a
-// PR at all. The triage worker reads its issue and has no PR delivery path.
-function pullRequestExclusion({
-  repository,
-  issue,
-  launch,
-  own,
-  kind,
-}: Admission): string | null {
+// PR at all. Triage has no PR delivery path, but it can reuse a checkout.
+function pullRequestExclusion(
+  { repository, issue, launch, own, kind }: Admission,
+  checkoutBranch: string | undefined,
+): string | null {
   const { labels } = repository.configuration;
   const { skippedPullRequests } = repository;
   const skip = labels.skip;
-  if (skip === undefined || launch.runKind === "triage") return null;
+  const triage = launch.runKind === "triage";
+  if (skip === undefined || (triage && checkoutBranch === undefined))
+    return null;
   if (skippedPullRequests === null) return "PR skip labels could not be read";
   // Snapshot callers without a separate label read use the PR inventory.
   const skipped =
@@ -1255,25 +1251,30 @@ function pullRequestExclusion({
     );
   if (skipped.length === 0) return null;
 
-  const numbers = new Set(own);
-  const branches = new Set([runBranch(issue.number)]);
-  for (const target of [
-    issue.pullRequest?.target,
-    launch.target,
-    launch.mergeRelaunch,
-  ]) {
-    if (!target) continue;
-    numbers.add(target.number);
-    const branch =
-      target.headBranch ??
-      repository.issues.find(({ number }) => number === target.number)
-        ?.pullRequest?.target.headBranch;
-    if (branch) branches.add(branch);
-  }
-  for (const pr of launch.inputResume?.pullRequests ?? []) {
-    if (pr.state === "merged") continue;
-    numbers.add(pr.number);
-    if (!pr.crossRepository) branches.add(pr.headBranch);
+  const numbers = new Set<number>();
+  const branches = new Set<string>();
+  if (checkoutBranch !== undefined) branches.add(checkoutBranch);
+  if (!triage) {
+    for (const number of own) numbers.add(number);
+    branches.add(runBranch(issue.number));
+    for (const target of [
+      issue.pullRequest?.target,
+      launch.target,
+      launch.mergeRelaunch,
+    ]) {
+      if (!target) continue;
+      numbers.add(target.number);
+      const branch =
+        target.headBranch ??
+        repository.issues.find(({ number }) => number === target.number)
+          ?.pullRequest?.target.headBranch;
+      if (branch) branches.add(branch);
+    }
+    for (const pr of launch.inputResume?.pullRequests ?? []) {
+      if (pr.state === "merged") continue;
+      numbers.add(pr.number);
+      if (!pr.crossRepository) branches.add(pr.headBranch);
+    }
   }
   const target = skipped.find(
     ({ number, headBranch }) =>
@@ -1335,8 +1336,17 @@ function admit(
     !next.exclusions.some(({ kind }) => kind === "release")
   )
     return next.exclusions;
-  const pullRequestHold = pullRequestExclusion(next);
+  const checkoutBranch = repository.retainedCloneBranches?.get(issue.number);
+  if (checkoutBranch === null)
+    return skipped(next, "the retained clone's branch could not be read");
+  const pullRequestHold = pullRequestExclusion(next, checkoutBranch);
   if (pullRequestHold) return skipped(next, pullRequestHold);
+  const expectedBranch = runBranch(issue.number);
+  if (checkoutBranch !== undefined && checkoutBranch !== expectedBranch)
+    return skipped(
+      next,
+      `the retained clone is on ${checkoutBranch}, expected ${expectedBranch}`,
+    );
   if (next.exclusions) return next.exclusions;
   const repositoryHeld = repositoryGate(
     repository,
@@ -2114,13 +2124,12 @@ function finishes({ issue, launch }: { issue: Issue; launch: Continuation }) {
 // then its blockers.
 function exclusion(
   issue: Issue,
-  issueLabels: string[],
   repository: Repository,
   continuing: Continuing,
   parents: ParentRepositories,
 ): { reason: string; key?: HoldKey } | null {
   const labelled = exclusionReason(
-    issueLabels,
+    issue.labels,
     repository.configuration.labels,
     continuing,
   );

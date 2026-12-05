@@ -89,8 +89,8 @@ export type MergeRelaunch = Pick<
   "number" | "headCommit" | "baseBranch" | "createdAt"
 > & { headBranch?: string };
 
-// A fork's PR can be an explicit target but its branch is outside this clone.
-export type SkippedPullRequest = { number: number; headBranch?: string };
+// Branches are included when requested, and only for this repository's PRs.
+export type LabelledItem = { number: number; headBranch?: string };
 
 // Work a stop released, which resumes on the same PRs once it is answered. A
 // review stopped with its PR ready to merge resumes as review, and one
@@ -490,9 +490,9 @@ export function repositoryPlatform(
     label: string,
     subject: string,
     includeReopenableBranches = false,
-  ): Promise<SkippedPullRequest[]> {
+  ): Promise<LabelledItem[]> {
     const [owner, name] = path.split("/");
-    const items = new Map<number, SkippedPullRequest>();
+    const items = new Map<number, LabelledItem>();
     let after: string | null = null;
     const cursors = new Set<string>();
     for (;;) {
@@ -615,7 +615,7 @@ export function repositoryPlatform(
     },
 
     // Include closed unmerged PRs because an answered stop can reopen them.
-    async readSkippedPullRequests(): Promise<SkippedPullRequest[]> {
+    async readSkippedPullRequests(): Promise<LabelledItem[]> {
       if (labels.skip === undefined) return [];
       return readLabelled(
         "FactorySkippedPullRequests",
