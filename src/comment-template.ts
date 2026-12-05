@@ -13,6 +13,7 @@ export const lineNames = [
   "model",
   "effort",
   "standIn",
+  "modelDecision",
   "attempt",
   "round",
   "link",
@@ -59,7 +60,7 @@ type Part = string | { name: string; section?: Part[] };
 
 // The run comment's outcome line for the phase `name`.
 const outcome = (name: string, title: string) =>
-  `{#${name}}{#outcome}\n**${title}:** {outcome}{#link} · [result]({link}){/link}\n{/outcome}{/${name}}`;
+  `{#${name}}{#outcome}\n**${title}:** {outcome}{#link} · [result]({link}){/link}\n{/outcome}{#modelDecision}\n**${title} model:** {modelDecision}\n{/modelDecision}{/${name}}`;
 
 const defaults = {
   run: `### {icon} {status}{#pause}: {pause}{/pause}{#mention} · {mention} must act{/mention}\n{#failure}\n> [!CAUTION]\n> {failure}\n{#unpushable}> - Unpushable: \`{unpushable}\`\n{/unpushable}{/failure}{#mention}{#summary}\n> [!IMPORTANT]\n> {mention}: {summary}\n{/summary}{/mention}\n{#triage}{icon} Triage → {/triage}{#implement}{icon} Implement{/implement}{#review} → {icon} Review{/review} → {#merge}{icon} Merge{/merge}\n${outcome("triage", "Triage")}${outcome("implement", "Implement")}${outcome("review", "Review")}${outcome("merge", "Merge")}\n<sub>Factory run, edited in place{#provider} · \`{provider}/{model}@{effort}\`{#standIn}, {standIn}{/standIn}, attempt {attempt}{#round}, round {round}{/round}{/provider} · updated {updated}</sub>`,

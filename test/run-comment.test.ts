@@ -384,6 +384,43 @@ test("the next write normalizes every saved summary, including older partial cod
   }
 });
 
+test("the review line records the fallback and why diversity was unavailable", async () => {
+  const fake = tracker();
+  const { write } = issueComments(fake.tracker, configuration);
+  await write(4, {
+    phase: "review",
+    facts: {
+      state: "running",
+      modelDecision: {
+        stage: "review",
+        primary: {
+          provider: "codex",
+          model: "gpt-primary",
+          effort: "high",
+          source: "policy",
+        },
+        actual: {
+          provider: "claude-code",
+          model: "claude-alternative",
+          effort: "medium",
+        },
+        reason: "provider-denied",
+        authorization: "host-alternatives",
+        primaryDenial: {
+          kind: "provider-capacity",
+          reason: "codex already runs its cap of 1 agent",
+        },
+        declined: [],
+        diversity: { implementedBy: "claude-code", outcome: "unavailable" },
+      },
+    },
+  });
+  assert.match(
+    fake.comments[0].body,
+    /\*\*Review model:\*\*.*codex\/gpt-primary@high \(repository policy\).*claude-code\/claude-alternative@medium.*host alternatives.*codex already runs its cap of 1 agent.*diversity unavailable/,
+  );
+});
+
 test("a stand-in launch names the chosen model, actual model and reason in the run comment", async () => {
   const fake = tracker();
   const { write } = issueComments(fake.tracker, configuration);

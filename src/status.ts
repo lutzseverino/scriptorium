@@ -8,6 +8,7 @@ import {
   runningCounts,
   emptyRunKindCounts,
   type Decision,
+  type ModelDecision,
   type Run,
   type RunKindCounts,
 } from "./factory.ts";
@@ -114,7 +115,7 @@ export type RepositoryStatus = {
   configuration: ConfigurationCoverage;
   modelPolicy: ModelPolicyCoverage;
   // The issues whose admission or publication is held, and why.
-  held: { issue: number; reason: string }[];
+  held: { issue: number; reason: string; modelDecision?: ModelDecision }[];
   // Active merge-delivery runs, distinct from pickup, retries and resumption.
   mergeRelaunches?: {
     issue: number;
@@ -249,7 +250,15 @@ export function hostStatus(
             decision.kind === "skip" &&
             decision.repository === name &&
             !publicationHolds.some(({ issue }) => issue === decision.issue)
-              ? [{ issue: decision.issue, reason: decision.reason }]
+              ? [
+                  {
+                    issue: decision.issue,
+                    reason: decision.reason,
+                    ...(decision.modelDecision && {
+                      modelDecision: decision.modelDecision,
+                    }),
+                  },
+                ]
               : [],
           ),
         ],

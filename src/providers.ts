@@ -113,12 +113,16 @@ export type ModelMetadata = {
   // use the same choice. Pairs imply no transitive relationship.
   narrowerThan?: readonly string[];
 };
+export const modelStages = ["initial", "retry", "triage", "review"] as const;
+export type ModelStage = (typeof modelStages)[number];
+
 export type ModelSettings = {
   effort: string;
   default?: string;
   retry?: string;
   triage?: string;
   review?: string;
+  alternatives?: Partial<Record<ModelStage, readonly string[]>>;
   allowed?: readonly string[];
   metadata?: Record<string, ModelMetadata>;
 };
@@ -129,6 +133,7 @@ export type ModelSettings = {
 export type ModelFacts = {
   effort: string;
   defaults: Partial<Record<"default" | "retry" | "triage" | "review", Model>>;
+  alternatives?: Partial<Record<ModelStage, readonly Model[]>>;
   catalog: (Omit<Model, "effort"> &
     ModelMetadata & {
       identity: string;
@@ -334,6 +339,35 @@ export function createRegistry(
     if (settings.triage === undefined) defaults.triage = defaults.default;
     if (settings.review === undefined) defaults.review = defaults.default;
   }
+  // The host owns each stage's chain. Inheritance applies only to defaults.
+  const alternatives: NonNullable<ModelFacts["alternatives"]> = {};
+  for (const stage of modelStages) {
+    const chain = settings.alternatives?.[stage];
+    if (!chain?.length) continue;
+    const primary = defaults[stage === "initial" ? "default" : stage];
+    const seen = new Set(primary ? [identityOf(primary)] : []);
+    alternatives[stage] = chain.flatMap((value, index) => {
+      const path = `models.alternatives.${stage}[${index}]`;
+      if (!/^[^/\s@]+(?:\/[^/\s@]+)?(?:@[^/\s@]+)?$/.test(value)) {
+        problems.push(
+          `${path}: expected a model slug or provider/model, optionally with @effort`,
+        );
+        return [];
+      }
+      const model = resolve("", value);
+      if ("error" in model) {
+        problems.push(`${path}: ${model.error}`);
+        return [];
+      }
+      const identity = identityOf(model);
+      if (seen.has(identity)) {
+        problems.push(`${path}: repeats ${identity}`);
+        return [];
+      }
+      seen.add(identity);
+      return [model];
+    });
+  }
   const entries = [...catalog]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([identity, model]) => {
@@ -355,7 +389,12 @@ export function createRegistry(
 
   return {
     providers,
-    modelFacts: { effort: settings.effort, defaults, catalog: entries },
+    modelFacts: {
+      effort: settings.effort,
+      defaults,
+      catalog: entries,
+      ...(Object.keys(alternatives).length > 0 && { alternatives }),
+    },
     resolveModel: (value) => resolve("", value),
     resolveModelLabel(prefix, label) {
       if (!label.startsWith(prefix))

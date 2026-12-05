@@ -15,8 +15,14 @@ import {
   renderComment,
 } from "./comment-template.ts";
 import type { PlatformConventions } from "./factory-configuration.ts";
-import { standInReason, type IssueId, type StandIn } from "./factory.ts";
 import {
+  standInReason,
+  type IssueId,
+  type ModelDecision,
+  type StandIn,
+} from "./factory.ts";
+import {
+  holdKeys,
   isHoldComment,
   reconcileHolds as reconcileHoldNotices,
   upsert,
@@ -24,6 +30,7 @@ import {
 } from "./hold-comments.ts";
 import { roleNames, type Labels, type RoleName } from "./label-roles.ts";
 import type { InputResume } from "./platform.ts";
+import type { Model } from "./providers.ts";
 import {
   contain,
   issueCommentLimit,
@@ -68,6 +75,7 @@ export type PhaseFacts = {
   model?: string;
   effort?: string;
   standIn?: StandIn;
+  modelDecision?: ModelDecision;
   attempt?: number;
   round?: number;
   link?: string;
@@ -82,6 +90,47 @@ function standInText(facts: PhaseFacts): string | undefined {
   if (!facts.standIn) return undefined;
   const { chosen, reason } = facts.standIn;
   return `stand-in for \`${chosen}\`: ${standInReason(reason)}`;
+}
+
+const primarySources = {
+  "issue-label": "issue label",
+  policy: "repository policy",
+  "host-default": "host default",
+};
+
+const modelAuthority = {
+  primary: undefined,
+  "repository-host-default": "repository host-default policy",
+  "host-alternatives": "host alternatives",
+  "host-pace": "host spare-usage rule",
+};
+
+export function describeModelDecision(
+  decision: ModelDecision,
+  waitReason?: string,
+): string {
+  const { primary, actual, authorization, primaryDenial, declined, diversity } =
+    decision;
+  const identity = ({ provider, model, effort }: Model) =>
+    `${provider}/${model}@${effort}`;
+  return [
+    `Primary ${identity(primary)} (${primarySources[primary.source]})`,
+    actual ? `runs ${identity(actual)}` : "waits",
+    modelAuthority[authorization],
+    decision.reason === "review-diversity" && "requested provider diversity",
+    waitReason ?? primaryDenial?.reason,
+    decision.sharedCapacity &&
+      !waitReason?.endsWith(decision.sharedCapacity) &&
+      decision.sharedCapacity,
+    ...declined.map(
+      ({ model, authorization, denial }) =>
+        `declined ${identity(model)} (${modelAuthority[authorization]}: ${denial.reason})`,
+    ),
+    diversity &&
+      `diversity ${diversity.outcome} (${diversity.implementedBy ?? "implementing provider unknown"})`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function codeEnd(characters: string[], start: number): number | undefined {
@@ -841,7 +890,7 @@ export function issueComments(
       lineNames.map((name) => [name, undefined]),
     );
     const values = (name: Phase) => {
-      const facts = state.phases[name];
+      const { modelDecision, ...facts } = state.phases[name] ?? {};
       const done = facts?.state === "done" || facts?.state === "merged";
       const round = facts?.round;
       const handedBack =
@@ -860,7 +909,9 @@ export function issueComments(
         summary,
         reason,
         icon: look(name, facts, configuration.labels, handedBack).icon,
-        standIn: facts && standInText(facts),
+        standIn: standInText(facts),
+        modelDecision:
+          modelDecision && safeLine(describeModelDecision(modelDecision)),
         outcome: outcome || undefined,
         check: done ? "x" : " ",
       };
@@ -1255,7 +1306,9 @@ export function issueComments(
         return reconcileHoldNotices(
           tracker,
           issue,
-          holds,
+          consolidates
+            ? holds.filter(({ key }) => key !== holdKeys.admission)
+            : holds,
           consolidates,
           comments,
         );

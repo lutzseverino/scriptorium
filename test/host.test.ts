@@ -2182,7 +2182,7 @@ test("a failed launch record leaves no sandbox or cap slot and its orphaned clai
 
   rmSync(blocked, { recursive: true });
   const decisions = await run.tick();
-  assert.deepEqual(decisions, [
+  assert.partialDeepStrictEqual(decisions, [
     {
       kind: "launch",
       selection: "host-default",
@@ -3880,7 +3880,7 @@ for (const timedOut of [false, true])
       caps: { "claude-code": 1, codex: 1 },
     });
     await run.tick();
-    assert.deepEqual(run.status().repositories[0].held, [
+    assert.partialDeepStrictEqual(run.status().repositories[0].held, [
       { issue: 5, reason: "claude-code already runs its cap of 1 agent" },
     ]);
     run.github.find("acme/widgets", 4).pullRequests.push("OPEN");
@@ -3888,7 +3888,7 @@ for (const timedOut of [false, true])
     run.launched[0].finish();
     await settled();
     const decisions = await run.tick();
-    assert.deepEqual(
+    assert.partialDeepStrictEqual(
       decisions.filter((decision) => decision.kind !== "skip"),
       [
         { kind: "keep", repository: "acme/widgets", issue: 4 },
@@ -4732,7 +4732,7 @@ test("after a restart an interrupted run relaunches as the same attempt on its b
 
   const restarted = run.restart();
   const decisions = await restarted.tick();
-  assert.deepEqual(decisions, [
+  assert.partialDeepStrictEqual(decisions, [
     {
       kind: "launch",
       selection: "recorded",
@@ -6563,7 +6563,7 @@ for (const ended of [
 
     run.usage["claude-code"] = 12;
     const decisions = await run.tick();
-    assert.deepEqual(
+    assert.partialDeepStrictEqual(
       decisions.filter(({ kind }) => kind !== "skip"),
       [
         { kind: "unpause", repository: "acme/widgets", issue: 4 },
@@ -6906,6 +6906,7 @@ function legacy(
   const record = JSON.parse(readFileSync(path, "utf8"));
   const { cause, reset } = record.ended.paused;
   record.ended.paused = { cause, reset };
+  delete record.modelDecision;
   if (!keepExit) delete record.exitedAt;
   writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`);
 }
@@ -9916,7 +9917,7 @@ test("one host preserves version 2 conventions beside version 3 triage, implemen
   // Triage, implement and review share the pass's one run comment.
   assert.match(
     runComment(currentIssue),
-    /^### 🔄 Reviewing\n\n✅ Triage → ✅ Implement → 🔄 Review → ⬜ Merge\n\n\*\*Triage:\*\* .* · \[result\]\([^)]+\)\n\n\*\*Implement:\*\* .* · \[result\]\([^)]+\)\n\n<sub>Factory run, edited in place · `[^`]+`, attempt 1, round 1 · /,
+    /^### 🔄 Reviewing\n\n✅ Triage → ✅ Implement → 🔄 Review → ⬜ Merge\n\n\*\*Triage:\*\* .* · \[result\]\([^)]+\)\n\n\*\*Triage model:\*\* .*\n\n\*\*Implement:\*\* .* · \[result\]\([^)]+\)\n\n\*\*Implement model:\*\* .*\n\n\*\*Review model:\*\* .*diversity unavailable \(claude-code\)\n\n<sub>Factory run, edited in place · `[^`]+`, attempt 1, round 1 · /,
   );
   assert.deepEqual(
     ["triage", "implement"].map((phase) => {
@@ -11430,6 +11431,59 @@ test("triage receives host model facts through the shared launch boundary, inclu
   assert.equal(resumed.catalog[0].guidance, "Revised triage guidance");
   assert.equal(resumed.catalog[0].effectiveEffort, "high");
   assert.equal(recordOf(run.state, 4, 1).effort, "low");
+});
+
+test("an exhausted chain explains its wait and a later fallback survives restart", async (t) => {
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: ["state:ready"] }] },
+    remotes: { "acme/widgets": remote(t, kindsFiles) },
+    configuration: {
+      models: {
+        effort: "high",
+        default: "gpt-5.5",
+        retry: "gpt-5.5",
+        alternatives: { initial: ["claude-opus-5-5@medium"] },
+      },
+    },
+    usage: { codex: 92, "claude-code": 92 },
+  });
+  const comments = () => run.github.find("acme/widgets", 4).comments.join("\n");
+  await run.tick();
+  assert.equal(run.launched.length, 0);
+  assert.match(
+    comments(),
+    /Primary codex\/gpt-5\.5@high \(host default\) · waits.*declined claude-code\/claude-opus-5-5@medium/,
+  );
+  const wait = run.status().repositories[0].held[0].modelDecision;
+  assert.equal(wait.actual, null);
+  assert.equal(wait.primaryDenial.kind, "usage-threshold");
+  assert.equal(wait.declined[0].model.model, "claude-opus-5-5");
+
+  run.usage["claude-code"] = 25;
+  await run.tick();
+  assert.equal(run.launched.length, 1);
+  const record = recordOf(run.state, 4, 1);
+  assert.equal(record.selection, "fallback");
+  assert.equal(record.provider, "claude-code");
+  assert.equal(record.effort, "medium");
+  assert.equal(record.modelDecision.primaryDenial.kind, "usage-threshold");
+  assert.equal(record.modelDecision.authorization, "host-alternatives");
+  assert.match(
+    comments(),
+    /Implement model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives/,
+  );
+
+  run.interrupt();
+  run.usage.codex = 20;
+  await run.restart().tick();
+  const resumed = recordOf(run.state, 4, 1);
+  assert.equal(resumed.selection, "recorded");
+  assert.equal(resumed.provider, "claude-code");
+  assert.deepEqual(resumed.modelDecision, record.modelDecision);
+  assert.match(
+    comments(),
+    /Implement model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives/,
+  );
 });
 
 test("a stand-in is recorded and explained at launch and retained across restart", async (t) => {

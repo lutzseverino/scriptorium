@@ -382,7 +382,7 @@ test("spare usage stands in a broader model and resolves that model's effort", (
       usage: { codex: weekly(20), "claude-code": weekly(30) },
     }),
   );
-  assert.deepEqual(launch, {
+  assert.partialDeepStrictEqual(launch, {
     kind: "launch",
     ...at,
     provider: "claude-code",
@@ -1154,7 +1154,7 @@ test("answered stops on open PRs finish work, while external review and unobserv
 });
 
 test("a person's triage label starts a claimed triage run on the host's triage default", () => {
-  assert.deepEqual(
+  assert.partialDeepStrictEqual(
     decide({
       issues: [issue(4, [labels.triage])],
       settings: { triageModel: "provider-a/model-triage" },
@@ -1251,7 +1251,7 @@ test("accepted readiness starts implement", () => {
 });
 
 test("an implement run ending with a draft PR starts review on that PR, quietly keeping the claim", () => {
-  assert.deepEqual(
+  assert.partialDeepStrictEqual(
     decide({
       issues: [issue(4, claimed)],
       runs: [ended({}, true)],
@@ -1750,6 +1750,349 @@ test("an unavailable {pullRequest} placeholder prevents launch with a configurat
 // default for it, always within host capabilities.
 const failedFirst = run({ ended: { timedOut: false, pullRequest: "none" } });
 
+test("an inherited triage default uses its own alternatives when the primary is at capacity", () => {
+  const resolver = createRegistry(
+    {
+      codex: { credential: "/codex" },
+      "claude-code": { credential: "/claude" },
+    },
+    {
+      effort: "high",
+      default: "gpt-primary",
+      retry: "gpt-primary",
+      alternatives: {
+        initial: ["claude-implement"],
+        triage: ["claude-triage@medium"],
+      },
+    },
+  );
+  const launch = launchOf(
+    decide({
+      issues: [issue(4, [labels.triage])],
+      runs: [run({ issue: 5, provider: "codex" })],
+      settings: {
+        defaultModel: "gpt-primary",
+        caps: { codex: 1, "claude-code": 1 },
+      },
+      resolver,
+    }),
+  );
+  assert.deepEqual(launch?.modelDecision, {
+    stage: "triage",
+    primary: {
+      provider: "codex",
+      model: "gpt-primary",
+      effort: "high",
+      source: "host-default",
+    },
+    actual: {
+      provider: "claude-code",
+      model: "claude-triage",
+      effort: "medium",
+    },
+    reason: "provider-denied",
+    authorization: "host-alternatives",
+    primaryDenial: {
+      kind: "provider-capacity",
+      reason: "codex already runs its cap of 1 agent",
+    },
+    declined: [],
+  });
+});
+
+const alternativeSettings = {
+  defaultModel: "gpt-primary",
+  retryModel: "gpt-retry",
+  caps: { codex: 2, "claude-code": 2 },
+};
+
+function alternativeRegistry() {
+  return createRegistry(
+    {
+      codex: { credential: "/codex" },
+      "claude-code": { credential: "/claude" },
+    },
+    {
+      effort: "high",
+      default: "gpt-primary",
+      retry: "gpt-retry",
+      alternatives: {
+        initial: [
+          "gpt-denied-first",
+          "claude-initial@medium",
+          "claude-denied-last",
+        ],
+        retry: ["claude-retry"],
+        triage: [],
+        review: ["gpt-review-same", "claude-review"],
+      },
+      metadata: {
+        "claude-initial": { narrowerThan: ["claude-code/claude-broader"] },
+      },
+    },
+  );
+}
+
+test("each provider denial opens the stage chain and a selected alternative skips pace", () => {
+  const resolver = alternativeRegistry();
+  const base = { resolver, settings: alternativeSettings };
+  for (const [kind, denial] of [
+    [
+      "provider-capacity",
+      {
+        settings: {
+          ...alternativeSettings,
+          caps: { codex: 0, "claude-code": 2 },
+        },
+      },
+    ],
+    [
+      "usage-threshold",
+      { usage: { codex: weekly(80), "claude-code": weekly(15) } },
+    ],
+    [
+      "owner-hold",
+      { owners: { codex: { hold: { since: now, used: 85 }, reserve: null } } },
+    ],
+    [
+      "usage-hold",
+      {
+        holds: {
+          codex: {
+            used: 85,
+            at: now,
+            since: now,
+            until: "2026-10-09T13:00:00Z",
+          },
+        },
+      },
+    ],
+  ] satisfies [string, Parameters<typeof decide>[0]][]) {
+    const launch = launchOf(decide({ ...base, ...denial }));
+    assert.equal(launch?.model, "claude-initial", kind);
+    assert.equal(launch?.effort, "medium", kind);
+    assert.equal(launch?.standIn, undefined, kind);
+    assert.equal(launch?.modelDecision?.primaryDenial?.kind, kind);
+    assert.deepEqual(
+      launch?.modelDecision?.declined.map(({ model, denial }) => [
+        model.model,
+        denial.kind,
+      ]),
+      [["gpt-denied-first", kind]],
+    );
+  }
+  const exhausted = skipOf(
+    decide({
+      ...base,
+      settings: {
+        ...alternativeSettings,
+        caps: { codex: 0, "claude-code": 0 },
+      },
+    }),
+  )?.modelDecision;
+  assert.equal(exhausted?.actual, null);
+  assert.deepEqual(
+    exhausted?.declined.map(({ model }) => model.model),
+    ["gpt-denied-first", "claude-initial", "claude-denied-last"],
+  );
+
+  for (const codex of [
+    null,
+    fresh({ ...weekly(95), at: "2026-10-09T10:00:00Z" }, new Date(now)),
+  ])
+    assert.equal(
+      launchOf(decide({ ...base, usage: { codex } }))?.model,
+      "gpt-primary",
+    );
+});
+
+test("retry, pins, and empty chains keep their stage authority", () => {
+  const base = {
+    resolver: alternativeRegistry(),
+    settings: alternativeSettings,
+    usage: { codex: weekly(90) },
+  };
+  const retry = {
+    ...base,
+    issues: [issue(4, [...claimed, "model:gpt-label"])],
+    runs: [failedFirst],
+  };
+  assert.equal(launchOf(decide(retry))?.model, "claude-retry");
+  const pinned = skipOf(
+    decide({
+      ...retry,
+      policy: {
+        version: 1,
+        fallback: "host-default",
+        runKinds: { implement: { retry: { source: "issue-label" } } },
+      },
+    }),
+  )?.modelDecision;
+  assert.equal(pinned?.primary.source, "issue-label");
+  assert.equal(pinned?.actual, null);
+  assert.deepEqual(pinned?.declined, []);
+  assert.equal(
+    launchOf(
+      decide({
+        ...retry,
+        policy: {
+          version: 1,
+          fallback: "host-default",
+          runKinds: {
+            implement: { retry: { provider: "codex", model: "gpt-preferred" } },
+          },
+        },
+      }),
+    )?.model,
+    "claude-retry",
+  );
+  assert.deepEqual(
+    skipOf(decide({ ...base, issues: [issue(4, [labels.triage])] }))
+      ?.modelDecision?.declined,
+    [],
+  );
+  assert.equal(
+    launchOf(decide({ ...base, issues: [issue(4, [labels.triage])] })),
+    undefined,
+  );
+
+  const wait: ModelPolicy = { version: 1, fallback: "wait", runKinds: {} };
+  assert.deepEqual(
+    skipOf(decide({ ...base, policy: wait }))?.modelDecision?.declined,
+    [],
+  );
+  assert.equal(launchOf(decide({ ...base, policy: wait })), undefined);
+});
+
+test("review prefers authorized diversity while healthy and respects the actual implementing attempt", () => {
+  const base = {
+    resolver: alternativeRegistry(),
+    settings: alternativeSettings,
+    issues: [issue(4, claimed)],
+    runs: [
+      ended(
+        { provider: "codex", continuation: { attempt: 2, handBacks: 1 } },
+        true,
+      ),
+    ],
+  };
+  const requested = { ...base, kinds: { differentProvider: true } };
+  const picked = launchOf(decide(requested));
+  assert.equal(picked?.model, "claude-review");
+  assert.equal(picked?.selection, "diversity");
+  assert.deepEqual(picked?.modelDecision?.diversity, {
+    implementedBy: "codex",
+    outcome: "satisfied",
+  });
+  assert.equal(launchOf(decide(base))?.model, "gpt-primary");
+  assert.equal(launchOf(decide(base))?.modelDecision?.diversity, undefined);
+  const unavailable = launchOf(
+    decide({ ...requested, usage: { "claude-code": weekly(80) } }),
+  );
+  assert.equal(unavailable?.model, "gpt-primary");
+  assert.equal(unavailable?.modelDecision?.diversity?.outcome, "unavailable");
+
+  const pinnedPolicy: ModelPolicy = {
+    version: 1,
+    fallback: "host-default",
+    runKinds: { review: { source: "issue-label" } },
+  };
+  for (const [model, outcome] of [
+    ["gpt-pin", "unavailable"],
+    ["claude-pin", "satisfied"],
+  ]) {
+    const pinned = launchOf(
+      decide({
+        ...requested,
+        policy: pinnedPolicy,
+        issues: [issue(4, [...claimed, `model:${model}`])],
+      }),
+    );
+    assert.equal(pinned?.model, model);
+    assert.equal(pinned?.modelDecision?.diversity?.outcome, outcome);
+  }
+
+  const retryProvider = launchOf(
+    decide({
+      ...requested,
+      runs: [
+        ended({ provider: "claude-code", continuation: { attempt: 2 } }, true),
+      ],
+      usage: { codex: weekly(85) },
+    }),
+  );
+  assert.equal(retryProvider?.selection, "fallback");
+  assert.equal(retryProvider?.model, "claude-review");
+  assert.equal(retryProvider?.modelDecision?.diversity?.outcome, "unavailable");
+});
+
+test("shared implement limits keep diagnostic precedence and prevent alternative selection", () => {
+  const base = {
+    resolver: alternativeRegistry(),
+    settings: alternativeSettings,
+  };
+  for (const implement of [{ total: 0 }, { perRepository: 0 }]) {
+    const input = { ...base, settings: { ...alternativeSettings, implement } };
+    for (const codex of [weekly(10), weekly(90)]) {
+      const decisions = decide({ ...input, usage: { codex } });
+      assert.equal(launchOf(decisions), undefined);
+      const skip = skipOf(decisions);
+      assert.equal(skip?.modelDecision?.reason, "shared-capacity");
+      assert.deepEqual(skip?.modelDecision?.declined, []);
+      assert.match(
+        skip?.reason ?? "",
+        codex.used === 90 ? /codex usage/ : /implement cap/,
+      );
+    }
+  }
+  const held = decide({
+    ...base,
+    details: { factoryHold: [42] },
+    usage: { codex: weekly(90) },
+  });
+  assert.equal(launchOf(held), undefined);
+  assert.equal(skipOf(held)?.hold, holdKeys.factory);
+});
+
+test("each supported single provider runs all four stages with or without requested diversity", () => {
+  for (const [provider, slug] of [
+    ["claude-code", "claude-one"],
+    ["codex", "gpt-one"],
+  ]) {
+    const resolver = createRegistry(
+      { [provider]: { credential: "/unused" } },
+      {
+        effort: "high",
+        default: slug,
+        retry: slug,
+        alternatives: { review: [] },
+      },
+    );
+    const settings = {
+      defaultModel: slug,
+      retryModel: slug,
+      caps: { [provider]: 2 },
+    };
+    assert.deepEqual(stages(undefined, [], settings, resolver), {
+      triage: `${provider}/${slug}@high host-default`,
+      initial: `${provider}/${slug}@high host-default`,
+      retry: `${provider}/${slug}@high host-default`,
+      review: `${provider}/${slug}@high host-default`,
+    });
+    const review = launchOf(
+      decide({
+        resolver,
+        settings,
+        kinds: { differentProvider: true },
+        issues: [issue(4, claimed)],
+        runs: [ended({ provider }, true)],
+      }),
+    );
+    assert.equal(review?.provider, provider);
+    assert.equal(review?.modelDecision?.diversity?.outcome, "unavailable");
+  }
+});
+
 function stages(
   policy?: ModelPolicy,
   issueLabels: string[] = [],
@@ -2059,6 +2402,14 @@ test("an unavailable preference waits, or takes an available host default under 
     "provider-b/model-host",
   );
   assert.equal(fallback.selection, "fallback");
+  assert.equal(
+    fallback.modelDecision?.authorization,
+    "repository-host-default",
+  );
+  assert.equal(
+    fallback.modelDecision?.primaryDenial?.kind,
+    "provider-capacity",
+  );
   // An unavailable host default waits too, without any other substitution.
   assert.equal(
     launchOf(decide({ issues, runs: busy, policy: policy("host-default") })),
@@ -2265,7 +2616,7 @@ for (const scenario of [
     };
 
     test(`${scenario.name}: ${name} retries before review or merge`, () => {
-      assert.deepEqual(decide(input), [
+      assert.partialDeepStrictEqual(decide(input), [
         {
           kind: "launch",
           ...at,

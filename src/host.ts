@@ -147,6 +147,7 @@ import { createUsage } from "./usage.ts";
 import { createQuota, permissionRefusal, QuotaHeld } from "./quota.ts";
 import {
   CommentPublicationHold,
+  describeModelDecision,
   stopAction,
   type Action,
   type StopProjection,
@@ -162,7 +163,7 @@ import {
   type EntryPointResult,
 } from "./runner.ts";
 import { githubRunnerReads } from "./runner-github.ts";
-import { reconcilePublicationHold } from "./hold-comments.ts";
+import { holdKeys, reconcilePublicationHold } from "./hold-comments.ts";
 import { silentWaitMilliseconds, silentWaitMinutes } from "./wait.ts";
 
 export type HostPorts = {
@@ -1845,6 +1846,7 @@ export function createHost(
       selection: decision.selection,
       ...(decision.standIn && { standIn: decision.standIn }),
       ...(decision.diversity && { diversity: decision.diversity }),
+      ...(decision.modelDecision && { modelDecision: decision.modelDecision }),
       ...(mergeRelaunchHeads.length && { mergeRelaunchHeads }),
       holdObserved: observeHolds(holdObserved, pass),
       ownedPullRequests:
@@ -2476,6 +2478,8 @@ export function createHost(
           continuation: run.continuation,
           ...(run.selection && { selection: run.selection }),
           ...(run.standIn && { standIn: run.standIn }),
+          ...(run.diversity && { diversity: run.diversity }),
+          ...(run.modelDecision && { modelDecision: run.modelDecision }),
           holdObserved: run.holdObserved,
           ownedPullRequests: run.ownedPullRequests,
           ...(run.result && { result: run.result }),
@@ -2503,14 +2507,27 @@ export function createHost(
       if (!pass.read || !pass.platform) continue;
       for (const issue of pass.read.issues) {
         if (interrupting) break;
-        const holds = decisions.flatMap((decision) =>
-          decision.repository === pass.name &&
-          decision.issue === issue.number &&
-          decision.kind === "skip" &&
-          decision.hold
+        const holds = decisions.flatMap((decision) => {
+          if (
+            decision.repository !== pass.name ||
+            decision.issue !== issue.number ||
+            decision.kind !== "skip"
+          )
+            return [];
+          if (decision.modelDecision?.declined.length)
+            return [
+              {
+                key: holdKeys.admission,
+                reason: describeModelDecision(
+                  decision.modelDecision,
+                  decision.reason,
+                ),
+              },
+            ];
+          return decision.hold
             ? [{ key: decision.hold, reason: decision.reason }]
-            : [],
-        );
+            : [];
+        });
         try {
           await pass.platform.reconcileHolds(
             issue.number,
@@ -2779,6 +2796,7 @@ function runFacts(run: Run) {
     model: run.model,
     effort: run.effort,
     standIn: run.standIn,
+    modelDecision: run.modelDecision,
     attempt: run.continuation.attempt,
     round:
       run.continuation.runKind === "review" ||

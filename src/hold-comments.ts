@@ -4,6 +4,7 @@ import type { Comment, IssueTracker } from "@lutzseverino/postern";
 
 export const holdKeys = {
   model: "model-label",
+  admission: "model-admission",
   factory: "factory-hold",
   release: "release-hold",
   configuration: "repository-configuration",

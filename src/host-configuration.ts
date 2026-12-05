@@ -8,6 +8,7 @@ import type { PlatformName } from "@lutzseverino/postern";
 import {
   adapterNames,
   createRegistry,
+  modelStages,
   type ModelSettings,
   type ProviderSettings,
 } from "./providers.ts";
@@ -300,6 +301,12 @@ function hostConfigurationProblems(value: unknown): string[] {
           retry: text(),
           triage: text(),
           review: text(),
+          alternatives: object(
+            Object.fromEntries(
+              modelStages.map((stage) => [stage, list(text(), {})]),
+            ),
+            [...modelStages],
+          ),
           allowed: list(text(), { nonEmpty: true }),
           metadata: record(
             (entry, path, problems) => {
@@ -323,7 +330,7 @@ function hostConfigurationProblems(value: unknown): string[] {
             () => null,
           ),
         },
-        ["triage", "review", "allowed", "metadata"],
+        ["triage", "review", "alternatives", "allowed", "metadata"],
       ),
       // Both durations become timers, which wait at most 2^31 - 1 milliseconds.
       timeLimitMinutes: number(

@@ -89,6 +89,12 @@ and nothing comes from environment variables.
     "effort": "high",
     "default": "claude-sonnet-5-5",
     "retry": "claude-opus-5-5@xhigh",
+    "alternatives": {
+      "initial": [],
+      "retry": ["codex/gpt-5.5@high"],
+      "triage": ["codex/gpt-5.5"],
+      "review": ["codex/gpt-5.5", "claude-opus-5-5"]
+    },
     "metadata": {
       "claude-sonnet-5-5": {
         "guidance": "Routine implementation and triage",
@@ -133,7 +139,8 @@ and nothing comes from environment variables.
 | `providers.claude-code.usageCredential` | Optional absolute path of a host-renewed Claude interactive-login copy, used only for usage reads. A configured but unusable copy never falls back to the launch token. See [Claude usage login](#claude-usage-login).                               |
 | `models.default`                        | The model an issue's implement attempt runs on without a model label or a [model policy](#model-selection) preference, and a triage or review run's without `models.triage` or `models.review`.                                                      |
 | `models.triage`                         | Optional default model for [triage runs](factory-configuration.md#run-kinds). Without it, triage takes `models.default`.                                                                                                                             |
-| `models.review`                         | Optional default model for review runs. Without it, review takes `models.default`. Only an explicit value is a review's [provider diversity](#provider-diversity) alternative.                                                                       |
+| `models.review`                         | Optional default model for review runs. Without it, review takes `models.default`.                                                                                                                                                                   |
+| `models.alternatives`                   | Optional [ordered alternatives](#stage-alternatives) for `initial`, `retry`, `triage` and `review`.                                                                                                                                                  |
 | `models.allowed`                        | Optional non-empty list of unique model names, without efforts. Every entry must resolve through a configured provider. Default and retry must be listed; provider and model are compared, ignoring effort. Without it, no membership check applies. |
 | `models.retry`                          | The model a failed first implement attempt retries on, unless the repository's model policy prefers another.                                                                                                                                         |
 | `models.effort`                         | Required nonempty host-wide reasoning effort. Each provider validates it wherever it is effective. There is no implicit adapter default.                                                                                                             |
@@ -478,7 +485,7 @@ pair's [stand-in](#stand-ins).
 Metadata uses the resolver's canonical `<provider>/<model>` identity. Bare
 and qualified aliases are deduplicated; conflicting metadata is refused.
 Keys cannot contain `@<effort>`. The exposed catalog is the finite union of
-metadata, default/retry/per-kind selections and `allowed` identities, sorted
+metadata, stage defaults and `allowed` identities, sorted
 by canonical identity. An unrestricted provider does not enumerate every
 possible model. Guidance is optional, including on a configured default.
 
@@ -504,31 +511,51 @@ it came from (`selection` in its run record: `issue-label`, `policy`,
 - A hand-back from review resolves as an initial implement attempt; an
   interrupted, paused or merge relaunch keeps the model it recorded.
 
-Every fresh choice then passes through these steps before it launches:
-
-```text
-choose the stage's model → review diversity → stand-in step
-  → availability and the policy's fallback → launch
-```
-
-A relaunch that keeps its recorded model skips the stand-in step, and keeps a
-stand-in it recorded.
+Provider admission and applicable shared gates apply before launch. A fresh
+launch may select an authorized stage alternative when provider admission
+denies the primary or when review requests provider diversity. A healthy host
+default still eligible after that decision can use the [stand-in step](#stand-ins).
+A relaunch keeps its recorded model and selection explanation.
 
 A stage preference of `{ "source": "issue-label" }` reuses the issue's model
-label, for example to keep retries on it; without a label that stage holds
-with a model-label hold comment rather than inventing a model. Several,
+label, for example to keep retries on it. A stage selecting a label runs that
+model or waits. A missing label for a label preference produces a model-label
+hold comment. Several,
 unresolvable or unlisted model labels hold every continuation of the issue, as
 before, whatever the stage would select. A policy preference outside the
 host's capabilities holds the same way.
+
+### Stage alternatives
+
+`models.alternatives` is an optional object. It accepts only `initial`, `retry`,
+`triage` and `review`. Each value is an ordered array of model selections using
+`<slug>` or `<provider>/<slug>`, optionally followed by `@<effort>`. Each entry
+must resolve through a configured provider, meet `models.allowed` if set, and
+use an effort accepted by its own provider. The stage rejects repeated canonical
+provider/model identities, including the stage's host default and aliases that
+differ only in spelling or effort. Errors name the entry's configuration path.
+
+An omitted key or empty array adds no alternatives. Inherited defaults use the
+chain for the stage being launched. The factory evaluates only that stage's
+declared candidates, in order within a provider preference, and checks each
+against its own admission gates. The selected candidate launches with its own
+effort and completes the selection step.
+
+The run record's `modelDecision` and the run comment describe the primary,
+its source, the model that ran, the authority for the choice, and provider or
+diversity reasons where applicable. The host status file records the same
+decision data for waits. An exhausted chain also appears in the active pass's
+hold details or the legacy hold notice.
 
 ### Repository model policy
 
 For version 3 factory configurations, the optional repository-owned
 `.scriptorium/model-policy.json` holds the repository's preferences.
-Version 2 ignores this file and keeps its issue-label selection and host defaults.
+Version 2 ignores this file and uses its issue-label selection and host stage choices.
 The factory reads it from the same default-branch
-revision as `.scriptorium/config.json`, never from a run's pull request. Without
-the file, every launch takes the host's defaults, including `models.retry`.
+revision as `.scriptorium/config.json`, never from a run's pull request. A
+repository without a model policy uses the host's stage defaults and alternatives
+for stages whose selection is unpinned.
 A present file that is unreadable, not JSON or invalid pauses the repository
 with its correction, as invalid configuration does; it never reads as absence.
 [Coverage](#coverage) reports which path the pass read the policy from.
@@ -559,26 +586,25 @@ optional and falls back to the host default. A selection is exactly
 an omitted effort takes the model override, then host effort. Unknown fields, mixed
 selections and empty or untrimmed strings are invalid.
 
-`fallback` says what a launch does when its chosen model is valid but
-unavailable this pass, because its provider is at its cap, drained or under
-an owner hold. `wait` keeps the same issue, work and PR waiting, with the
-reason in the log and status file, and launches once the choice is available
-or the policy changes. `host-default` launches on that kind's host default
-instead when it is available, and otherwise waits. Neither starts a retry,
-substitutes another model or changes the issue's label. Without a policy
-file, an unavailable choice waits.
+`fallback` governs access to the stage's host choices when the primary is at
+its provider cap, drained, under a usage hold or under an owner hold. It also
+governs the candidate inventory for requested review diversity. `wait` leaves
+the primary as the sole choice for those decisions. `host-default` authorizes
+the stage's host default followed by its alternatives. Repository and quota
+holds, readiness, and shared implement capacity still gate work on any provider.
 
 ### Provider diversity
 
 When the repository's configuration sets
 `runKinds.review.differentProvider`, a review compares its chosen provider
 with the provider of the implement attempt that produced the PR, including a
-retry or a hand-back. A different provider satisfies it. When they match, the
-only alternative is an explicit `models.review`: the review switches to it
-when the repository has no model policy or its fallback is `host-default`, and
-that model is available on another provider. Otherwise it runs on its choice,
-and the log says provider diversity was unavailable. It never searches the
-host's models for another provider and never waits for diversity alone.
+retry or a hand-back. A launchable primary on a different provider satisfies the
+request. If the primary shares the implementing provider or cannot launch, the
+factory considers authorized alternatives on different providers first. When
+none can launch, any launchable authorized same-provider choice can satisfy
+admission, and the run records diversity as unavailable. A review pinned to a
+label reports the actual provider comparison. A chain alone does not request
+diversity.
 
 ### Stand-ins
 
@@ -608,29 +634,16 @@ drain threshold, which a host that sets none never reaches. Its usage is
 unknown, never spare, without a fresh reading or without such a window. The
 [launch budget](#read-only-launch-budget) shows each provider's `spareUsage`.
 
-The stand-in step takes the fresh choice and tries its declared broader
-models in declaration order. A broader model stands in, and launches with
-`selection: "stand-in"`, when its provider can launch now, under its cap, its
-usage hold and threshold and its owner hold, and either:
+The stand-in step applies to an available fresh host default. It takes the first
+directly declared broader model whose provider can launch now and has fresh
+spare usage, while respecting requested review diversity. Otherwise the host
+default runs. Repository `wait` leaves this pace decision available on a host
+default. The stand-in resolves effort from its own metadata override, then
+`models.effort`.
 
-- its provider has spare usage; or
-- the chosen model's provider cannot launch, and the broader provider has a
-  fresh reading below the configured drain threshold, which a reserve raise
-  does not lift.
-
-Otherwise the next one is tried, and without a stand-in the choice stands.
-A review never stands in onto the provider that implemented its change. The
-stand-in resolves its own effort, from its `models.metadata` override, then
-`models.effort`; an explicit effort on the chosen model does not carry over.
-The availability gate and the policy's `fallback` then apply to the model the
-step returned. The run record keeps the chosen identity and the reason as
-`standIn`, and the run comment says the chosen model and why a stand-in ran,
-with the numbers: `spare usage (30% used, 50% elapsed)`, or `chosen provider
-cannot launch` with the gate's reason.
-
-`scriptorium status` prints the same step's pick for each narrower model, so
-a hand launch runs what the factory would, as
-[Narrower models](#narrower-models) describes.
+The run record keeps the chosen identity and reason in `standIn`, and the run
+comment shows the usage and elapsed percentages. Historical records can also
+show `chosen provider cannot launch` with the gate's reason.
 
 ## Repository conventions
 

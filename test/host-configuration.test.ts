@@ -46,6 +46,63 @@ function read(path: string) {
   return { configuration, warnings };
 }
 
+test("stage alternatives accept ordered model selections and name invalid entries", (t) => {
+  const path = join(directory(t), "host.json");
+  const base = JSON.parse(readFileSync(fixture("valid"), "utf8"));
+  const allowed = ["claude-sonnet-5-5", "claude-opus-5-5", "gpt-6.2-sol"];
+  const write = (alternatives: unknown) =>
+    writeFileSync(
+      path,
+      JSON.stringify({
+        ...base,
+        models: { ...base.models, allowed, alternatives },
+      }),
+    );
+  const alternatives = {
+    initial: [],
+    retry: ["gpt-6.2-sol@medium", "claude-sonnet-5-5"],
+    triage: ["gpt-6.2-sol"],
+    review: ["claude-opus-5-5"],
+  };
+  write(alternatives);
+  assert.deepEqual(read(path).configuration.models.alternatives, alternatives);
+
+  for (const [invalid, problem] of [
+    [
+      { merge: [] },
+      /models\.alternatives\.merge: is not a host configuration field/,
+    ],
+    [{ retry: "gpt-6.2-sol" }, /models\.alternatives\.retry: is not a list/],
+    [
+      { review: ["other/model"] },
+      /models\.alternatives\.review\[0\]: provider other is not configured/,
+    ],
+    [
+      { review: ["gpt-unlisted"] },
+      /models\.alternatives\.review\[0\]: model codex\/gpt-unlisted is not in models.allowed/,
+    ],
+    [
+      { review: ["gpt-6.2-sol@invalid"] },
+      /models\.alternatives\.review\[0\]: effort "invalid"/,
+    ],
+    [
+      { review: ["codex/gpt/invalid"] },
+      /models\.alternatives\.review\[0\]: expected a model slug/,
+    ],
+    [
+      { review: ["codex/gpt-6.2-sol@high", "gpt-6.2-sol@medium"] },
+      /models\.alternatives\.review\[1\]: repeats codex\/gpt-6.2-sol/,
+    ],
+    [
+      { review: ["claude-code/claude-sonnet-5-5"] },
+      /models\.alternatives\.review\[0\]: repeats claude-code\/claude-sonnet-5-5/,
+    ],
+  ] as const) {
+    write(invalid);
+    assert.match(refused(path).join("\n"), problem);
+  }
+});
+
 test("the optional runner names served repositories and the runner account's token command", (t) => {
   const path = join(directory(t), "host.json");
   const base = JSON.parse(readFileSync(fixture("valid"), "utf8"));
