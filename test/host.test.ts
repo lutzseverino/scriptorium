@@ -762,7 +762,7 @@ function fakePlatform(
           assert.equal(options.path, "/graphql");
           const body = options.body as {
             query: string;
-            variables: { number: number };
+            variables: { number: number; label?: string };
           };
           if (body.query.includes("FactoryRepositoryOwner")) {
             await request("repositoryOwner");
@@ -793,9 +793,22 @@ function fakePlatform(
               data: { data: { viewer: { login: viewer?.login } } },
             };
           }
-          if (body.query.includes("FactoryReleaseHold")) {
-            await request("releaseHold");
-            const numbers = releaseHolds[repository] ?? [];
+          if (
+            body.query.includes("FactoryReleaseHold") ||
+            body.query.includes("FactorySkippedPullRequests")
+          ) {
+            const skip = body.query.includes("FactorySkippedPullRequests");
+            await request(skip ? "skippedPullRequests" : "releaseHold");
+            const numbers = skip
+              ? state[repository]
+                  .filter(
+                    (issue) =>
+                      issue.isPullRequest &&
+                      issue.state === "OPEN" &&
+                      issue.labels.includes(body.variables.label!),
+                  )
+                  .map((issue) => issue.number)
+              : (releaseHolds[repository] ?? []);
             if (numbers instanceof Error) throw numbers;
             return {
               status: 200,
@@ -8315,6 +8328,66 @@ for (const orphan of [false, true])
       orphan ? 1 : 2,
       "skipping did not consume the PR head",
     );
+  });
+
+for (const config of [
+  conventions,
+  {
+    version: 3,
+    labels: {
+      ready: conventions.labels.ready,
+      running: conventions.labels.running,
+      failed: conventions.labels.failed,
+      paused: conventions.labels.paused,
+    },
+    modelLabelPrefix: conventions.modelLabelPrefix,
+    contractResult,
+    runKinds: {
+      implement: { skill: conventions.skill, arguments: conventions.arguments },
+    },
+  },
+])
+  test(`an implement-only repository honors skip on its merge target, version ${config.version}`, async (t) => {
+    const skip = "manual-delivery";
+    const bare = remote(t, {
+      ...factoryFiles,
+      ".scriptorium/config.json": JSON.stringify({
+        ...config,
+        labels: { ...config.labels, skip },
+      }),
+    });
+    const pr = publishedPR(bare);
+    advanceDefault(bare);
+    const repository = "acme/widgets";
+    const run = host(t, {
+      repositories: {
+        [repository]: [
+          { number: 4, labels: ["factory:running"], branchPullRequests: [pr] },
+          { number: pr.number, isPullRequest: true, labels: [skip] },
+        ],
+      },
+      remotes: { [repository]: bare },
+    });
+
+    await run.tick();
+    assert.equal(run.launched.length, 0, "a skipped PR stays on hand delivery");
+    const target = run.github.find(repository, pr.number);
+    target.labels = [];
+    run.github.failedRequests.set(
+      `${repository} skippedPullRequests`,
+      new PlatformError("invalidResponse", "unreadable"),
+    );
+    await run.tick();
+    assert.equal(run.launched.length, 0, "an unreadable skip label waits");
+    run.github.failedRequests.delete(`${repository} skippedPullRequests`);
+    const decisions = await run.tick();
+    assert.equal(
+      run.launched.length,
+      1,
+      "removing skip leaves the head eligible",
+    );
+    const launch = decisions.find((decision) => decision.kind === "launch");
+    assert.equal(launch?.continuation.mergeRelaunch?.number, pr.number);
   });
 
 test("a merged closing-reference PR closes its issue and clears factory state", async (t) => {
