@@ -461,8 +461,11 @@ and hold labels to the repository.
 
 When `labels.skip` is configured, an issue carrying that label stays outside
 factory triage, fresh pickup, retry, resume and merge or review continuations.
-The factory also observes the label on a pull request before taking it up for
-review. Adding the label while a writer is running lets that run continue.
+Before launching a writer or reviewer, the factory checks the label on the
+PRs the launch continues and on PRs sharing a branch it will use. This
+includes a closed, unmerged PR that a worker could reopen after a stop.
+A failed PR skip lookup defers these launches until the next complete read.
+Adding the label while a writer is running lets that run continue.
 For example, `"skip": "manual-delivery"` produces the fresh pickup reason
 ``labelled `manual-delivery`; delivered outside the factory`` in status and logs.
 Removing the label makes the work eligible again under the usual rules.

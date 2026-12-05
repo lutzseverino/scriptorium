@@ -1832,6 +1832,7 @@ test("a run's pull request is its repository's own, from a closing reference or 
   const candidate = {
     number: 2,
     headCommit: "a".repeat(40),
+    headBranch: "factory/issue-4",
     baseBranch: "main",
     createdAt: "2026-10-09T12:00:00Z",
   };
@@ -1855,7 +1856,11 @@ test("a run's pull request is its repository's own, from a closing reference or 
   );
   assert.deepEqual(
     await observed([pull(2, "OPEN", { headRefName: "other" })], []),
-    { state: "open", ownedPullRequests: [2], mergeCandidate: candidate },
+    {
+      state: "open",
+      ownedPullRequests: [2],
+      mergeCandidate: { ...candidate, headBranch: "other" },
+    },
     "verified factory author qualifies",
   );
   for (const author of ["person", "arbitrary[bot]"])
@@ -1943,7 +1948,10 @@ test("a run's pull request is its repository's own, from a closing reference or 
   ).pullRequestObservation(4, "2026-10-09T12:00:01Z");
   assert.equal(authored.state, "open");
   assert.deepEqual(authored.ownedPullRequests, [2]);
-  assert.deepEqual(authored.mergeCandidate, candidate);
+  assert.deepEqual(authored.mergeCandidate, {
+    ...candidate,
+    headBranch: "other",
+  });
 
   for (const [state, details, viewerStatus] of [
     ["CLOSED", {}, 200],
@@ -2191,6 +2199,88 @@ test("unreadable or incomplete release holds never imply no hold", async () => {
       }).readReleaseHold(),
     );
   }
+});
+
+test("PR skip admission reads open and closed unmerged targets, with local branches, over every page", async () => {
+  const { connection, requests } = github((request, body) => {
+    assert.equal(request, "FactorySkippedPullRequests");
+    assert.match(body.query, /states: \[OPEN, CLOSED\]/);
+    assert.match(
+      body.query,
+      /nodes \{ number headRefName isCrossRepository \}/,
+    );
+    assert.equal(body.variables.label, "manual-delivery");
+    const after = body.variables.after;
+    assert.ok(after === null || after === "page-2");
+    return {
+      status: 200,
+      data: {
+        data: {
+          repository: {
+            pullRequests: {
+              totalCount: 2,
+              nodes:
+                after === null
+                  ? [
+                      {
+                        number: 41,
+                        headRefName: "factory/issue-4",
+                        isCrossRepository: true,
+                      },
+                    ]
+                  : [
+                      {
+                        number: 40,
+                        headRefName: "factory/issue-4",
+                        isCrossRepository: false,
+                      },
+                    ],
+              pageInfo: {
+                hasNextPage: after === null,
+                endCursor: after === null ? "page-2" : null,
+              },
+            },
+          },
+        },
+      },
+    };
+  });
+  const platform = repositoryPlatform(connection, {
+    ...configuration,
+    labels: { ...labels, skip: "manual-delivery" },
+  });
+  assert.deepEqual(await platform.readSkippedPullRequests(), [
+    { number: 40, headBranch: "factory/issue-4" },
+    { number: 41 },
+  ]);
+  assert.deepEqual(requests, [
+    "FactorySkippedPullRequests",
+    "FactorySkippedPullRequests",
+  ]);
+});
+
+test("a missing PR head makes the skip inventory unreadable", async () => {
+  const { connection } = github(() => ({
+    status: 200,
+    data: {
+      data: {
+        repository: {
+          pullRequests: {
+            totalCount: 1,
+            nodes: [{ number: 41, isCrossRepository: false }],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      },
+    },
+  }));
+  await assert.rejects(
+    repositoryPlatform(connection, {
+      ...configuration,
+      labels: { ...labels, skip: "manual-delivery" },
+    }).readSkippedPullRequests(),
+    { reason: "invalidResponse" },
+  );
 });
 
 test("a factory hold reads every open labelled issue and PR through authenticated pages", async () => {

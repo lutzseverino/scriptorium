@@ -1321,7 +1321,7 @@ const ownedPullRequestContinuations = [
       ended: { interrupted: true },
     }),
     continuation: { runKind: "review", target: pr, relaunch: true },
-    excluded: "release",
+    excluded: "skip",
   },
   {
     name: "review hand-back",
@@ -1336,7 +1336,7 @@ const ownedPullRequestContinuations = [
       ended: { timedOut: false, pullRequest: "none" },
     }),
     continuation: { target: pr, attempt: 2 },
-    excluded: "fail",
+    excluded: "skip",
   },
 ] as const;
 
@@ -3161,9 +3161,8 @@ test("trusted unowned draft and ready PRs start review with and without linked i
               {
                 ...candidate,
                 pullRequest: {
-                  target: pr,
+                  target: { ...pr, headBranch: "factory/issue-4" },
                   draft,
-                  headBranch: "factory/issue-4",
                 },
               },
             ],
