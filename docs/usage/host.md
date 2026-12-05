@@ -214,6 +214,59 @@ accepted roles and accounts that never authorize. A standards profile that
 provides factory settings, such as Repo Canon's factory profile, supplies
 defaults for them, but the factory reads only this file.
 
+### Host migration to v5.0.0
+
+V5 adds the optional host fields `models.alternatives` and
+`actionRequestJournalConsumed`. Under the release policy, a host schema change
+requires a major version even when the new fields are optional. A host pinned
+to v4 must deliberately promote v5; planning or merging its release candidate
+does not authorize publication or a live host edit.
+
+1. Review the [model selection migration](#migrating-from-the-original-191-selection)
+   before promotion. Initial implementation and hand-backs now honor strict
+   model pins. A healthy named repository preference is retained except for
+   authorized requested review diversity. Existing `narrowerThan` fit pairs
+   retain eligible available-host-default pace behavior, but no longer
+   authorize an outage switch.
+2. Prepare a host configuration for the v5 checkout. Omit
+   `models.alternatives` to add no fallback choices, or opt in per stage with
+   the [stage alternatives](#stage-alternatives) syntax. Keep identities within
+   configured providers and `models.allowed`, and check each candidate's own
+   effective effort. An inherited primary uses its stage's chain. On a
+   single-provider host, keep every default, preference and alternative on
+   that provider; requested diversity remains best effort.
+3. Review each repository's existing [model policy](#repository-model-policy).
+   `wait` declines the outage/diversity chain; `host-default` authorizes the
+   stage default and its ordered alternatives. An absent policy uses opted-in
+   host choices for unpinned stages. Factory configuration versions 2 and 3
+   remain supported; version 2 ignores the model policy. No configuration
+   version bump or synchronized repository adoption is required. After the
+   release is published, schema metadata can move to its
+   [tag-pinned schema](https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v5.0.0/schemas/factory-configuration.schema.json).
+4. From the v5 checkout, run
+   `node src/main.ts status /path/to/candidate-host.json --json` to validate
+   the candidate configuration and inspect gates before the separately
+   authorized host promotion. [Model advice](#model-advice) contains decisions
+   from the last admission pass; provider-only observations are partial and
+   never permit a hand launch to substitute a pinned model.
+5. Promote the authorized release and configuration together under the host's
+   normal stop/restart procedure. Preserve the state directory: interrupted,
+   paused and merge relaunches retain their recorded model and effort, and
+   historical outage stand-ins remain readable. Confirm new run decisions
+   explain primary authority, actual choice or wait, declined candidates and
+   requested diversity. Provider capacity, usage and owner holds still apply;
+   a provider switch cannot clear shared capacity, repository or quota holds.
+
+The sandbox image contract and agent layer are unchanged from v4.6.1; the
+canonical `.scriptorium/` inputs remain required. Hosts upgrading from older
+releases must also satisfy the [v4 prerequisites](#host-migration-to-v400).
+Keep `actionRequestJournalConsumed` omitted or false until the
+[consolidated-comment rollout](#consolidated-comments-and-rollout) has its
+staffed journal consumer and live acceptance. Installing v5 alone activates
+neither that route nor [body publication or v5 grant rollout](body-contracts.md#v5-grant-verdict-rollout).
+Installed guidance adoption, release publication and controlled live acceptance
+retain their separate delivery and authorization gates.
+
 ### Usage thresholds
 
 Each threshold applies to one provider at a time, across every repository,
@@ -612,6 +665,8 @@ label reports the actual provider comparison. A chain alone does not request
 diversity.
 
 ### Migrating from the original #191 selection
+
+Scriptorium v5.0.0 changes the shipped #191 authority rules as follows.
 
 Keep the issue label on initial implementation and its hand-backs to pin
 the model. A retry or another stage pins the same label when its policy selects
