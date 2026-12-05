@@ -1259,6 +1259,54 @@ test("a person's triage label starts a claimed triage run on the host's triage d
   );
 });
 
+test("an issue filed for triage with the configured skip label stays outside the factory", () => {
+  const skip = "manual-delivery";
+  const details = {
+    configuration: { ...configuration(), labels: { ...labels, skip } },
+  };
+  const filed = issue(4, [labels.triage, skip]);
+  assert.deepEqual(decide({ issues: [filed], details }), [
+    {
+      kind: "skip",
+      ...at,
+      reason:
+        "triage waits: labelled `manual-delivery`; delivered outside the factory",
+    },
+  ]);
+  filed.labels = [labels.triage];
+  assert.equal(
+    launchOf(decide({ issues: [filed], details }))?.continuation.runKind,
+    "triage",
+  );
+});
+
+test("the configured skip label on a pull request excludes independent review", () => {
+  const skip = "manual-delivery";
+  const details = {
+    configuration: { ...configuration(), labels: { ...labels, skip } },
+  };
+  for (const draft of [true, false]) {
+    const target = issue(pr.number, [skip], {
+      author: owner,
+      pullRequest: { target: pr, draft },
+    });
+    const input = { issues: [target], details };
+    assert.deepEqual(decide(input), [
+      {
+        kind: "skip",
+        repository: widgets,
+        issue: pr.number,
+        reason:
+          "review waits: labelled manual-delivery; delivered outside the factory",
+      },
+    ]);
+    target.labels = [];
+    assert.partialDeepStrictEqual(launchOf(decide(input)), {
+      continuation: { runKind: "review", target: pr },
+    });
+  }
+});
+
 test("a triage label from a bot, or an untraceable one, never starts triage", () => {
   for (const triage of [
     { at: now, actor: { kind: "bot", login: "github-actions[bot]" } as Actor },
