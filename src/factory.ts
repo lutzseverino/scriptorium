@@ -1136,7 +1136,14 @@ function continuationExclusions(
       ? next.run.ended
       : null;
   if (next.kind === "resume") {
-    if (exclusionReason(issue.labels, labels, "resume"))
+    if (
+      exclusionReason(
+        issue.labels,
+        labels,
+        "resume",
+        next.run.continuation.runKind,
+      )
+    )
       return [{ kind: "release", ...at }];
     // Its issue is told once, as the paused label replaces the running one.
     if (pause && !issue.labels.includes(labels.paused))

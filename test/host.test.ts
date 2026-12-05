@@ -11471,6 +11471,113 @@ test("triage receives host model facts through the shared launch boundary, inclu
   assert.equal(recordOf(run.state, 4, 1).effort, "low");
 });
 
+for (const ending of ["interrupted", "paused"] as const)
+  for (const triageLabel of ["state:triage", "needs-triage", null])
+    test(`${ending} triage from ${triageLabel ?? "an authorized opening"} relaunches the recorded attempt`, async (t) => {
+      const run = host(t, {
+        repositories: {
+          "acme/widgets": [
+            triageLabel
+              ? {
+                  number: 4,
+                  author: "reporter",
+                  labels: [triageLabel],
+                  timeline: [
+                    {
+                      event: "labeled",
+                      label: triageLabel,
+                      actor: "owner",
+                      at: "2026-10-09T11:00:00Z",
+                    },
+                  ],
+                }
+              : { number: 4, author: "owner", labels: [] },
+          ],
+        },
+        remotes: {
+          "acme/widgets": remote(t, {
+            ...kindsFiles,
+            ".scriptorium/config.json": JSON.stringify({
+              ...kindsConventions,
+              labels: {
+                ...kindsConventions.labels,
+                triage: triageLabel ?? kindsConventions.labels.triage,
+              },
+            }),
+          }),
+        },
+        configuration: {
+          models: {
+            effort: "medium",
+            default: "claude-sonnet-5-5",
+            retry: "gpt-5.5",
+            metadata: { "claude-sonnet-5-5": { effort: "low" } },
+          },
+        },
+      });
+      await run.tick();
+      assert.equal(run.launched.length, 1, run.reports.join("\n"));
+      const [first] = run.launched;
+      const { continuation } = recordOf(run.state, 4, 1);
+      assert.equal(continuation.runKind, "triage");
+      assert.ok(continuation.trigger);
+      assert.ok(continuation.recovery);
+      const checkout = first.options.cwd!;
+      write(checkout, { "untracked.txt": "triage work\n" });
+
+      if (ending === "interrupted") run.interrupt();
+      else {
+        endOnLimit(first);
+        first.finish(new Error("usage limit"));
+        await run.drain();
+        await run.tick();
+        run.usage["claude-code"] = 100;
+      }
+      run.configuration.models.default = "gpt-5.5";
+      run.configuration.models.effort = "xhigh";
+      run.configuration.models.metadata = {
+        "claude-sonnet-5-5": { effort: "high" },
+      };
+
+      const restarted = run.restart();
+      if (ending === "paused") {
+        await restarted.tick();
+        assert.match(
+          held(run, 4),
+          /usage 100% is at or above the 80% drain threshold/,
+        );
+        assert.equal(run.launched.length, 1);
+        assert.equal(recordOf(run.state, 4, 1).settled, false);
+        run.usage["claude-code"] = 12;
+      }
+      const decisions = await restarted.tick();
+      assert.equal(run.launched.length, 2, run.reports.join("\n"));
+      assert.deepEqual(
+        decisions.filter(({ kind }) => kind === "release"),
+        [],
+      );
+      assert.partialDeepStrictEqual(
+        decisions.filter(({ kind }) => kind === "launch"),
+        [
+          {
+            selection: "recorded",
+            provider: "claude-code",
+            model: "claude-sonnet-5-5",
+            effort: "low",
+            continuation: { ...continuation, relaunch: true },
+          },
+        ],
+      );
+      assert.equal(recordOf(run.state, 4, 1).settled, false);
+      assert.equal(run.launched[1].options.cwd, checkout);
+      assert.equal(
+        readFileSync(join(checkout, "untracked.txt"), "utf8"),
+        "triage work\n",
+      );
+      await restarted.tick();
+      assert.equal(run.launched.length, 2);
+    });
+
 test("a denied issue-label pin explains its wait before the first claim", async (t) => {
   const run = host(t, {
     repositories: {

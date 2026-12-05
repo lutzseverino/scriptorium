@@ -1076,6 +1076,79 @@ test("a resume takes the group of the run it relaunches, and a retry finishes on
     );
 });
 
+test("the triage label still stops other run kinds, and genuine stops release triage", () => {
+  const interrupted = { interrupted: true } as const;
+  const triaging = [labels.triage, labels.running];
+  const configurationWithWontfix = {
+    ...configuration(),
+    labels: { ...labels, wontfix: "declined" },
+  };
+  const triage = run({
+    continuation: { runKind: "triage" },
+    ended: interrupted,
+  });
+  for (const [issues, runs] of [
+    [[issue(4, triaging)], [run({ ended: interrupted })]],
+    [
+      [issue(4, triaging)],
+      [
+        run({
+          continuation: { runKind: "review", target: pr },
+          ended: interrupted,
+        }),
+      ],
+    ],
+    ...[
+      labels.owner,
+      labels.reporter,
+      labels.grill,
+      labels.carried,
+      "declined",
+    ].map((stop): [Issue[], Run[]] => [
+      [issue(4, [...triaging, stop])],
+      [triage],
+    ]),
+    // Closed issues are absent from the open snapshot.
+    [[], [triage]],
+  ] satisfies [Issue[], Run[]][]) {
+    const decisions = decide({
+      issues,
+      runs,
+      details: { configuration: configurationWithWontfix },
+    });
+    assert.equal(launchOf(decisions), undefined, JSON.stringify(issues));
+    assert.ok(
+      decisions.some(({ kind }) => kind === "release"),
+      JSON.stringify(issues),
+    );
+  }
+});
+
+test("an interrupted triage waits for provider capacity and the repository's factory hold", () => {
+  const input = {
+    issues: [issue(4, [labels.triage, labels.running], { triage: null })],
+    runs: [
+      run({
+        continuation: { runKind: "triage" },
+        ended: { interrupted: true },
+      }),
+    ],
+  };
+  for (const [options, reason] of [
+    [{ settings: { caps: { "provider-a": 0 } } }, /already runs its cap/],
+    [{ details: { factoryHold: [42] } }, /factory hold \(#42/],
+  ] satisfies [Parameters<typeof decide>[0], RegExp][]) {
+    const decisions = decide({ ...input, ...options });
+    assert.equal(launchOf(decisions), undefined);
+    assert.ok(!decisions.some(({ kind }) => kind === "release"));
+    assert.match(skipOf(decisions)!.reason, reason);
+  }
+  assert.partialDeepStrictEqual(launchOf(decide(input)), {
+    selection: "recorded",
+    continuation: { attempt: 1, runKind: "triage", relaunch: true },
+  });
+});
+
 test("answered stops on open PRs finish work, while external review and unobserved PRs start it", () => {
   const open = {
     number: 42,
