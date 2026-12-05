@@ -12,7 +12,7 @@ export const holdKeys = {
   parentReadiness: "parent-readiness",
 } as const;
 export type HoldKey = (typeof holdKeys)[keyof typeof holdKeys];
-export type Hold = { key: HoldKey; reason: string };
+export type Hold = { key: HoldKey; reason: string; details?: string[] };
 
 // A hold comment's marker line, keyed by its reason, and the wording of its
 // next line while the reason holds and once it is resolved.
@@ -20,6 +20,18 @@ const markerLine = /^<!-- scriptorium:hold:([a-z0-9-]+) -->$/m;
 const holding = "The factory is holding this issue: ";
 const resolved = "Resolved: this reason no longer holds the issue.";
 const publication = "publication";
+const declinedTitle = "Declined model candidates";
+const detailsStart = (title: string) =>
+  `<details>\n<summary>${title}</summary>\n\n`;
+
+export function declinedModelDetails(
+  details: string[],
+  title = declinedTitle,
+): string {
+  return details.length
+    ? `${detailsStart(title)}${details.map((line) => `- ${line}`).join("\n")}\n\n</details>`
+    : "";
+}
 
 // A retained publication manages its own hold, independently of admission.
 export async function reconcilePublicationHold(
@@ -51,22 +63,40 @@ export async function reconcileHolds(
 ): Promise<void> {
   const observed = comments ?? (await tracker.comments(issue));
   const preClaim = "pre-claim";
-  const pending = new Map<string, string>(
+  const pending = new Map<string, { reason: string; details?: string[] }>(
     compact && holds.length
-      ? [[preClaim, holds.map((hold) => hold.reason).join("; ")]]
-      : holds.map((hold) => [hold.key, hold.reason]),
+      ? [
+          [
+            preClaim,
+            {
+              reason: holds.map((hold) => hold.reason).join("; "),
+              details: holds.flatMap((hold) => hold.details ?? []),
+            },
+          ],
+        ]
+      : holds.map((hold) => [hold.key, hold]),
   );
   for (const comment of observed) {
     if (comment.author?.bot !== true || !isHoldComment(comment.body)) continue;
     const match = markerLine.exec(comment.body);
     if (!match || match[1] === publication) continue;
     const key = match[1];
-    const reason = pending.get(key);
-    await upsert(tracker, issue, comment, holdComment(key, reason));
+    const hold = pending.get(key);
+    await upsert(
+      tracker,
+      issue,
+      comment,
+      holdComment(key, hold?.reason, hold?.details),
+    );
     pending.delete(key);
   }
-  for (const [key, reason] of pending)
-    await upsert(tracker, issue, undefined, holdComment(key, reason));
+  for (const [key, hold] of pending)
+    await upsert(
+      tracker,
+      issue,
+      undefined,
+      holdComment(key, hold.reason, hold.details),
+    );
 }
 
 // A marker-keyed comment's write: the comment its marker found, edited only
@@ -83,18 +113,32 @@ export async function upsert(
     : tracker.updateComment(comment.id, body);
 }
 
-function holdComment(key: string, reason?: string): string {
-  return `<!-- scriptorium:hold:${key} -->\n${reason === undefined ? resolved : `${holding}${reason}.`}`;
+function holdComment(
+  key: string,
+  reason?: string,
+  details: string[] = [],
+): string {
+  const evidence = declinedModelDetails(details);
+  return `<!-- scriptorium:hold:${key} -->\n${reason === undefined ? resolved : `${holding}${reason}.${evidence ? `\n\n${evidence}` : ""}`}`;
 }
 
 // Whether a comment body is exactly one of the factory's hold comments, as
-// `holdComment` writes it with a one-line reason. Other text never counts.
+// `holdComment` writes it with a one-line reason and optional evidence.
 export function isHoldComment(body: string): boolean {
   const [marker, text, ...rest] = body.split("\n");
+  if (!markerLine.test(marker)) return false;
+  if (text === resolved) return rest.length === 0;
+  if (!text?.startsWith(holding) || !text.endsWith(".")) return false;
+  if (rest.length === 0) return true;
+  const evidence = rest.join("\n");
+  const start = `\n${detailsStart(declinedTitle)}`;
+  const end = "\n\n</details>";
   return (
-    rest.length === 0 &&
-    markerLine.test(marker) &&
-    (text === resolved ||
-      (text?.startsWith(holding) === true && text.endsWith(".")))
+    evidence.startsWith(start) &&
+    evidence.endsWith(end) &&
+    evidence
+      .slice(start.length, -end.length)
+      .split("\n")
+      .every((line) => line.startsWith("- "))
   );
 }

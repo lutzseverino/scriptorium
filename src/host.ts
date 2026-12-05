@@ -147,7 +147,7 @@ import { createUsage } from "./usage.ts";
 import { createQuota, permissionRefusal, QuotaHeld } from "./quota.ts";
 import {
   CommentPublicationHold,
-  describeModelDecision,
+  modelAdmissionHold,
   stopAction,
   type Action,
   type StopProjection,
@@ -163,7 +163,7 @@ import {
   type EntryPointResult,
 } from "./runner.ts";
 import { githubRunnerReads } from "./runner-github.ts";
-import { holdKeys, reconcilePublicationHold } from "./hold-comments.ts";
+import { reconcilePublicationHold } from "./hold-comments.ts";
 import { silentWaitMilliseconds, silentWaitMinutes } from "./wait.ts";
 
 export type HostPorts = {
@@ -2514,15 +2514,13 @@ export function createHost(
             decision.kind !== "skip"
           )
             return [];
-          if (decision.modelDecision?.declined.length)
+          if (decision.modelDecision)
             return [
-              {
-                key: holdKeys.admission,
-                reason: describeModelDecision(
-                  decision.modelDecision,
-                  decision.reason,
-                ),
-              },
+              modelAdmissionHold(
+                decision.modelDecision,
+                decision.reason,
+                decision.hold,
+              ),
             ];
           return decision.hold
             ? [{ key: decision.hold, reason: decision.reason }]

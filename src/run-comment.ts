@@ -22,11 +22,13 @@ import {
   type StandIn,
 } from "./factory.ts";
 import {
+  declinedModelDetails,
   holdKeys,
   isHoldComment,
   reconcileHolds as reconcileHoldNotices,
   upsert,
   type Hold,
+  type HoldKey,
 } from "./hold-comments.ts";
 import { roleNames, type Labels, type RoleName } from "./label-roles.ts";
 import type { InputResume } from "./platform.ts";
@@ -105,32 +107,98 @@ const modelAuthority = {
   "host-pace": "host spare-usage rule",
 };
 
-export function describeModelDecision(
-  decision: ModelDecision,
+// The run record keeps the full decision. The comment marker keeps only what
+// the writer needs to reproduce its summary and candidate examples.
+type CommentModelDecision = ModelDecision & {
+  declinedCount?: number;
+};
+const candidateExamples = 3;
+const modelText = (text: string) =>
+  text.length <= 160 ? text : `${text.slice(0, 159)}…`;
+const modelIdentity = ({ provider, model, effort }: Model) =>
+  `${provider}/${model}@${effort}`;
+
+function commentModelDecision({
+  paceDeclined: _paceDeclined,
+  declinedCount,
+  declined,
+  ...decision
+}: ModelDecision & { declinedCount?: number }): CommentModelDecision {
+  const model = <T extends Model>(value: T): T => ({
+    ...value,
+    model: modelText(value.model),
+  });
+  return {
+    ...decision,
+    primary: model(decision.primary),
+    actual: decision.actual && model(decision.actual),
+    primaryDenial: decision.primaryDenial && {
+      ...decision.primaryDenial,
+      reason: modelText(decision.primaryDenial.reason),
+    },
+    sharedCapacity:
+      decision.sharedCapacity && modelText(decision.sharedCapacity),
+    declinedCount: declinedCount ?? declined.length,
+    declined: declined.slice(0, candidateExamples).map((candidate) => ({
+      ...candidate,
+      model: model(candidate.model),
+      denial: {
+        ...candidate.denial,
+        reason: modelText(candidate.denial.reason),
+      },
+    })),
+  };
+}
+
+function describeModelDecision(
+  decision: CommentModelDecision,
   waitReason?: string,
 ): string {
   const { primary, actual, authorization, primaryDenial, declined, diversity } =
     decision;
-  const identity = ({ provider, model, effort }: Model) =>
-    `${provider}/${model}@${effort}`;
+  const count = decision.declinedCount ?? declined.length;
   return [
-    `Primary ${identity(primary)} (${primarySources[primary.source]})`,
-    actual ? `runs ${identity(actual)}` : "waits",
+    `Primary ${modelIdentity(primary)} (${primarySources[primary.source]})`,
+    actual ? `runs ${modelIdentity(actual)}` : "waits",
     modelAuthority[authorization],
     decision.reason === "review-diversity" && "requested provider diversity",
-    waitReason ?? primaryDenial?.reason,
+    waitReason === undefined ? primaryDenial?.reason : modelText(waitReason),
     decision.sharedCapacity &&
       !waitReason?.endsWith(decision.sharedCapacity) &&
       decision.sharedCapacity,
-    ...declined.map(
-      ({ model, authorization, denial }) =>
-        `declined ${identity(model)} (${modelAuthority[authorization]}: ${denial.reason})`,
-    ),
+    count > 0 && `${count} declined candidate${count === 1 ? "" : "s"}`,
     diversity &&
       `diversity ${diversity.outcome} (${diversity.implementedBy ?? "implementing provider unknown"})`,
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+function modelCandidateExamples(decision: CommentModelDecision): string[] {
+  const omitted =
+    (decision.declinedCount ?? decision.declined.length) -
+    decision.declined.length;
+  return [
+    ...decision.declined.map(({ model, authorization, denial }) =>
+      safeLine(
+        `Declined ${modelIdentity(model)} (${modelAuthority[authorization]}: ${denial.reason})`,
+      )!,
+    ),
+    ...(omitted > 0 ? [`${omitted} more candidates declined`] : []),
+  ];
+}
+
+export function modelAdmissionHold(
+  decision: ModelDecision,
+  reason: string,
+  key: HoldKey = holdKeys.admission,
+): Hold {
+  const comment = commentModelDecision(decision);
+  return {
+    key,
+    reason: safeLine(describeModelDecision(comment, reason))!,
+    details: modelCandidateExamples(comment),
+  };
 }
 
 function codeEnd(characters: string[], start: number): number | undefined {
@@ -549,7 +617,7 @@ export type RunUpdate = {
     save(placement: ResultPlacement): void;
     legacy(): Promise<string>;
   };
-  holds?: string[];
+  holds?: Hold[];
   final?: true;
   resume?: InputResume;
 };
@@ -699,7 +767,12 @@ type State = {
   resume?: InputResume;
   entries?: PassEntry[];
   holds?: string[];
-  holdHistory?: { phase: Phase; reason: string }[];
+  holdDetails?: string[];
+  holdHistory?: {
+    phase: Phase;
+    reason: string;
+    key?: typeof holdKeys.admission;
+  }[];
   phase?: Phase;
   action?: true;
   questionRun?: string;
@@ -1002,13 +1075,27 @@ export function issueComments(
     if (terminal && !results.some((entry) => entry.run === terminal.run))
       results.push(terminal);
     const holdHistory = [...(pass?.state.holdHistory ?? [])];
-    for (const reason of update.holds ?? [])
-      if (
-        !holdHistory.some(
-          (hold) => hold.phase === update.phase && hold.reason === reason,
-        )
-      )
-        holdHistory.push({ phase: update.phase, reason });
+    for (const { key, reason } of update.holds ?? []) {
+      const admission = key === holdKeys.admission;
+      const index = holdHistory.findIndex(
+        (hold) =>
+          hold.phase === update.phase &&
+          (admission ? hold.key === key : hold.reason === reason),
+      );
+      if (index === -1)
+        holdHistory.push({
+          phase: update.phase,
+          reason,
+          ...(admission && { key }),
+        });
+      else if (admission)
+        // Keep the latest admission explanation per phase as denials change.
+        holdHistory[index] = { phase: update.phase, reason, key };
+    }
+    const holds = update.holds?.map((hold) => hold.reason) ?? pass?.state.holds;
+    const holdDetails =
+      update.holds?.flatMap((hold) => hold.details ?? []) ??
+      pass?.state.holdDetails;
     const state: State = {
       phases: {
         ...phasesBefore,
@@ -1030,14 +1117,16 @@ export function issueComments(
       ...(update.final && { final: true }),
       ...(update.resume && { resume: update.resume }),
       ...(pass?.state.entries && { entries: [...pass.state.entries] }),
-      ...((update.holds ?? pass?.state.holds)?.length && {
-        holds: update.holds ?? pass?.state.holds,
-      }),
+      ...(holds?.length && { holds }),
+      ...(holdDetails?.length && { holdDetails }),
       ...(holdHistory.length && { holdHistory }),
       ...((consolidates || pass?.state.entries || update.placement) && {
         phase: update.phase,
       }),
     };
+    for (const facts of Object.values(state.phases))
+      if (facts.modelDecision)
+        facts.modelDecision = commentModelDecision(facts.modelDecision);
     const addressed = await mention(issue, update.mention);
     if (update.holds !== undefined && !projectStop)
       state.mention = pass?.state.mention;
@@ -1164,11 +1253,30 @@ export function issueComments(
           activeAction && `${actionStart}${activeAction}${actionEnd}`,
           question && entryText(question),
           state.holds?.map((reason) => `- ${contain(reason)}`).join("\n"),
+          declinedModelDetails(state.holdDetails ?? []),
           phaseEvidence(),
         ]
           .filter(Boolean)
           .join("\n\n");
-      return `${render(state, update.phase, result, updated)}${detail ? `\n\n${detail}` : ""}\n<!-- scriptorium:run ${encode({ ...state, updated })} -->`;
+      const candidates =
+        templates?.run === undefined
+          ? phases.map((phase) => {
+              const model = state.phases[phase]?.modelDecision;
+              return (
+                model &&
+                declinedModelDetails(
+                  modelCandidateExamples(model),
+                  `${displayPhase(phase)} model candidate denials`,
+                )
+              );
+            })
+          : [];
+      return (
+        [render(state, update.phase, result, updated), detail, ...candidates]
+          .filter(Boolean)
+          .join("\n\n") +
+        `\n<!-- scriptorium:run ${encode({ ...state, updated })} -->`
+      );
     };
     const updated = timeOfDay(now());
     const fits = () => [...body(updated)].length <= issueCommentLimit;
@@ -1306,13 +1414,12 @@ export function issueComments(
         return reconcileHoldNotices(
           tracker,
           issue,
-          consolidates
-            ? holds.filter(({ key }) => key !== holdKeys.admission)
-            : holds,
+          holds,
           consolidates,
           comments,
         );
       const reasons = holds.map((hold) => hold.reason);
+      const details = holds.flatMap((hold) => hold.details ?? []);
       const phase =
         pass.state.phase ??
         phases.findLast((name) => pass.state.phases[name]) ??
@@ -1330,7 +1437,9 @@ export function issueComments(
       if (
         changed ||
         (consolidates &&
-          JSON.stringify(reasons) !== JSON.stringify(pass.state.holds ?? []))
+          (JSON.stringify(reasons) !== JSON.stringify(pass.state.holds ?? []) ||
+            JSON.stringify(details) !==
+              JSON.stringify(pass.state.holdDetails ?? [])))
       ) {
         remembered.set(issue, { comments, evidence });
         await write(
@@ -1339,7 +1448,7 @@ export function issueComments(
             phase,
             facts,
             resume: pass.state.resume,
-            ...(consolidates && { holds: reasons }),
+            ...(consolidates && { holds }),
           },
           undefined,
           {

@@ -710,11 +710,11 @@ phase inserted directly inserts nothing; use a section to supply per-item or
 per-phase formatting. Inserted values are text, never parsed as more template
 syntax. These are the only names for each comment:
 
-| Comment  | Names                                                                                                                                                                                                                                                                                    |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run`    | `status`, `icon`, `failure`, `updated`, `pause`, `mention`, `triage`, `implement`, `review`, `merge`, `result`, and within a phase `icon`, `check`, `state`, `reason`, `reset`, `provider`, `model`, `effort`, `standIn`, `attempt`, `round`, `link`, `summary`, `outcome`, `unpushable` |
-| `action` | `failed`, `stopped`, `mention`, `summary`, `owner`, `reporter`, `grill`, `ready`, `resume`, `triage`, `carried`, `gate`, `reason`, `unpushable`, `link`                                                                                                                                  |
-| `close`  | `tickets`                                                                                                                                                                                                                                                                                |
+| Comment  | Names                                                                                                                                                                                                                                                                                                     |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`    | `status`, `icon`, `failure`, `updated`, `pause`, `mention`, `triage`, `implement`, `review`, `merge`, `result`, and within a phase `icon`, `check`, `state`, `reason`, `reset`, `provider`, `model`, `effort`, `standIn`, `modelDecision`, `attempt`, `round`, `link`, `summary`, `outcome`, `unpushable` |
+| `action` | `failed`, `stopped`, `mention`, `summary`, `owner`, `reporter`, `grill`, `ready`, `resume`, `triage`, `carried`, `gate`, `reason`, `unpushable`, `link`                                                                                                                                                   |
+| `close`  | `tickets`                                                                                                                                                                                                                                                                                                 |
 
 For `run`, `status` is the pass's state, as the latest written phase leaves
 it: `Triaging`, `Implementing`, `Reviewing` or `Merging` while that phase
@@ -750,7 +750,13 @@ failure, why the run ended while its pull request awaits merge, or the state
 label a stop waits in. `reset` is a provider pause's reset. `provider`, `model`, `effort`, `attempt` and `round` are the
 facts of the phase's latest run, `round` only for review and its hand-backs;
 `standIn` names the chosen model and why a [stand-in](host.md#stand-ins) ran
-instead; `link` is its run result's comment; `summary` is the lead line of
+instead. `modelDecision` gives the phase's model selection summary, including
+the primary and its source, the model that ran, the reason for an alternative,
+and the diversity outcome when requested. A template can include it with
+`{#modelDecision}{modelDecision}{/modelDecision}` inside a phase section.
+The summary counts declined candidates. The default comment shows up to three
+examples in collapsed details, and the persisted run record retains the full
+decision. `link` is its run result's comment. `summary` is the lead line of
 its latest run result, the first line with text once a heading's markers are
 removed. Outside code spans and URLs (link destinations and titles, autolinks
 and bare URLs), paired bold, italic and strikethrough delimiters are removed,
@@ -823,7 +829,7 @@ comment's four outcome-line sections differ only in their names and titles.
 Run:
 
 ```json
-"### {icon} {status}{#pause}: {pause}{/pause}{#mention} · {mention} must act{/mention}\n{#failure}\n> [!CAUTION]\n> {failure}\n{#unpushable}> - Unpushable: `{unpushable}`\n{/unpushable}{/failure}{#mention}{#summary}\n> [!IMPORTANT]\n> {mention}: {summary}\n{/summary}{/mention}\n{#triage}{icon} Triage → {/triage}{#implement}{icon} Implement{/implement}{#review} → {icon} Review{/review} → {#merge}{icon} Merge{/merge}\n{#triage}{#outcome}\n**Triage:** {outcome}{#link} · [result]({link}){/link}\n{/outcome}{/triage}{#implement}{#outcome}\n**Implement:** {outcome}{#link} · [result]({link}){/link}\n{/outcome}{/implement}{#review}{#outcome}\n**Review:** {outcome}{#link} · [result]({link}){/link}\n{/outcome}{/review}{#merge}{#outcome}\n**Merge:** {outcome}{#link} · [result]({link}){/link}\n{/outcome}{/merge}\n<sub>Factory run, edited in place{#provider} · `{provider}/{model}@{effort}`{#standIn}, {standIn}{/standIn}, attempt {attempt}{#round}, round {round}{/round}{/provider} · updated {updated}</sub>"
+"### {icon} {status}{#pause}: {pause}{/pause}{#mention} · {mention} must act{/mention}\n{#failure}\n> [!CAUTION]\n> {failure}\n{#unpushable}> - Unpushable: `{unpushable}`\n{/unpushable}{/failure}{#mention}{#summary}\n> [!IMPORTANT]\n> {mention}: {summary}\n{/summary}{/mention}\n{#triage}{icon} Triage → {/triage}{#implement}{icon} Implement{/implement}{#review} → {icon} Review{/review} → {#merge}{icon} Merge{/merge}\n{#triage}{#outcome}\n**Triage:** {outcome}{#link} · [result]({link}){/link}\n{/outcome}{#modelDecision}\n**Triage model:** {modelDecision}\n{/modelDecision}{/triage}{#implement}{#outcome}\n**Implement:** {outcome}{#link} · [result]({link}){/link}\n{/outcome}{#modelDecision}\n**Implement model:** {modelDecision}\n{/modelDecision}{/implement}{#review}{#outcome}\n**Review:** {outcome}{#link} · [result]({link}){/link}\n{/outcome}{#modelDecision}\n**Review model:** {modelDecision}\n{/modelDecision}{/review}{#merge}{#outcome}\n**Merge:** {outcome}{#link} · [result]({link}){/link}\n{/outcome}{#modelDecision}\n**Merge model:** {modelDecision}\n{/modelDecision}{/merge}\n<sub>Factory run, edited in place{#provider} · `{provider}/{model}@{effort}`{#standIn}, {standIn}{/standIn}, attempt {attempt}{#round}, round {round}{/round}{/provider} · updated {updated}</sub>"
 ```
 
 Action:

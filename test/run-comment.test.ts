@@ -1719,6 +1719,44 @@ test("pre-claim notices are reused and in-pass holds keep the report and its act
   assert.match(settled, /Hold observed: Refresh the ready label/);
 });
 
+test("model waits use the consolidated pass while active and a reusable notice between passes", async () => {
+  const fixture = tracker();
+  const writer = consolidatedWriter(fixture);
+  const hold = {
+    key: "model-admission",
+    reason: "Primary codex/gpt-5.5@high (host default) · waits",
+    details: ["Declined claude-code/claude-sonnet-5-5@medium (provider held)"],
+  } as const;
+  const holds = [{ ...hold, details: [...hold.details] }];
+  const phase = "implement";
+  await writer.write(1, { phase, facts: { state: "running" } });
+  await writer.reconcileHolds(1, holds);
+  assert.equal(fixture.comments.length, 1);
+  assert.match(fixture.comments[0]!.body, /Primary codex.*waits/);
+  assert.match(
+    fixture.comments[0]!.body,
+    /<details>[\s\S]*Declined claude-code/,
+  );
+
+  await writer.reconcileHolds(1, []);
+  const resolved = fixture.comments[0]!.body;
+  assert.doesNotMatch(resolved.split("<details>")[0]!, /Primary codex/);
+  assert.match(resolved, /Hold observed: Primary codex/);
+  await writer.write(1, { phase, facts: { state: "failed" }, final: true });
+  const finalized = fixture.comments[0]!.body;
+  const restarted = consolidatedWriter(fixture);
+  await restarted.reconcileHolds(1, holds);
+  const notice = fixture.comments[1]!;
+  assert.match(notice.body, /Primary codex.*waits/);
+  assert.match(notice.body, /<details>[\s\S]*Declined claude-code/);
+  assert.ok(isFactoryComment(notice));
+  await restarted.reconcileHolds(1, []);
+  assert.equal(fixture.comments.length, 2);
+  assert.equal(fixture.comments[1]!.id, notice.id);
+  assert.match(fixture.comments[1]!.body, /Resolved/);
+  assert.equal(fixture.comments[0]!.body, finalized);
+});
+
 test("a reporter pointer is addressed only to the verified issue author and deduplicated across writer restarts", async () => {
   const fixture = tracker();
   const labels = { ...configuration.labels, reporter: "state:reporter" };
