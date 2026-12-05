@@ -1,6 +1,7 @@
 // The host's recoverable contract publication, called only by platform.postResult.
 // Checkpoints are saved before mutations. Reports never enter this state.
 import type {
+  Comment,
   ConnectionWithLinkAdditions,
   Issue,
   LabelChange,
@@ -38,9 +39,12 @@ import {
 } from "./contract-protocol.ts";
 import {
   acceptanceNotice,
+  assessPreparedCandidate,
   currentBodyDecision,
   currentGrantNotice,
+  preparedBriefFrame,
   preparedContractNotice,
+  preparedReplacementNotice,
   requirePreparedProtocol,
 } from "./contract-result.ts";
 import {
@@ -63,6 +67,8 @@ export type Publication = {
     url: string;
   };
   evidenceIntent?: { body: string; after: number; deletion: string | null };
+  // Highest comment ID when candidate validation first held before a write.
+  rejectedCandidateAfter?: number;
   notice?: string;
   noticeWait?: { startedAt: number; retriedAt?: number };
   condensedAcceptance?: true;
@@ -144,21 +150,80 @@ export async function publishContract(
     });
   if (mode.mode === "prepared") {
     const tracker = connection.issueTracker;
-    requirePreparedProtocol(await tracker.comments(number), configuration);
+    const commentsBeforePublication = await tracker.comments(number);
+    requirePreparedProtocol(commentsBeforePublication, configuration);
+    const restoreTriage = async () => {
+      const triage = configuration.labels.triage;
+      if (triage && !(await tracker.issue(number)).labels.includes(triage))
+        await tracker.addLabels(number, [triage]);
+    };
+    if (!state.evidence && state.rejectedCandidateAfter !== undefined) {
+      const replacement = await preparedReplacementNotice(
+        connection,
+        configuration,
+        number,
+        commentsBeforePublication,
+        state.rejectedCandidateAfter,
+      );
+      if (replacement) {
+        if (!same(await readContractMode(connection), mode))
+          return hold("Cutoff changed before settling the prepared result");
+        await restoreTriage();
+        throw new ContractPublicationStop(
+          `[The configured validator's notice](${replacement.comment.url}) selects a fresh brief after the unpublished candidate was held; publication requests no readiness`,
+        );
+      }
+    }
     const ready = configuration.labels.ready;
     const ordinary = post.add.filter((label) => label !== ready);
-    await postResultLabels(tracker, number, { ...post, add: ordinary });
-    // Resume with the saved brief even if the current renderer adds a line.
-    await evidenceComment(
+    const body =
+      state.evidenceIntent?.body ??
+      state.evidence?.body ??
+      (commentsBeforePublication.some(({ body }) => body === post.comment)
+        ? post.comment
+        : preparedBriefFrame(post.comment));
+    const applyLabels = () =>
+      postResultLabels(tracker, number, { ...post, add: ordinary });
+    const created = await evidenceComment(
       connection,
       number,
       state,
       save,
-      state.evidenceIntent?.body ?? post.comment,
+      body,
       post.marker,
       post.triage.author,
       configuration.contractResult,
+      async (comments) => {
+        try {
+          await assessPreparedCandidate(
+            connection,
+            configuration,
+            number,
+            body,
+            comments,
+          );
+        } catch (error) {
+          if (
+            error instanceof ContractPublicationHold &&
+            state.rejectedCandidateAfter === undefined
+          ) {
+            state.rejectedCandidateAfter = comments.reduce(
+              (last, { id }) => Math.max(last, id),
+              0,
+            );
+            save();
+          }
+          throw error;
+        }
+        // Clear the unpublished checkpoint before a write can be attempted.
+        if (state.rejectedCandidateAfter !== undefined) {
+          delete state.rejectedCandidateAfter;
+          save();
+        }
+        await applyLabels();
+      },
     );
+    if (!created) await applyLabels();
     if (!same(await readContractMode(connection), mode))
       return hold(
         "Cutoff changed before legacy readiness; hold and re-triage in body mode",
@@ -193,13 +258,7 @@ export async function publishContract(
     } catch (error) {
       if (error instanceof ContractPublicationHold) return waitForNotice(error);
       // The stop names the triage state, which the issue keeps or regains.
-      const triage = configuration.labels.triage;
-      if (
-        error instanceof ContractPublicationStop &&
-        triage &&
-        !(await tracker.issue(number)).labels.includes(triage)
-      )
-        await tracker.addLabels(number, [triage]);
+      if (error instanceof ContractPublicationStop) await restoreTriage();
       throw error;
     }
     if (!notice) return waitForNotice();
@@ -886,8 +945,10 @@ async function evidenceComment(
   marker: string,
   author: string,
   validator: PlatformConventions["contractResult"],
-): Promise<void> {
+  beforeCreate?: (comments: Comment[]) => Promise<void>,
+): Promise<boolean> {
   const tracker = connection.issueTracker;
+  let created = false;
   let comments = await tracker.comments(number);
   if (!state.evidenceIntent) {
     const existing = comments.filter((c) => c.body.includes(marker));
@@ -944,7 +1005,9 @@ async function evidenceComment(
         "Evidence publication has conflicting or edited records after its saved frontier",
       );
     if (!candidates.length) {
+      await beforeCreate?.(comments);
       await postResultComment(tracker, number, { comment: body, marker });
+      created = true;
       comments = await tracker.comments(number);
       candidates = comments.filter(
         (c) =>
@@ -989,4 +1052,5 @@ async function evidenceComment(
     return hold(
       "Legacy evidence was deleted or edited; never reconstruct it from a report",
     );
+  return created;
 }
