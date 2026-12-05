@@ -26,7 +26,7 @@ import {
   heldPullRequests,
 } from "./repository-holds.ts";
 import { pauseDeadline } from "./pause.ts";
-import type { Model, Registry } from "./providers.ts";
+import type { Model, ModelStage, Registry } from "./providers.ts";
 import type { ReportedWindow } from "./providers/usage.ts";
 import type { ReadResult } from "./run-result.ts";
 import type { MergeRelaunch, InputResume } from "./platform.ts";
@@ -163,6 +163,7 @@ export type Run = {
   selection?: Selection;
   standIn?: StandIn;
   diversity?: "unavailable";
+  modelDecision?: ModelDecision;
   // Observed hold numbers; null means a read failed during the run.
   holdObserved?: number[] | null;
   // PRs the run owns, retaining ownership of PRs that have since closed.
@@ -287,10 +288,8 @@ export type Models = Pick<
 >;
 
 // Where a launch's model came from: the issue's model label, the repository's
-// model policy, the host's default for its kind, the host default the policy's
-// fallback chose while the choice was unavailable, the host's review default
-// a review switched to for a provider other than its implement attempt's, or
-// the run it relaunches.
+// model policy, the host's default, an authorized fallback or diversity
+// candidate, a pace stand-in, or the run it relaunches.
 export type Selection =
   | "issue-label"
   | "policy"
@@ -299,6 +298,44 @@ export type Selection =
   | "diversity"
   | "stand-in"
   | "recorded";
+
+type PrimarySource = Extract<
+  Selection,
+  "issue-label" | "policy" | "host-default"
+>;
+
+type ProviderDenial = {
+  kind:
+    | "missing-cap"
+    | "provider-capacity"
+    | "owner-hold"
+    | "usage-hold"
+    | "usage-threshold";
+  reason: string;
+};
+
+export type ModelDecision = {
+  stage: ModelStage;
+  primary: Model & { source: PrimarySource };
+  actual: Model | null;
+  reason:
+    | "primary"
+    | "provider-denied"
+    | "review-diversity"
+    | "spare-usage"
+    | "shared-capacity"
+    | "repository-hold";
+  authorization:
+    "primary" | "repository-host-default" | "host-alternatives" | "host-pace";
+  primaryDenial?: ProviderDenial;
+  sharedCapacity?: string;
+  declined: (Alternative & { denial: ProviderDenial })[];
+  paceDeclined?: NoStandIn[];
+  diversity?: {
+    implementedBy: string | null;
+    outcome: "satisfied" | "unavailable" | "waiting" | "unknown";
+  };
+};
 
 // Why admission ran a broader model than its fresh choice. The run's own
 // provider/model identify what actually ran, including after recovery.
@@ -328,6 +365,7 @@ export type Launch = {
   selection: Selection;
   standIn?: StandIn;
   diversity?: "unavailable";
+  modelDecision?: ModelDecision;
 };
 
 export type Decision = { repository: string; issue: number } & (
@@ -339,7 +377,12 @@ export type Decision = { repository: string; issue: number } & (
     }
   | { kind: "close"; tickets: IssueId[] }
   | Launch
-  | { kind: "skip"; reason: string; hold?: HoldKey }
+  | {
+      kind: "skip";
+      reason: string;
+      hold?: HoldKey;
+      modelDecision?: ModelDecision;
+    }
   // Stops a running run's sandbox: at the time limit, or at the pause
   // threshold with the pause it ends with once its agent exits.
   | { kind: "stop"; reason: string; pause?: Pause }
@@ -754,8 +797,6 @@ const continuationRules = {
   },
 } as const;
 
-type Stage = "triage" | "initial" | "retry" | "review";
-
 type ContinuationState =
   | { kind: "triage" | "fresh" | "merge" }
   | { kind: "retry"; retry: Retry }
@@ -780,11 +821,11 @@ type Admission = {
   // The issue's model label, null without one.
   label: Model | { error: string } | null;
   modelSource:
-    | { kind: "stage"; stage: Stage }
+    | { kind: "stage"; stage: ModelStage }
     | { kind: "recorded"; run: Run; retain: boolean };
   // Whether the launch asks for a provider other than the implement
   // attempt's that produced its PR, which it names.
-  diversity: string | null;
+  diversity: string | null | undefined;
   exclusions: Decision[] | null;
   afterModel: Decision[] | null;
   pause: Pause | null;
@@ -964,7 +1005,7 @@ function continuation(
       !recorded &&
       handedOn?.kind === "review"
         ? (handedOn.implementedBy ?? null)
-        : null,
+        : undefined,
     exclusions: gatedReview
       ? skipped(classified, "its review is stopped at a gate")
       : continuationExclusions(classified, parents),
@@ -1173,6 +1214,7 @@ function skipped(
   reason: string,
   hold?: HoldKey,
   prefix: string = continuationRules[next.kind].prefix,
+  modelDecision?: ModelDecision,
 ): Decision[] {
   return [
     {
@@ -1181,6 +1223,7 @@ function skipped(
       issue: next.issue.number,
       reason: `${prefix}${reason}`,
       ...(hold && { hold }),
+      ...(modelDecision && { modelDecision }),
     },
   ];
 }
@@ -1190,14 +1233,14 @@ type Choice = {
   selection: Selection;
   diversity?: "unavailable";
   standIn?: StandIn;
+  modelDecision?: ModelDecision;
 };
+
+type Primary = { model: Model; selection: PrimarySource };
 
 // Admission preserves reason precedence: fresh repository gates and a fresh
 // merge's release hold precede model validation; retry/resume models precede
 // repository gates. A paused run's first notice precedes all admission holds.
-// An unavailable named repository preference can fall back to an available
-// host stage default when the repository allows it. An issue label selected
-// for the stage binds the launch to that model.
 function admit(
   next: Admission,
   running: RunningCounts,
@@ -1221,70 +1264,71 @@ function admit(
   }
   if (label && "error" in label)
     return skipped(next, label.error, holdKeys.model);
-  let choice: Choice | { error: string };
+  const providerDenial = (model: Model) =>
+    gate(model.provider, running.providers, snapshot, rules.threshold);
+  const sharedCapacity = implementGate(
+    next.launch,
+    repository.name,
+    running,
+    snapshot.settings.implement,
+  );
+  let choice: Choice;
   if (modelSource.kind === "recorded") {
     const { run } = modelSource;
     const resolved = models.resolveModel(
       `${run.provider}/${run.model}@${run.effort}`,
     );
-    choice =
-      "error" in resolved
-        ? resolved
-        : {
-            model: modelSource.retain
-              ? { provider: run.provider, model: run.model, effort: run.effort }
-              : resolved,
-            selection: "recorded",
-            ...(run.standIn && { standIn: run.standIn }),
-          };
-  } else
-    choice = stageModel(
+    if ("error" in resolved)
+      return skipped(next, resolved.error, holdKeys.model);
+    if (next.afterModel !== null) return next.afterModel;
+    const model = modelSource.retain
+      ? { provider: run.provider, model: run.model, effort: run.effort }
+      : resolved;
+    const reason =
+      repositoryHeld?.reason ??
+      (next.pause && limited(model.provider, next.pause, snapshot)) ??
+      providerDenial(model)?.reason ??
+      sharedCapacity;
+    if (reason) return skipped(next, reason, repositoryHeld?.hold);
+    choice = {
+      model,
+      selection: "recorded",
+      standIn: run.standIn,
+      diversity: run.diversity,
+      modelDecision: run.modelDecision,
+    };
+  } else {
+    const primary = stageModel(
       modelSource.stage,
       label,
       policy,
       snapshot.settings,
       models,
     );
-  if ("error" in choice) return skipped(next, choice.error, holdKeys.model);
-  if (next.afterModel !== null) return next.afterModel;
-  const available = (model: Model) =>
-    gate(model.provider, running.providers, snapshot, rules.threshold) ??
-    implementGate(
-      next.launch,
-      repository.name,
-      running,
-      snapshot.settings.implement,
-    );
-  if (next.diversity !== null)
-    choice = diverse(
-      choice,
-      next.diversity,
+    if ("error" in primary) return skipped(next, primary.error, holdKeys.model);
+    if (next.afterModel !== null) return next.afterModel;
+    const selected = freshChoice({
+      stage: modelSource.stage,
+      primary,
       policy,
-      snapshot.settings,
+      implementedBy: next.diversity,
+      snapshot,
       models,
-      available,
-    );
-  if (choice.selection === "host-default" && !repositoryHeld)
-    choice = chooseStandIn(choice, next.diversity, snapshot, models, available);
-  let reason =
-    repositoryHeld?.reason ??
-    (next.pause && limited(choice.model.provider, next.pause, snapshot)) ??
-    available(choice.model);
-  if (
-    reason &&
-    !repositoryHeld &&
-    modelSource.kind === "stage" &&
-    policy?.fallback === "host-default" &&
-    choice.selection === "policy"
-  ) {
-    const fallback = hostDefault(modelSource.stage, snapshot.settings, models);
-    if (!("error" in fallback) && available(fallback.model) === null) {
-      choice = { ...fallback, selection: "fallback" };
-      reason = null;
-    }
+      providerDenial,
+      repositoryHeld: repositoryHeld?.reason ?? null,
+      sharedCapacity,
+    });
+    if ("wait" in selected)
+      return skipped(
+        next,
+        selected.wait,
+        repositoryHeld?.hold,
+        undefined,
+        selected.modelDecision,
+      );
+    choice = selected;
   }
-  if (reason) return skipped(next, reason, repositoryHeld?.hold);
-  const { model, selection, diversity, standIn } = choice;
+  const { model, selection, diversity, standIn, modelDecision } = choice;
   countRunning(running, {
     repository: repository.name,
     provider: model.provider,
@@ -1308,30 +1352,10 @@ function admit(
       selection,
       ...(standIn && { standIn }),
       ...(diversity && { diversity }),
+      ...(modelDecision && { modelDecision }),
       continuation: next.launch,
     },
   ];
-}
-
-// Only direct, host-declared broader models are candidates, in declaration
-// order. The usual availability and fallback gates still own admission.
-function chooseStandIn(
-  choice: Choice,
-  implementedBy: string | null,
-  snapshot: Snapshot,
-  models: Models,
-  available: (model: Model) => string | null,
-): Choice {
-  const step = standInStep(
-    choice.model,
-    implementedBy,
-    snapshot,
-    models,
-    available,
-  );
-  return step.standIn
-    ? { model: step.model, selection: "stand-in", standIn: step.standIn }
-    : choice;
 }
 
 // Why a declared broader model did not stand in.
@@ -1444,8 +1468,12 @@ export function freshStandIn(
   running: ReadonlyMap<string, number>,
   models: Models,
 ): StandInStep {
-  return standInStep(chosen, null, facts, models, (model) =>
-    gate(model.provider, running, facts, "drain"),
+  return standInStep(
+    chosen,
+    null,
+    facts,
+    models,
+    (model) => gate(model.provider, running, facts, "drain")?.reason ?? null,
   );
 }
 
@@ -1473,12 +1501,12 @@ function implementGate(
 // label when present. Otherwise the stage uses its repository preference
 // or host default. A preference may select the issue label for any stage.
 function stageModel(
-  stage: Stage,
+  stage: ModelStage,
   label: Model | null,
   policy: ModelPolicy | null,
   settings: Settings,
   models: Models,
-): Choice | { error: string } {
+): Primary | { error: string } {
   if (stage === "initial" && label)
     return { model: label, selection: "issue-label" };
   const [path, preference] =
@@ -1503,10 +1531,10 @@ function stageModel(
 }
 
 function hostDefault(
-  stage: Stage,
+  stage: ModelStage,
   settings: Settings,
   models: Models,
-): Choice | { error: string } {
+): Primary | { error: string } {
   const model = models.resolveModel(
     {
       initial: settings.defaultModel,
@@ -1518,32 +1546,166 @@ function hostDefault(
   return "error" in model ? model : { model, selection: "host-default" };
 }
 
-// A review asking for a provider other than its implement attempt's may
-// switch an unpinned choice to the host's explicitly configured review
-// default when the repository permits it and that default is available on
-// another provider. Otherwise the review keeps its choice and reports
-// unavailable diversity.
-function diverse(
-  choice: Choice,
-  implementedBy: string,
+type Alternative = {
+  model: Model;
+  authorization: "repository-host-default" | "host-alternatives";
+};
+
+// Seam (deferred): stage admission policy; consumers: 1 (admission); extract at 3.
+function stageAlternatives(
+  stage: ModelStage,
+  primary: Primary,
   policy: ModelPolicy | null,
   settings: Settings,
   models: Models,
-  available: (model: Model) => string | null,
-): Choice {
-  if (choice.model.provider !== implementedBy) return choice;
-  const alternative =
-    choice.selection !== "issue-label" &&
-    settings.reviewModel !== undefined &&
-    (policy === null || policy.fallback === "host-default")
-      ? models.resolveModel(settings.reviewModel)
+): Alternative[] {
+  if (primary.selection === "issue-label" || policy?.fallback === "wait")
+    return [];
+  const declared = models.modelFacts.alternatives?.[stage] ?? [];
+  const host =
+    primary.selection === "policy"
+      ? hostDefault(stage, settings, models)
       : null;
-  return alternative &&
-    !("error" in alternative) &&
-    alternative.provider !== implementedBy &&
-    available(alternative) === null
-    ? { model: alternative, selection: "diversity" }
-    : { ...choice, diversity: "unavailable" };
+  const candidates: Alternative[] = [];
+  if (host && !("error" in host))
+    candidates.push({
+      model: host.model,
+      authorization: "repository-host-default",
+    });
+  for (const model of declared)
+    candidates.push({ model, authorization: "host-alternatives" });
+  return candidates.filter(
+    ({ model }) =>
+      model.provider !== primary.model.provider ||
+      model.model !== primary.model.model,
+  );
+}
+
+// Select once from the primary and its authorized stage. Pace applies only
+// if the available host default is still selected after considering diversity.
+function freshChoice({
+  stage,
+  primary,
+  policy,
+  implementedBy,
+  snapshot,
+  models,
+  providerDenial,
+  repositoryHeld,
+  sharedCapacity,
+}: {
+  stage: ModelStage;
+  primary: Primary;
+  policy: ModelPolicy | null;
+  implementedBy: string | null | undefined;
+  snapshot: Snapshot;
+  models: Models;
+  providerDenial: (model: Model) => ProviderDenial | null;
+  repositoryHeld: string | null;
+  sharedCapacity: string | null;
+}): Choice | { wait: string; modelDecision: ModelDecision } {
+  const decision: ModelDecision = {
+    stage,
+    primary: { ...primary.model, source: primary.selection },
+    actual: null,
+    reason: "primary",
+    authorization: "primary",
+    declined: [],
+    ...(implementedBy !== undefined && {
+      diversity: { implementedBy, outcome: "waiting" },
+    }),
+  };
+  const launch = (choice: Choice): Choice => {
+    decision.actual = choice.model;
+    if (decision.diversity)
+      decision.diversity.outcome =
+        implementedBy === null
+          ? "unknown"
+          : choice.model.provider === implementedBy
+            ? "unavailable"
+            : "satisfied";
+    return {
+      ...choice,
+      modelDecision: decision,
+      ...(decision.diversity?.outcome === "unavailable" && {
+        diversity: "unavailable",
+      }),
+    };
+  };
+  if (repositoryHeld) {
+    decision.reason = "repository-hold";
+    return { wait: repositoryHeld, modelDecision: decision };
+  }
+  const denied = providerDenial(primary.model);
+  if (denied) decision.primaryDenial = denied;
+  if (sharedCapacity) {
+    decision.reason = "shared-capacity";
+    decision.sharedCapacity = sharedCapacity;
+    return { wait: denied?.reason ?? sharedCapacity, modelDecision: decision };
+  }
+
+  const seeksDiversity = implementedBy === primary.model.provider;
+  if (
+    (denied && denied.kind !== "missing-cap") ||
+    (!denied && seeksDiversity)
+  ) {
+    const candidates = stageAlternatives(
+      stage,
+      primary,
+      policy,
+      snapshot.settings,
+      models,
+    );
+    // A denied primary can use a same-provider candidate only after any
+    // requested different-provider choices, preserving order in each group.
+    const ordered =
+      typeof implementedBy !== "string"
+        ? candidates
+        : [
+            ...candidates.filter(
+              ({ model }) => model.provider !== implementedBy,
+            ),
+            ...(denied
+              ? candidates.filter(
+                  ({ model }) => model.provider === implementedBy,
+                )
+              : []),
+          ];
+    for (const { model, authorization } of ordered) {
+      const denial = providerDenial(model);
+      if (denial) {
+        decision.declined.push({ model, authorization, denial });
+        continue;
+      }
+      decision.reason = denied ? "provider-denied" : "review-diversity";
+      decision.authorization = authorization;
+      return launch({ model, selection: denied ? "fallback" : "diversity" });
+    }
+  }
+  if (denied) {
+    decision.reason = "provider-denied";
+    return { wait: denied.reason, modelDecision: decision };
+  }
+  if (primary.selection === "host-default") {
+    const pace = standInStep(
+      primary.model,
+      implementedBy ?? null,
+      snapshot,
+      models,
+      (model) => providerDenial(model)?.reason ?? null,
+    );
+    if (pace.declined.length) decision.paceDeclined = pace.declined;
+    if (pace.standIn) {
+      decision.reason = "spare-usage";
+      decision.authorization = "host-pace";
+      return launch({
+        model: pace.model,
+        selection: "stand-in",
+        standIn: pace.standIn,
+      });
+    }
+  }
+  return launch(primary);
 }
 
 function unretried({ run, failure }: Retry, reason: string): Decision {
@@ -1776,21 +1938,34 @@ function gate(
   running: ReadonlyMap<string, number>,
   snapshot: ProviderFacts,
   stops: Threshold,
-): string | null {
+): ProviderDenial | null {
   const { settings } = snapshot;
   const cap = settings.caps[provider];
-  if (cap === undefined) return `the host sets no cap for ${provider}`;
+  if (cap === undefined)
+    return {
+      kind: "missing-cap",
+      reason: `the host sets no cap for ${provider}`,
+    };
   const control = snapshot.owners[provider] ?? null;
   if (stops === "drain" && control?.hold)
-    return `${provider} has an owner hold ${control.hold.used === null ? "since" : `from ${control.hold.used}% at`} ${control.hold.since}; only the owner's resume request lifts it`;
+    return {
+      kind: "owner-hold",
+      reason: `${provider} has an owner hold ${control.hold.used === null ? "since" : `from ${control.hold.used}% at`} ${control.hold.since}; only the owner's resume request lifts it`,
+    };
   if ((running.get(provider) ?? 0) >= cap)
-    return `${provider} already runs its cap of ${cap} agent${cap === 1 ? "" : "s"}`;
+    return {
+      kind: "provider-capacity",
+      reason: `${provider} already runs its cap of ${cap} agent${cap === 1 ? "" : "s"}`,
+    };
   const high =
     stops === "drain"
       ? highUsage(provider, snapshot, claimThresholds(settings, control))
       : highUsage(provider, snapshot);
   return high && (stops === "drain" || high.threshold === "pause")
-    ? `${provider} ${described(high, settings)}`
+    ? {
+        kind: high.hold ? "usage-hold" : "usage-threshold",
+        reason: `${provider} ${described(high, settings)}`,
+      }
     : null;
 }
 

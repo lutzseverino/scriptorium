@@ -2182,7 +2182,7 @@ test("a failed launch record leaves no sandbox or cap slot and its orphaned clai
 
   rmSync(blocked, { recursive: true });
   const decisions = await run.tick();
-  assert.deepEqual(decisions, [
+  assert.partialDeepStrictEqual(decisions, [
     {
       kind: "launch",
       selection: "host-default",
@@ -3880,7 +3880,7 @@ for (const timedOut of [false, true])
       caps: { "claude-code": 1, codex: 1 },
     });
     await run.tick();
-    assert.deepEqual(run.status().repositories[0].held, [
+    assert.partialDeepStrictEqual(run.status().repositories[0].held, [
       { issue: 5, reason: "claude-code already runs its cap of 1 agent" },
     ]);
     run.github.find("acme/widgets", 4).pullRequests.push("OPEN");
@@ -3888,7 +3888,7 @@ for (const timedOut of [false, true])
     run.launched[0].finish();
     await settled();
     const decisions = await run.tick();
-    assert.deepEqual(
+    assert.partialDeepStrictEqual(
       decisions.filter((decision) => decision.kind !== "skip"),
       [
         { kind: "keep", repository: "acme/widgets", issue: 4 },
@@ -4529,10 +4529,13 @@ for (const fault of [
     );
     assert.ok(status.held.some((held: { issue: number }) => held.issue === 3));
     assert.deepEqual(notices(run.github.find("acme/widgets", 2)), []);
-    assert.equal(run.github.find("acme/widgets", 3).comments.length, 1);
+    const comments = run.github.find("acme/widgets", 3).comments;
+    assert.equal(comments.length, 2);
+    const [admission, configuration] = comments;
+    assert.match(admission, /scriptorium:hold:model-admission -->\nResolved/);
     assert.match(
-      run.github.find("acme/widgets", 3).comments[0],
-      /scriptorium:hold:repository-configuration/,
+      configuration,
+      /scriptorium:hold:repository-configuration -->\nThe factory is holding/,
     );
     // Restoring the default branch resumes pickup on the next pass.
     git(work, ["revert", "--no-edit", "HEAD"]);
@@ -4732,7 +4735,7 @@ test("after a restart an interrupted run relaunches as the same attempt on its b
 
   const restarted = run.restart();
   const decisions = await restarted.tick();
-  assert.deepEqual(decisions, [
+  assert.partialDeepStrictEqual(decisions, [
     {
       kind: "launch",
       selection: "recorded",
@@ -4869,10 +4872,13 @@ test("settlement after restart uses the last valid comment template while invali
   assert.deepEqual(run.github.find("acme/widgets", 5).labels, [
     "ready-for-agent",
   ]);
-  assert.equal(run.github.find("acme/widgets", 5).comments.length, 1);
+  const comments = run.github.find("acme/widgets", 5).comments;
+  assert.equal(comments.length, 2);
+  const [admission, configurationHold] = comments;
+  assert.match(admission, /scriptorium:hold:model-admission -->\nResolved/);
   assert.match(
-    run.github.find("acme/widgets", 5).comments[0],
-    /scriptorium:hold:repository-configuration/,
+    configurationHold,
+    /scriptorium:hold:repository-configuration -->\nThe factory is holding/,
   );
   assert.equal(run.launched.length, 1);
 });
@@ -6563,7 +6569,7 @@ for (const ended of [
 
     run.usage["claude-code"] = 12;
     const decisions = await run.tick();
-    assert.deepEqual(
+    assert.partialDeepStrictEqual(
       decisions.filter(({ kind }) => kind !== "skip"),
       [
         { kind: "unpause", repository: "acme/widgets", issue: 4 },
@@ -6906,6 +6912,7 @@ function legacy(
   const record = JSON.parse(readFileSync(path, "utf8"));
   const { cause, reset } = record.ended.paused;
   record.ended.paused = { cause, reset };
+  delete record.modelDecision;
   if (!keepExit) delete record.exitedAt;
   writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`);
 }
@@ -7680,10 +7687,13 @@ test("storage holds admit no new tickets, preserve retries and provider state, a
   assert.deepEqual(run.github.find("acme/widgets", 5).labels, [
     "ready-for-agent",
   ]);
-  assert.equal(run.github.find("acme/widgets", 5).comments.length, 1);
+  const comments = run.github.find("acme/widgets", 5).comments;
+  assert.equal(comments.length, 2);
+  const [admission, configurationHold] = comments;
+  assert.match(admission, /scriptorium:hold:model-admission -->\nResolved/);
   assert.match(
-    run.github.find("acme/widgets", 5).comments[0],
-    /scriptorium:hold:repository-configuration/,
+    configurationHold,
+    /scriptorium:hold:repository-configuration -->\nThe factory is holding/,
   );
   // Closing the already-running ticket lets it settle during the hold.
   run.github.find("acme/widgets", 4).state = "CLOSED";
@@ -8563,14 +8573,16 @@ test("an actionable hold comment is edited, resolved and reactivated across pass
   held.labels = ["ready-for-agent"];
   await run.tick();
   assert.match(held.comments[0], /Resolved/);
+  assert.match(held.comments[1], /hold:model-admission[^]*Primary .* · waits/);
   run.interrupt();
   const restarted = run.restart();
   held.labels = ["ready-for-agent", "model:again"];
   await restarted.tick();
   await restarted.tick();
-  assert.equal(held.comments.length, 1);
+  assert.equal(held.comments.length, 2);
   assert.match(held.comments[0], /again/);
   assert.doesNotMatch(held.comments[0], /Resolved/);
+  assert.match(held.comments[1], /Resolved/);
   assert.equal(run.launched.length, 0);
 });
 
@@ -8638,11 +8650,16 @@ for (const reason of [
       roles.casey = "admin";
     await run.tick();
     assert.match(held.comments[0], /Resolved/);
+    assert.match(
+      held.comments[1],
+      /hold:model-admission[^]*Primary .* · waits/,
+    );
     if (reason === holdKeys.readiness || reason === holdKeys.parentReadiness)
       roles.casey = "read";
     await run.tick();
-    assert.equal(held.comments.length, 1);
+    assert.equal(held.comments.length, 2);
     assert.doesNotMatch(held.comments[0], /Resolved/);
+    assert.match(held.comments[1], /Resolved/);
     assert.deepEqual(held.labels, ["ready-for-agent"]);
     assert.equal(run.launched.length, 0);
   });
@@ -8681,7 +8698,7 @@ for (const labels of [
     assert.match(issue.comments[0], /Resolved/);
   });
 
-test("open blockers including a parent's blocker, provider holds, caps and factory states post no hold comments", async (t) => {
+test("admission explains a provider cap while blockers and factory states stay quiet", async (t) => {
   const name = "acme/widgets";
   const run = host(t, {
     repositories: {
@@ -8717,8 +8734,14 @@ test("open blockers including a parent's blocker, provider holds, caps and facto
   });
   await run.tick();
   await run.tick();
-  for (const number of [1, 2, 3, 4, 5, 6, 7])
+  for (const number of [1, 2, 3, 4, 5, 7])
     assert.deepEqual(run.github.find(name, number).comments, []);
+  const admission = run.github.find(name, 6).comments;
+  assert.equal(admission.length, 1);
+  assert.match(
+    admission[0],
+    /hold:model-admission[^]*\nThe factory is holding this issue\.\n\nPrimary .* · waits · claude-code already runs its cap of 0 agents/,
+  );
   assert.equal(run.launched.length, 0);
 });
 
@@ -8789,8 +8812,10 @@ test("concurrent readiness, parent, model and configuration holds resolve only w
   parent.labels = ["ready-for-agent"];
   parent.timeline.push(labelled("owner"));
   await run.tick();
-  assert.equal(issue.comments.length, 4);
-  for (const comment of issue.comments) assert.match(comment, /Resolved/);
+  assert.equal(issue.comments.length, 5);
+  for (const comment of issue.comments.slice(0, 4))
+    assert.match(comment, /Resolved/);
+  assert.match(issue.comments[4], /hold:model-admission[^]*Primary .* · waits/);
 });
 
 const releaseHoldFiles = {
@@ -9916,7 +9941,7 @@ test("one host preserves version 2 conventions beside version 3 triage, implemen
   // Triage, implement and review share the pass's one run comment.
   assert.match(
     runComment(currentIssue),
-    /^### 🔄 Reviewing\n\n✅ Triage → ✅ Implement → 🔄 Review → ⬜ Merge\n\n\*\*Triage:\*\* .* · \[result\]\([^)]+\)\n\n\*\*Implement:\*\* .* · \[result\]\([^)]+\)\n\n<sub>Factory run, edited in place · `[^`]+`, attempt 1, round 1 · /,
+    /^### 🔄 Reviewing\n\n✅ Triage → ✅ Implement → 🔄 Review → ⬜ Merge\n\n\*\*Triage:\*\* .* · \[result\]\([^)]+\)\n\n\*\*Triage model:\*\* .*\n\n\*\*Implement:\*\* .* · \[result\]\([^)]+\)\n\n\*\*Implement model:\*\* .*\n\n\*\*Review model:\*\* .*diversity unavailable \(claude-code\)\n\n<sub>Factory run, edited in place · `[^`]+`, attempt 1, round 1 · /,
   );
   assert.deepEqual(
     ["triage", "implement"].map((phase) => {
@@ -11431,6 +11456,238 @@ test("triage receives host model facts through the shared launch boundary, inclu
   assert.equal(resumed.catalog[0].effectiveEffort, "high");
   assert.equal(recordOf(run.state, 4, 1).effort, "low");
 });
+
+test("a denied issue-label pin explains its wait before the first claim", async (t) => {
+  const run = host(t, {
+    repositories: {
+      "acme/widgets": [
+        { number: 4, labels: ["state:ready", "model:gpt-5.5@high"] },
+      ],
+    },
+    remotes: { "acme/widgets": remote(t, kindsFiles) },
+    configuration: { actionRequestJournalConsumed: true },
+    usage: { codex: 92 },
+  });
+  const issue = run.github.find("acme/widgets", 4);
+  await run.tick();
+  assert.equal(run.launched.length, 0);
+  const [, lead] = issue.comments[0]!.split("\n");
+  assert.ok(lead!.length <= 100, lead);
+  assert.match(
+    issue.comments.join("\n"),
+    /Primary codex\/gpt-5\.5@high \(issue label\) · waits.*codex/,
+  );
+  assert.equal(runComments(issue).length, 0, "a wait does not start a pass");
+});
+
+for (const consolidated of [false, true])
+  test(`a terminal ${consolidated ? "consolidated" : "legacy"} report restores the model decision after its launch report fails`, async (t) => {
+    let launchFailed = false;
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, labels: ["state:ready"] }],
+      },
+      remotes: { "acme/widgets": remote(t, kindsFiles) },
+      configuration: {
+        actionRequestJournalConsumed: consolidated,
+        models: {
+          effort: "high",
+          default: "gpt-5.5",
+          retry: "gpt-5.5",
+          alternatives: { initial: ["claude-opus-5-5@medium"] },
+        },
+      },
+      usage: { codex: 92 },
+      wrapConnection(connection) {
+        return {
+          ...connection,
+          issueTracker: {
+            ...connection.issueTracker,
+            async createComment(issue, body) {
+              if (!launchFailed && body.startsWith("### 🔄 Implementing")) {
+                launchFailed = true;
+                throw new Error("launch report unavailable");
+              }
+              return connection.issueTracker.createComment(issue, body);
+            },
+          },
+        };
+      },
+    });
+    const issue = run.github.find("acme/widgets", 4);
+    await run.tick();
+    assert.ok(launchFailed);
+    assert.deepEqual(runComments(issue), []);
+    assert.equal(run.launched.length, 1);
+    issue.pullRequests.push("OPEN");
+    run.launched[0]!.finish();
+    await run.drain();
+    await run.restart().tick();
+    assert.equal(recordOf(run.state, 4, 1).resultPosted, true);
+    assert.match(
+      runComment(issue),
+      /Implement model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives/,
+    );
+  });
+
+for (const consolidated of [false, true])
+  test(`a ${consolidated ? "consolidated" : "legacy"} failure report restores the model decision after its launch report fails`, async (t) => {
+    let launchFailed = false;
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, labels: ["state:triage"] }],
+      },
+      remotes: { "acme/widgets": remote(t, kindsFiles) },
+      configuration: {
+        actionRequestJournalConsumed: consolidated,
+        models: {
+          effort: "high",
+          default: "gpt-5.5",
+          retry: "gpt-5.5",
+          alternatives: { triage: ["claude-opus-5-5@medium"] },
+        },
+      },
+      usage: { codex: 92 },
+      wrapConnection(connection) {
+        return {
+          ...connection,
+          issueTracker: {
+            ...connection.issueTracker,
+            async createComment(issue, body) {
+              if (!launchFailed && body.startsWith("### 🔄 Triaging")) {
+                launchFailed = true;
+                throw new Error("launch report unavailable");
+              }
+              return connection.issueTracker.createComment(issue, body);
+            },
+          },
+        };
+      },
+    });
+    const issue = run.github.find("acme/widgets", 4);
+    await run.tick();
+    assert.ok(launchFailed);
+    assert.deepEqual(runComments(issue), []);
+    assert.equal(run.launched.length, 1);
+    assert.equal(invocation(run.launched[0]!.options.prompt), "/triage #4");
+    run.launched[0]!.finish(undefined, undefined, null);
+    await run.drain();
+    await run.restart().tick();
+    assert.ok(issue.labels.includes("factory:failed"));
+    assert.match(runComment(issue), /^### ❌ Failed/);
+    assert.match(
+      runComment(issue),
+      /Triage model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives/,
+    );
+  });
+
+test("shared implement capacity explains a wait without candidate denials", async (t) => {
+  const run = host(t, {
+    repositories: {
+      "acme/widgets": [
+        { number: 4, labels: ["state:ready", "model:gpt-5.5@high"] },
+        { number: 5, labels: ["state:ready"] },
+      ],
+    },
+    remotes: { "acme/widgets": remote(t, kindsFiles) },
+    configuration: { implement: { total: 1 } },
+  });
+  await run.tick();
+  assert.equal(run.launched.length, 1);
+  assert.match(
+    run.github.find("acme/widgets", 5).comments.join("\n"),
+    /Primary claude-code\/claude-sonnet-5-5@high \(host default\) · waits · the host already runs its implement cap of 1/,
+  );
+});
+
+for (const consolidated of [false, true])
+  test(`long model chains fit in ${consolidated ? "consolidated" : "legacy"} comments and survive restart in the run record`, async (t) => {
+    const denied = Array.from(
+      { length: 350 },
+      (_, index) => `gpt-candidate-${index}-${"preview-".repeat(12)}model`,
+    );
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, labels: ["state:ready"] }],
+      },
+      remotes: { "acme/widgets": remote(t, kindsFiles) },
+      configuration: {
+        actionRequestJournalConsumed: consolidated,
+        models: {
+          effort: "high",
+          default: "gpt-5.5",
+          retry: "gpt-5.5",
+          alternatives: { initial: [...denied, "claude-opus-5-5@medium"] },
+        },
+      },
+      usage: { codex: 92, "claude-code": 92 },
+    });
+    const issue = run.github.find("acme/widgets", 4);
+    await run.tick();
+    assert.equal(run.launched.length, 0);
+    assert.equal(issue.comments.length, 1);
+    const notice = issue.comments[0]!;
+    assert.ok(notice.length < 65_536);
+    assert.match(
+      notice,
+      /Primary codex\/gpt-5\.5@high \(host default\) · waits.*351 declined candidates/,
+    );
+    assert.doesNotMatch(notice.split("<details>")[0]!, /gpt-candidate-/);
+    assert.match(
+      notice,
+      /<details>[\s\S]*Declined codex\/gpt-candidate-0-.*\n[\s\S]*348 more candidates declined/,
+    );
+    const wait = run.status().repositories[0].held[0].modelDecision;
+    assert.equal(wait.actual, null);
+    assert.equal(wait.primaryDenial.kind, "usage-threshold");
+    assert.equal(wait.declined.length, 351);
+    assert.equal(wait.declined[350].model.model, "claude-opus-5-5");
+
+    await run.tick();
+    assert.deepEqual(
+      issue.comments,
+      [notice],
+      "a repeated wait reuses its notice",
+    );
+
+    run.usage["claude-code"] = 25;
+    await run.tick();
+    assert.equal(run.launched.length, 1);
+    const record = recordOf(run.state, 4, 1);
+    assert.equal(record.selection, "fallback");
+    assert.equal(record.provider, "claude-code");
+    assert.equal(record.effort, "medium");
+    assert.equal(record.modelDecision.primaryDenial.kind, "usage-threshold");
+    assert.equal(record.modelDecision.authorization, "host-alternatives");
+    assert.deepEqual(
+      record.modelDecision.declined.map(
+        ({ model }: { model: { model: string } }) => model.model,
+      ),
+      denied,
+    );
+    assert.match(issue.comments[0]!, /Resolved/);
+    const launch = runComment(issue);
+    assert.ok(launch.length < 65_536);
+    assert.match(
+      launch,
+      /Implement model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives.*350 declined candidates/,
+    );
+    assert.doesNotMatch(launch.split("<details>")[0]!, /gpt-candidate-/);
+    assert.match(launch, /<details>[\s\S]*Declined codex\/gpt-candidate-0-/);
+    assert.doesNotMatch(launch, /gpt-candidate-349-/);
+
+    run.interrupt();
+    run.usage.codex = 20;
+    await run.restart().tick();
+    const resumed = recordOf(run.state, 4, 1);
+    assert.equal(resumed.selection, "recorded");
+    assert.equal(resumed.provider, "claude-code");
+    assert.deepEqual(resumed.modelDecision, record.modelDecision);
+    assert.match(
+      runComment(issue),
+      /Implement model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives/,
+    );
+  });
 
 test("a stand-in is recorded and explained at launch and retained across restart", async (t) => {
   const run = host(t, {

@@ -147,6 +147,7 @@ import { createUsage } from "./usage.ts";
 import { createQuota, permissionRefusal, QuotaHeld } from "./quota.ts";
 import {
   CommentPublicationHold,
+  modelAdmissionHold,
   stopAction,
   type Action,
   type StopProjection,
@@ -1166,6 +1167,7 @@ export function createHost(
               {
                 phase: phaseOf(run),
                 facts: {
+                  ...runFacts(run),
                   state: outcomeStates[run.result.outcome],
                   reason: run.result.reason,
                   waits:
@@ -1845,6 +1847,7 @@ export function createHost(
       selection: decision.selection,
       ...(decision.standIn && { standIn: decision.standIn }),
       ...(decision.diversity && { diversity: decision.diversity }),
+      ...(decision.modelDecision && { modelDecision: decision.modelDecision }),
       ...(mergeRelaunchHeads.length && { mergeRelaunchHeads }),
       holdObserved: observeHolds(holdObserved, pass),
       ownedPullRequests:
@@ -2263,17 +2266,21 @@ export function createHost(
         // A pull request that closed or merged fails the merge itself.
         const run = find(decision);
         const ended = endedFacts(decision, pass);
+        const phase =
+          ended?.pullRequest === "closed" || ended?.pullRequest === "merged"
+            ? "merge"
+            : run
+              ? phaseOf(run)
+              : "implement";
         await tell(
           pass,
           issue,
           {
-            phase:
-              ended?.pullRequest === "closed" || ended?.pullRequest === "merged"
-                ? "merge"
-                : run
-                  ? phaseOf(run)
-                  : "implement",
+            phase,
             facts: {
+              // The failed run's recorded model, as its valid result reports
+              // it, even when its launch write never reached the comment.
+              ...(run && phaseOf(run) === phase && runFacts(run)),
               state: "failed",
               reason: decision.failure,
               unpushable: decision.unpushedChanges,
@@ -2476,6 +2483,8 @@ export function createHost(
           continuation: run.continuation,
           ...(run.selection && { selection: run.selection }),
           ...(run.standIn && { standIn: run.standIn }),
+          ...(run.diversity && { diversity: run.diversity }),
+          ...(run.modelDecision && { modelDecision: run.modelDecision }),
           holdObserved: run.holdObserved,
           ownedPullRequests: run.ownedPullRequests,
           ...(run.result && { result: run.result }),
@@ -2503,14 +2512,25 @@ export function createHost(
       if (!pass.read || !pass.platform) continue;
       for (const issue of pass.read.issues) {
         if (interrupting) break;
-        const holds = decisions.flatMap((decision) =>
-          decision.repository === pass.name &&
-          decision.issue === issue.number &&
-          decision.kind === "skip" &&
-          decision.hold
+        const holds = decisions.flatMap((decision) => {
+          if (
+            decision.repository !== pass.name ||
+            decision.issue !== issue.number ||
+            decision.kind !== "skip"
+          )
+            return [];
+          if (decision.modelDecision)
+            return [
+              modelAdmissionHold(
+                decision.modelDecision,
+                decision.reason,
+                decision.hold,
+              ),
+            ];
+          return decision.hold
             ? [{ key: decision.hold, reason: decision.reason }]
-            : [],
-        );
+            : [];
+        });
         try {
           await pass.platform.reconcileHolds(
             issue.number,
@@ -2779,6 +2799,7 @@ function runFacts(run: Run) {
     model: run.model,
     effort: run.effort,
     standIn: run.standIn,
+    modelDecision: run.modelDecision,
     attempt: run.continuation.attempt,
     round:
       run.continuation.runKind === "review" ||

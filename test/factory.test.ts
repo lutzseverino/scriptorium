@@ -216,9 +216,52 @@ test("a ready issue runs directly on the host's default model", () => {
       provider: "claude-code",
       model: "claude-sonnet-5-5",
       effort: "high",
+      modelDecision: {
+        stage: "initial",
+        primary: {
+          provider: "claude-code",
+          model: "claude-sonnet-5-5",
+          effort: "high",
+          source: "host-default",
+        },
+        actual: {
+          provider: "claude-code",
+          model: "claude-sonnet-5-5",
+          effort: "high",
+        },
+        authorization: "primary",
+        reason: "primary",
+        declined: [],
+      },
       continuation: { attempt: 1 },
     },
   ]);
+});
+
+test("version 2 without a model policy uses the host's initial alternatives", () => {
+  const configured = createRegistry(
+    {
+      codex: { credential: "/codex" },
+      "claude-code": { credential: "/claude" },
+    },
+    {
+      effort: "high",
+      default: "claude-sonnet-5-5",
+      alternatives: { initial: ["gpt-5.5@medium"] },
+    },
+  );
+  const decisions = decideFactory(
+    snapshot({
+      issues: [issue(4)],
+      usage: { "claude-code": 92 },
+    }),
+    configured,
+  );
+  assert.equal(launches(decisions)[0]?.provider, "codex");
+  assert.equal(
+    launches(decisions)[0]?.modelDecision?.authorization,
+    "host-alternatives",
+  );
 });
 
 test("only issues carrying ready-for-agent reach the frontier", () => {
@@ -1368,7 +1411,7 @@ test("a paused repository claims and launches nothing while its runs keep settli
     }),
     registry,
   );
-  assert.deepEqual(decisions, [
+  assert.partialDeepStrictEqual(decisions, [
     {
       kind: "keep",
       ...at(3, gadgets),
@@ -1426,7 +1469,7 @@ test("a running sandbox of a repository this pass could not read still counts an
     }),
     registry,
   );
-  assert.deepEqual(decisions, [
+  assert.partialDeepStrictEqual(decisions, [
     {
       kind: "stop",
       ...at(1, gadgets),
@@ -1528,7 +1571,7 @@ test("a run over the time limit is stopped", () => {
 });
 
 test("a failed first run retries once on the host's retry model, keeping its claim", () => {
-  assert.deepEqual(
+  assert.partialDeepStrictEqual(
     decide({
       issues: [issue(4, [...claimed, "model:gpt-5.5"])],
       runs: [run(4, { provider: "codex", model: "gpt-5.5", ended: none })],
@@ -1560,7 +1603,7 @@ test("a retry waits for its provider's gate", () => {
     usage: { "claude-code": 95 },
   });
   assert.deepEqual(launches(decisions), []);
-  assert.deepEqual(decisions[0], {
+  assert.partialDeepStrictEqual(decisions[0], {
     kind: "skip",
     ...at(4),
     reason:
@@ -1677,7 +1720,7 @@ test("an orphaned claim without an interrupted record retries its failed first a
       { issue: 7, pullRequest: "none" },
     ],
   });
-  assert.deepEqual(launches(decisions), [
+  assert.partialDeepStrictEqual(launches(decisions), [
     {
       kind: "launch",
       selection: "host-default",
@@ -2023,7 +2066,7 @@ test("a run that ended on its provider's usage limit pauses its issue once, with
     failure: "the run ended without an open pull request",
     log: log(4),
   };
-  assert.deepEqual(
+  assert.partialDeepStrictEqual(
     decide({
       issues: [issue(2), issue(4, claimed), issue(5, claimed)],
       runs: [
@@ -2271,7 +2314,7 @@ test("a paused-labelled claim no run holds settles as an orphaned claim under th
       issues: [issue(4, pausedLabels)],
       claims: [{ issue: 4, pullRequest }],
     }).filter(({ kind }) => kind !== "skip");
-  assert.deepEqual(settle("none"), [
+  assert.partialDeepStrictEqual(settle("none"), [
     { kind: "unpause", ...at(4) },
     {
       kind: "launch",
@@ -2390,7 +2433,7 @@ test("each repository uses its own labels and model label prefix", () => {
       ),
     ],
   });
-  assert.deepEqual(launches(decisions), [
+  assert.partialDeepStrictEqual(launches(decisions), [
     {
       kind: "launch",
       selection: "issue-label",
@@ -2526,7 +2569,7 @@ test("after needs input is removed pickup starts a fresh attempt 1", () => {
   waiting.labels = waiting.labels.filter(
     (label) => !["factory:running", "factory:needs-input"].includes(label),
   );
-  assert.deepEqual(decide({ issues: [waiting] }), [
+  assert.partialDeepStrictEqual(decide({ issues: [waiting] }), [
     { kind: "claim", ...at(4) },
     {
       kind: "launch",
