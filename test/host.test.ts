@@ -4529,10 +4529,13 @@ for (const fault of [
     );
     assert.ok(status.held.some((held: { issue: number }) => held.issue === 3));
     assert.deepEqual(notices(run.github.find("acme/widgets", 2)), []);
-    assert.equal(run.github.find("acme/widgets", 3).comments.length, 1);
+    const comments = run.github.find("acme/widgets", 3).comments;
+    assert.equal(comments.length, 2);
+    const [admission, configuration] = comments;
+    assert.match(admission, /scriptorium:hold:model-admission -->\nResolved/);
     assert.match(
-      run.github.find("acme/widgets", 3).comments[0],
-      /scriptorium:hold:repository-configuration/,
+      configuration,
+      /scriptorium:hold:repository-configuration -->\nThe factory is holding/,
     );
     // Restoring the default branch resumes pickup on the next pass.
     git(work, ["revert", "--no-edit", "HEAD"]);
@@ -4869,10 +4872,13 @@ test("settlement after restart uses the last valid comment template while invali
   assert.deepEqual(run.github.find("acme/widgets", 5).labels, [
     "ready-for-agent",
   ]);
-  assert.equal(run.github.find("acme/widgets", 5).comments.length, 1);
+  const comments = run.github.find("acme/widgets", 5).comments;
+  assert.equal(comments.length, 2);
+  const [admission, configurationHold] = comments;
+  assert.match(admission, /scriptorium:hold:model-admission -->\nResolved/);
   assert.match(
-    run.github.find("acme/widgets", 5).comments[0],
-    /scriptorium:hold:repository-configuration/,
+    configurationHold,
+    /scriptorium:hold:repository-configuration -->\nThe factory is holding/,
   );
   assert.equal(run.launched.length, 1);
 });
@@ -7681,10 +7687,13 @@ test("storage holds admit no new tickets, preserve retries and provider state, a
   assert.deepEqual(run.github.find("acme/widgets", 5).labels, [
     "ready-for-agent",
   ]);
-  assert.equal(run.github.find("acme/widgets", 5).comments.length, 1);
+  const comments = run.github.find("acme/widgets", 5).comments;
+  assert.equal(comments.length, 2);
+  const [admission, configurationHold] = comments;
+  assert.match(admission, /scriptorium:hold:model-admission -->\nResolved/);
   assert.match(
-    run.github.find("acme/widgets", 5).comments[0],
-    /scriptorium:hold:repository-configuration/,
+    configurationHold,
+    /scriptorium:hold:repository-configuration -->\nThe factory is holding/,
   );
   // Closing the already-running ticket lets it settle during the hold.
   run.github.find("acme/widgets", 4).state = "CLOSED";
@@ -8564,14 +8573,16 @@ test("an actionable hold comment is edited, resolved and reactivated across pass
   held.labels = ["ready-for-agent"];
   await run.tick();
   assert.match(held.comments[0], /Resolved/);
+  assert.match(held.comments[1], /hold:model-admission.*\n.*waits/);
   run.interrupt();
   const restarted = run.restart();
   held.labels = ["ready-for-agent", "model:again"];
   await restarted.tick();
   await restarted.tick();
-  assert.equal(held.comments.length, 1);
+  assert.equal(held.comments.length, 2);
   assert.match(held.comments[0], /again/);
   assert.doesNotMatch(held.comments[0], /Resolved/);
+  assert.match(held.comments[1], /Resolved/);
   assert.equal(run.launched.length, 0);
 });
 
@@ -8639,11 +8650,13 @@ for (const reason of [
       roles.casey = "admin";
     await run.tick();
     assert.match(held.comments[0], /Resolved/);
+    assert.match(held.comments[1], /hold:model-admission.*\n.*waits/);
     if (reason === holdKeys.readiness || reason === holdKeys.parentReadiness)
       roles.casey = "read";
     await run.tick();
-    assert.equal(held.comments.length, 1);
+    assert.equal(held.comments.length, 2);
     assert.doesNotMatch(held.comments[0], /Resolved/);
+    assert.match(held.comments[1], /Resolved/);
     assert.deepEqual(held.labels, ["ready-for-agent"]);
     assert.equal(run.launched.length, 0);
   });
@@ -8682,7 +8695,7 @@ for (const labels of [
     assert.match(issue.comments[0], /Resolved/);
   });
 
-test("open blockers including a parent's blocker, provider holds, caps and factory states post no hold comments", async (t) => {
+test("admission explains a provider cap while blockers and factory states stay quiet", async (t) => {
   const name = "acme/widgets";
   const run = host(t, {
     repositories: {
@@ -8718,8 +8731,14 @@ test("open blockers including a parent's blocker, provider holds, caps and facto
   });
   await run.tick();
   await run.tick();
-  for (const number of [1, 2, 3, 4, 5, 6, 7])
+  for (const number of [1, 2, 3, 4, 5, 7])
     assert.deepEqual(run.github.find(name, number).comments, []);
+  const admission = run.github.find(name, 6).comments;
+  assert.equal(admission.length, 1);
+  assert.match(
+    admission[0],
+    /hold:model-admission.*\n.*claude-code already runs its cap of 0 agents/,
+  );
   assert.equal(run.launched.length, 0);
 });
 
@@ -8790,8 +8809,10 @@ test("concurrent readiness, parent, model and configuration holds resolve only w
   parent.labels = ["ready-for-agent"];
   parent.timeline.push(labelled("owner"));
   await run.tick();
-  assert.equal(issue.comments.length, 4);
-  for (const comment of issue.comments) assert.match(comment, /Resolved/);
+  assert.equal(issue.comments.length, 5);
+  for (const comment of issue.comments.slice(0, 4))
+    assert.match(comment, /Resolved/);
+  assert.match(issue.comments[4], /hold:model-admission.*\n.*waits/);
 });
 
 const releaseHoldFiles = {
