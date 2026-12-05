@@ -70,6 +70,31 @@ export const directTicket = [
   "## Acceptance criteria\n\n- [ ] Search answers within a second.",
   "## Blocked by\n\nNone - can start immediately\n",
 ].join("\n\n");
+export function seamsReleaseFact(path: string) {
+  const canon = "/repos/lutzseverino/repo-canon";
+  const annotated = "ab09af6c3f7e3b49109c56346daa184f7f50eea6";
+  if (path === `${canon}/releases/tags/v0.26.0`)
+    return {
+      tag_name: "v0.26.0",
+      draft: false,
+      prerelease: false,
+      published_at: "2026-11-11T05:09:33Z",
+    };
+  if (path === `${canon}/git/ref/tags/v0.26.0`)
+    return {
+      ref: "refs/tags/v0.26.0",
+      object: { type: "tag", sha: annotated },
+    };
+  if (path === `${canon}/git/tags/${annotated}`)
+    return {
+      tag: "v0.26.0",
+      sha: annotated,
+      object: {
+        type: "commit",
+        sha: "59969a4dc26ad7e2343d27e72983197e2ec5b4a9",
+      },
+    };
+}
 export function contractFixture(number = 4, repository = "acme/widgets") {
   const author = { login: "factory[bot]", bot: true };
   const issue: Issue = {
@@ -376,6 +401,11 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
         const f = feedback();
         return structuredClone([...comments, ...(f ? [f] : [])]);
       },
+      async labels() {
+        return [
+          ...new Set([...issue.labels, ...changes.map((c) => c.label)]),
+        ].map((name) => ({ name, color: "000000", description: "" }));
+      },
       async labelChanges() {
         return structuredClone(changes);
       },
@@ -476,6 +506,8 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
               }),
             },
           });
+        const seamsFact = seamsReleaseFact(path);
+        if (seamsFact) return data(seamsFact);
         if (path === `/repos/${repository}`)
           return data({ default_branch: "main" });
         if (path === `/repos/${repository}/git/ref/heads/main`)

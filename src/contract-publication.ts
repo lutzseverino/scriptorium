@@ -1,6 +1,7 @@
 // The host's recoverable contract publication, called only by platform.postResult.
 // Checkpoints are saved before mutations. Reports never enter this state.
 import type {
+  Comment,
   ConnectionWithLinkAdditions,
   Issue,
   LabelChange,
@@ -38,6 +39,7 @@ import {
 } from "./contract-protocol.ts";
 import {
   acceptanceNotice,
+  assessPreparedCandidate,
   currentBodyDecision,
   currentGrantNotice,
   preparedContractNotice,
@@ -144,21 +146,39 @@ export async function publishContract(
     });
   if (mode.mode === "prepared") {
     const tracker = connection.issueTracker;
-    requirePreparedProtocol(await tracker.comments(number), configuration);
+    const commentsBeforePublication = await tracker.comments(number);
+    requirePreparedProtocol(commentsBeforePublication, configuration);
     const ready = configuration.labels.ready;
     const ordinary = post.add.filter((label) => label !== ready);
-    await postResultLabels(tracker, number, { ...post, add: ordinary });
-    // Resume with the saved brief even if the current renderer adds a line.
-    await evidenceComment(
+    const body =
+      state.evidenceIntent?.body ??
+      state.evidence?.body ??
+      (commentsBeforePublication.some(({ body }) => body === post.comment)
+        ? post.comment
+        : preparedBriefFrame(post.comment));
+    const applyLabels = () =>
+      postResultLabels(tracker, number, { ...post, add: ordinary });
+    const created = await evidenceComment(
       connection,
       number,
       state,
       save,
-      state.evidenceIntent?.body ?? post.comment,
+      body,
       post.marker,
       post.triage.author,
       configuration.contractResult,
+      async (comments) => {
+        await assessPreparedCandidate(
+          connection,
+          configuration,
+          number,
+          body,
+          comments,
+        );
+        await applyLabels();
+      },
     );
+    if (!created) await applyLabels();
     if (!same(await readContractMode(connection), mode))
       return hold(
         "Cutoff changed before legacy readiness; hold and re-triage in body mode",
@@ -801,6 +821,14 @@ async function acceptContract(
   return state.evidence!.url;
 }
 
+// Supply the factory's lead for the Agent Brief template's bare opening.
+function preparedBriefFrame(comment: string): string {
+  const opening = comment.trimStart().split(/\r?\n/, 1)[0].trimEnd();
+  return opening === "## Agent Brief"
+    ? `✅ **Brief ready**\n\n${comment}`
+    : comment;
+}
+
 // Asks for the validator's evaluation of the issue: through the runner's
 // serialized delivery where the host is the repository's runner, otherwise by
 // dispatching the installed workflow.
@@ -886,8 +914,10 @@ async function evidenceComment(
   marker: string,
   author: string,
   validator: PlatformConventions["contractResult"],
-): Promise<void> {
+  beforeCreate?: (comments: Comment[]) => Promise<void>,
+): Promise<boolean> {
   const tracker = connection.issueTracker;
+  let created = false;
   let comments = await tracker.comments(number);
   if (!state.evidenceIntent) {
     const existing = comments.filter((c) => c.body.includes(marker));
@@ -944,7 +974,9 @@ async function evidenceComment(
         "Evidence publication has conflicting or edited records after its saved frontier",
       );
     if (!candidates.length) {
+      await beforeCreate?.(comments);
       await postResultComment(tracker, number, { comment: body, marker });
+      created = true;
       comments = await tracker.comments(number);
       candidates = comments.filter(
         (c) =>
@@ -989,4 +1021,5 @@ async function evidenceComment(
     return hold(
       "Legacy evidence was deleted or edited; never reconstruct it from a report",
     );
+  return created;
 }

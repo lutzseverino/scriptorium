@@ -190,6 +190,13 @@ A retained stop publishes its original question and requested state through the
 ordinary result-comment route, without converting it into a brief or requiring
 contract-publication proof.
 
+For newly prepared evidence, the host adds a lead line when the result starts
+with the Agent Brief heading and checks the framed comment with the installed
+Repo Canon validator before posting evidence or changing result labels. An
+invalid candidate holds with its claim and leaves no evidence comment. The
+configured validator's later posted notice still decides readiness. Previously
+posted evidence keeps its original bytes when a retained result resumes.
+
 A pending publication or issue-specific protocol hold keeps its own result and
 claim for retry. Its run comment shows the wait or failure and recovery action;
 other completed outcomes can settle and independently eligible issues can reach
@@ -227,7 +234,13 @@ Distinguish these recovery actions:
   compatible configured validator and evaluate the actual source. For missing,
   edited, deleted or authentication-conflicting evidence, recover authenticated
   history or obtain fresh independent triage/review of the current revision;
-  never reconstruct proof from a mutable report.
+  never reconstruct proof from a mutable report. For a fresh hand triage,
+  preserve the original evidence and publish a new valid brief through the
+  contract source route currently selected by the repository. When the
+  retained run has already posted evidence, a later trusted notice selecting
+  the fresh source stops its prepared publication and releases its claim.
+  Have an independent reviewer accept the exact new revision before
+  requesting readiness or further factory work.
 - If the publication mode or cutoff changed while a result was retained, keep
   publication frozen and obtain fresh triage in the current mode. A prepared
   checkpoint never falls back to legacy publication after body-mode cutoff.

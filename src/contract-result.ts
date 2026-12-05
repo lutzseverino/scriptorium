@@ -1,12 +1,12 @@
 // The repository's issue-contract validator decides whether readiness is bound
 // to an issue's implementation contract, and posts that decision on the issue.
-// This module reads the posted result and checks it against platform facts;
-// it interprets no contract and parses no Markdown. Exact observation reads
-// arrive through Postern; the same reader serves publication and admission.
+// This module reads the posted result and checks it against platform facts.
+// Before prepared publication it delegates candidate assessment to Canon.
+// Exact observation reads arrive through Postern.
 // Repo Canon installs JavaScript without TypeScript declarations.
 // prettier-ignore
 // @ts-expect-error The installed reader owns v3 and v4 validation.
-import { issueContractResult, reviewResultFormat, seamsResultFormat } from "../vendor/repo-canon/validate-issue-contract.mjs";
+import { decideIssueContract, issueContractResult, resolveSeamsBoundary, reviewResultFormat, seamsResultFormat } from "../vendor/repo-canon/validate-issue-contract.mjs";
 import type {
   Comment,
   LabelChange,
@@ -116,6 +116,88 @@ export type BodyResult = {
 
 const nullableText = (value: unknown) =>
   value === null || typeof value === "string";
+
+// The hypothetical comment can be selected structurally but has no platform
+// identity, authenticated edits or readiness authority.
+export async function assessPreparedCandidate(
+  connection: ConnectionWithLinkAdditions,
+  configuration: PlatformConventions,
+  number: number,
+  body: string,
+  comments: Comment[],
+): Promise<void> {
+  const tracker = connection.issueTracker;
+  const boundary: Promise<unknown> = resolveSeamsBoundary(connection).catch(
+    (error: unknown) =>
+      hold(error instanceof Error ? error.message : String(error)),
+  );
+  const [issue, changes, labels, seamsBoundary] = await Promise.all([
+    tracker.issue(number),
+    tracker.labelChanges(number),
+    tracker.labels(),
+    boundary,
+  ]);
+  const candidateId = String(
+    comments.reduce((last, comment) => Math.max(last, comment.id), 0) + 1,
+  );
+  const validatorLogin = configuration.contractResult.author;
+  const actor = configuration.triageResult
+    ? { login: configuration.triageResult.author, bot: null }
+    : null;
+  const decision = decideIssueContract({
+    repository: connection.repository.path,
+    validatorLogin,
+    issue: {
+      ...issue,
+      node_id: issue.nodeId,
+      user: issue.author,
+      created_at: issue.createdAt,
+    },
+    comments: [
+      ...comments.map((comment) => ({
+        ...comment,
+        node_id: comment.nodeId,
+        user: comment.author,
+        created_at: comment.createdAt,
+        updated_at: comment.updatedAt,
+      })),
+      { id: candidateId, body, user: actor },
+    ],
+    event: { kind: "commentCreated", actor },
+    parent: issue.parent,
+    blockedBy: issue.blockedBy,
+    bodyRevision: {
+      id: issue.nodeId ?? issue.id,
+      lastEditedAt: issue.bodyEditTime,
+    },
+    issueEvents: changes.map((change) => ({
+      id: change.id,
+      event: change.action === "added" ? "labeled" : "unlabeled",
+      label: { name: change.label },
+      actor: change.actor,
+      created_at: change.time,
+    })),
+    repositoryLabels: labels.map(({ name }) => name),
+    permissions: {},
+    triageResult: configuration.triageResult,
+    seamsBoundary,
+  });
+  const result = decision.feedback
+    ? issueContractResult(
+        [{ body: decision.feedback.body, user: { login: validatorLogin } }],
+        validatorLogin,
+      ).state
+    : null;
+  if (
+    !result ||
+    !["awaiting-review", "approved"].includes(result.status) ||
+    result.source?.type !== "comment" ||
+    result.source.id !== candidateId
+  )
+    hold(
+      `Prepared Agent Brief did not pass Canon's candidate check: ${decision.message}`,
+    );
+}
 
 export function requirePreparedProtocol(
   comments: Comment[],

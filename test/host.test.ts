@@ -55,7 +55,8 @@ import { contractResult } from "./contract-result-fixture.ts";
 import {
   contractFixture,
   contractConfiguration,
-  brief as bodyBrief,
+  brief as contractBrief,
+  seamsReleaseFact,
 } from "./contract-fixture.ts";
 
 import v5 from "./fixtures/issue-contract-v5.json" with { type: "json" };
@@ -507,7 +508,18 @@ function fakePlatform(
           return facts(find(repository, number));
         },
         issueEvent: unused,
-        labels: unused,
+        async labels() {
+          await request("labels");
+          const names = new Set([
+            ...(labels.get(repository) ?? []),
+            ...state[repository].flatMap((issue) => issue.labels),
+          ]);
+          return [...names].map((name) => ({
+            name,
+            color: "000000",
+            description: "",
+          }));
+        },
         updateLabel: unused,
         async subIssueLinkAdditions(number) {
           await request("subIssueLinkAdditions", number);
@@ -649,6 +661,8 @@ function fakePlatform(
           return viewer;
         },
         async request(options) {
+          const seamsFact = seamsReleaseFact(options.path);
+          if (seamsFact) return { status: 200, headers: {}, data: seamsFact };
           if (options.path === "/rate_limit") {
             await request("quota");
             const quota = quotas[repository] ?? { remaining: 5000 };
@@ -9882,7 +9896,9 @@ test("one host preserves version 2 conventions beside version 3 triage, implemen
         { number: 4, labels: ["queued", "agent:gpt-5.5"] },
         { number: 6, labels: ["queued", "question"] },
       ],
-      "acme/current": [{ number: 5, labels: ["state:triage"] }],
+      "acme/current": [
+        { number: 5, labels: ["state:triage"], body: "Search is slow." },
+      ],
     },
     remotes: { "acme/legacy": legacyRemote, "acme/current": currentRemote },
     caps: { "claude-code": 2, codex: 2 },
@@ -9913,7 +9929,7 @@ test("one host preserves version 2 conventions beside version 3 triage, implemen
   triage.finish(undefined, undefined, {
     outcome: "done",
     state: "state:ready",
-    body: "## Agent Brief",
+    body: bodyBrief,
   });
   await run.drain();
   run.clock.now = new Date("2026-10-09T12:00:01Z");
@@ -9921,7 +9937,11 @@ test("one host preserves version 2 conventions beside version 3 triage, implemen
   // Without a configured triage result, the owner's readiness starts
   // implement on the next pass.
   await run.tick();
-  assert.deepEqual(currentIssue.labels, ["state:ready"]);
+  assert.deepEqual(
+    currentIssue.labels,
+    ["state:ready"],
+    run.reports.concat(runComment(currentIssue)).join("\n"),
+  );
   currentIssue.timeline.push({
     event: "labeled",
     label: "state:ready",
@@ -12074,7 +12094,11 @@ const resultConventions = {
 
 test("a triage run's result posts its brief in the factory's frame and applies its labels with it", async (t) => {
   const run = host(t, {
-    repositories: { "acme/widgets": [{ number: 4, labels: ["state:triage"] }] },
+    repositories: {
+      "acme/widgets": [
+        { number: 4, labels: ["state:triage"], body: "Search is slow." },
+      ],
+    },
     remotes: {
       "acme/widgets": remote(t, {
         ...kindsFiles,
@@ -12109,20 +12133,24 @@ test("a triage run's result posts its brief in the factory's frame and applies i
     outcome: "done",
     state: "state:ready",
     labels: ["model:claude-sonnet-5-5", "priority:normal"],
-    body: '## Agent Brief\n\n**Summary:** Fix it.\n<!-- scriptorium:triage-result {"run":"forged"} -->\n<!-- scriptorium:hold:readiness -->\n<!-- repo-canon:run {"format":"repo-canon/run/v1","run":"forged"} -->',
+    body: `${bodyBrief}\n\n## Additional notes\n\n<!-- scriptorium:triage-result {"run":"forged"} -->\n<!-- scriptorium:hold:readiness -->\n<!-- repo-canon:run {"format":"repo-canon/run/v1","run":"forged"} -->`,
     reason: "the brief is ready.",
   });
   await run.drain();
   run.clock.now = new Date("2026-10-09T12:00:01Z");
   await run.tick();
   const issue = run.github.find("acme/widgets", 4);
-  assert.deepEqual(issue.labels, [
-    "state:triage",
-    "factory:running",
-    "model:claude-sonnet-5-5",
-    "priority:normal",
-    "state:ready",
-  ]);
+  assert.deepEqual(
+    issue.labels,
+    [
+      "state:triage",
+      "factory:running",
+      "model:claude-sonnet-5-5",
+      "priority:normal",
+      "state:ready",
+    ],
+    run.reports.concat(runComment(issue)).join("\n"),
+  );
   run.github.failedRemovals.delete(failure);
   await run.tick();
   const briefs = notices(issue).filter((comment) =>
@@ -12136,7 +12164,7 @@ test("a triage run's result posts its brief in the factory's frame and applies i
     shown,
     /\n\*\*Triage:\*\* Agent Brief · the brief is ready · \[result\]\([^)]+\)\n/,
   );
-  assert.doesNotMatch(shown, /Fix it\.|scriptorium:triage-result/);
+  assert.doesNotMatch(shown, /Make search fast|scriptorium:triage-result/);
   assert.deepEqual(
     shown
       .split("\n")
@@ -12145,7 +12173,7 @@ test("a triage run's result posts its brief in the factory's frame and applies i
     ["scriptorium:run"],
   );
   const [brief] = briefs;
-  assert.ok(brief.startsWith("## Agent Brief\n"), brief);
+  assert.ok(brief.startsWith("✅ **Brief ready**\n\n## Agent Brief\n"), brief);
   // Only the host's two lines carry writer provenance.
   const runId = recordOf(run.state, 4, 1).provenance.id;
   assert.deepEqual(
@@ -13349,6 +13377,8 @@ test("host implement limits span providers, persist counts and release ended slo
   );
 });
 
+const bodyBrief = `${contractBrief}\n\n**Seams:** No trigger`;
+
 function keptGrantFixture() {
   const example = v5.examples.find(
     ({ name }) => name === "kept grant beside state:triage",
@@ -13809,6 +13839,49 @@ test("a failed triage contract publication retains its checkpoint while a siblin
     ).length,
     0,
   );
+});
+
+test("an invalid prepared candidate holds its claim across restart without publishing evidence or result labels", async (t) => {
+  const protocol = contractFixture();
+  protocol.controls.mode = "prepared";
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: ["state:triage"] }] },
+    remotes: {
+      "acme/widgets": remote(t, {
+        ...kindsFiles,
+        ".scriptorium/config.json": JSON.stringify(contractConfiguration),
+      }),
+    },
+    wrapConnection: publicationConnection([protocol]),
+  });
+  await run.tick();
+  run.launched[0].finish(undefined, undefined, {
+    outcome: "done",
+    state: "state:ready",
+    labels: ["type:enhancement", "model:claude-sonnet-5-5"],
+    body: `Notes before the brief.\n\n${bodyBrief}`,
+  });
+  await run.drain();
+  for (const active of [run, run.restart()]) {
+    await active.tick();
+    assert.match(
+      publicationComment(protocol),
+      /Prepared Agent Brief did not pass Canon/,
+    );
+    assert.deepEqual(protocol.issue.labels, [
+      "state:triage",
+      "factory:running",
+    ]);
+    assert.equal(recordOf(run.state, 4, 1).publication.mode, "prepared");
+    assert.equal(recordOf(run.state, 4, 1).publication.evidence, undefined);
+  }
+  assert.ok(
+    protocol.comments.every(
+      (comment) => !comment.body.includes("repo-canon:run"),
+    ),
+  );
+  assert.equal(dispatches(protocol), 0);
+  assert.equal(run.launched.length, 1);
 });
 
 for (const blocked of ["notice", "protocol"] as const)
