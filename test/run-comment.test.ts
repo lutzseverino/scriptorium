@@ -1609,6 +1609,138 @@ function consolidatedWriter(fixture: ReturnType<typeof tracker>) {
   );
 }
 
+async function nearlyFullPass(space: number) {
+  async function publish(padding: number) {
+    const fixture = tracker();
+    const writer = consolidatedWriter(fixture);
+    const bodies = [
+      `Triage evidence\n\n${"a".repeat(30_000)}`,
+      `Implement evidence\n\n${"b".repeat(30_000 + padding)}`,
+    ] as const;
+    for (const [phase, body] of [
+      ["triage", bodies[0]],
+      ["implement", bodies[1]],
+    ] as const) {
+      await writer.write(1, {
+        phase,
+        facts: { state: "done" },
+        result: { body, terminal: { run: phase, outcome: "done" } },
+        placement: {
+          save() {},
+          legacy: async () => assert.fail("fits inline"),
+        },
+      });
+    }
+    return { fixture, bodies, size: [...fixture.comments[0]!.body].length };
+  }
+  const { size } = await publish(0);
+  return publish(65_536 - size - space);
+}
+
+test("a model wait remains visible when earlier inline evidence nearly fills the pass", async () => {
+  const { fixture, bodies } = await nearlyFullPass(350);
+  const writer = consolidatedWriter(fixture);
+  const report = fixture.comments[0]!;
+  const reason =
+    "Primary codex/gpt-5.5@high (host default) · waits · codex already runs its cap of 1 agent · 1 declined candidate";
+  const holds = [
+    {
+      key: "model-admission" as const,
+      reason,
+      details: [
+        "Declined codex/gpt-alternate@high (host alternatives: codex already runs its cap of 1 agent)",
+      ],
+    },
+  ];
+  await writer.reconcileHolds(1, holds);
+  const notice = fixture.comments.find(
+    (comment) => comment.id !== report.id && comment.body.includes(reason),
+  );
+  assert.ok(notice, "the current model wait uses the reusable notice");
+  assert.ok(fixture.comments.every(({ body }) => [...body].length <= 65_536));
+  assert.ok(bodies.every((body) => fixture.comments[0]!.body.includes(body)));
+  const restarted = consolidatedWriter(fixture);
+  await restarted.reconcileHolds(1, holds);
+  assert.equal(fixture.comments.length, 2);
+  assert.match(notice.body, /Declined codex\/gpt-alternate@high/);
+  await restarted.reconcileHolds(1, []);
+  assert.equal(fixture.comments[0]!.id, report.id);
+  assert.match(notice.body, /Resolved/);
+  assert.ok(bodies.every((body) => fixture.comments[0]!.body.includes(body)));
+  assert.ok(
+    fixture.comments.every(
+      ({ body }) => !body.split("<details>")[0]!.includes(reason),
+    ),
+  );
+});
+
+test("a fallback launch and linked terminal result fit with earlier inline evidence", async () => {
+  const { fixture, bodies } = await nearlyFullPass(1_000);
+  const writer = consolidatedWriter(fixture);
+  const modelDecision: NonNullable<RunUpdate["facts"]["modelDecision"]> = {
+    stage: "review",
+    primary: {
+      provider: "codex",
+      model: "gpt-5.5",
+      effort: "high",
+      source: "host-default",
+    },
+    actual: {
+      provider: "claude-code",
+      model: "claude-opus-5-5",
+      effort: "medium",
+    },
+    reason: "provider-denied",
+    authorization: "host-alternatives",
+    primaryDenial: {
+      kind: "provider-capacity",
+      reason: "codex already runs its cap of 1 agent",
+    },
+    declined: [1, 2, 3].map((index) => ({
+      model: {
+        provider: "codex",
+        model: `gpt-candidate-${index}`,
+        effort: "high",
+      },
+      authorization: "host-alternatives",
+      denial: {
+        kind: "provider-capacity",
+        reason: "codex already runs its cap of 1 agent",
+      },
+    })),
+  };
+  const explanation =
+    /Review model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives.*3 declined candidates/;
+  const review = {
+    ...modelDecision.actual,
+    attempt: 1,
+    round: 1,
+    modelDecision,
+  };
+  await writer.write(1, {
+    phase: "review",
+    facts: { ...review, state: "running" },
+  });
+  assert.match(fixture.comments[0]!.body, explanation);
+  await consolidatedWriter(fixture).write(1, {
+    phase: "review",
+    facts: { ...review, state: "done" },
+    result: {
+      body: `Reviewed\n\n${"c".repeat(300)}`,
+      terminal: { run: "review", outcome: "done" },
+    },
+    placement: {
+      save: (placement) => assert.equal(placement, "linked"),
+      legacy: async () => "https://platform.test/c/review",
+    },
+  });
+  const report = fixture.comments[0]!.body;
+  assert.ok([...report].length <= 65_536);
+  assert.ok(bodies.every((body) => report.includes(body)));
+  assert.match(report, explanation);
+  assert.match(report, /https:\/\/platform\.test\/c\/review/);
+});
+
 for (const excess of [0, 1]) {
   test(`result at the complete comment capacity plus ${excess} character(s) uses the expected placement`, async () => {
     async function publish(padding: number) {

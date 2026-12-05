@@ -18,6 +18,7 @@ export type Hold = { key: HoldKey; reason: string; details?: string[] };
 // next line while the reason holds and once it is resolved.
 const markerLine = /^<!-- scriptorium:hold:([a-z0-9-]+) -->$/m;
 const holding = "The factory is holding this issue: ";
+const holdingLead = "The factory is holding this issue.";
 const resolved = "Resolved: this reason no longer holds the issue.";
 const publication = "publication";
 const declinedTitle = "Declined model candidates";
@@ -70,7 +71,9 @@ export async function reconcileHolds(
             preClaim,
             {
               reason: holds.map((hold) => hold.reason).join("; "),
-              details: holds.flatMap((hold) => hold.details ?? []),
+              details: holds.some((hold) => hold.details !== undefined)
+                ? holds.flatMap((hold) => hold.details ?? [])
+                : undefined,
             },
           ],
         ]
@@ -113,13 +116,14 @@ export async function upsert(
     : tracker.updateComment(comment.id, body);
 }
 
-function holdComment(
-  key: string,
-  reason?: string,
-  details: string[] = [],
-): string {
-  const evidence = declinedModelDetails(details);
-  return `<!-- scriptorium:hold:${key} -->\n${reason === undefined ? resolved : `${holding}${reason}.${evidence ? `\n\n${evidence}` : ""}`}`;
+function holdComment(key: string, reason?: string, details?: string[]): string {
+  const marker = `<!-- scriptorium:hold:${key} -->`;
+  if (reason === undefined) return `${marker}\n${resolved}`;
+  const lead = `${holding}${reason}.`;
+  const summary =
+    details && [...lead].length > 100 ? `${holdingLead}\n\n${reason}.` : lead;
+  const evidence = declinedModelDetails(details ?? []);
+  return [`${marker}\n${summary}`, evidence].filter(Boolean).join("\n\n");
 }
 
 // Whether a comment body is exactly one of the factory's hold comments, as
@@ -128,9 +132,16 @@ export function isHoldComment(body: string): boolean {
   const [marker, text, ...rest] = body.split("\n");
   if (!markerLine.test(marker)) return false;
   if (text === resolved) return rest.length === 0;
-  if (!text?.startsWith(holding) || !text.endsWith(".")) return false;
-  if (rest.length === 0) return true;
-  const evidence = rest.join("\n");
+  const [separator, reason, ...following] = rest;
+  if (
+    text === holdingLead
+      ? separator !== "" || !reason?.endsWith(".")
+      : !text?.startsWith(holding) || !text.endsWith(".")
+  )
+    return false;
+  const detail = text === holdingLead ? following : rest;
+  if (detail.length === 0) return true;
+  const evidence = detail.join("\n");
   const start = `\n${detailsStart(declinedTitle)}`;
   const end = "\n\n</details>";
   return (

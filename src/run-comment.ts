@@ -641,6 +641,7 @@ export type CommentPublication = {
 };
 
 export class CommentPublicationHold extends Error {}
+class RunCommentCapacityHold extends CommentPublicationHold {}
 
 // An occasion a person must act on: its key, unique within its pass, the
 // label that names it, for a stop the labels of its asked and answering
@@ -755,10 +756,12 @@ export function stopAction(
   };
 }
 
+type CommentPhaseFacts = PhaseFacts & { modelSummary?: string };
+
 type State = {
   // Version 2 escapes unmatched markers; keep normalized summaries stable.
   summaryVersion?: 1 | 2;
-  phases: Partial<Record<Phase, PhaseFacts>>;
+  phases: Partial<Record<Phase, CommentPhaseFacts>>;
   updated?: string;
   mention?: string;
   results?: TerminalResult[];
@@ -963,7 +966,8 @@ export function issueComments(
       lineNames.map((name) => [name, undefined]),
     );
     const values = (name: Phase) => {
-      const { modelDecision, ...facts } = state.phases[name] ?? {};
+      const { modelDecision, modelSummary, ...facts } =
+        state.phases[name] ?? {};
       const done = facts?.state === "done" || facts?.state === "merged";
       const round = facts?.round;
       const handedBack =
@@ -983,8 +987,9 @@ export function issueComments(
         reason,
         icon: look(name, facts, configuration.labels, handedBack).icon,
         standIn: standInText(facts),
-        modelDecision:
-          modelDecision && safeLine(describeModelDecision(modelDecision)),
+        modelDecision: modelDecision
+          ? safeLine(describeModelDecision(modelDecision))
+          : modelSummary,
         outcome: outcome || undefined,
         check: done ? "x" : " ",
       };
@@ -1105,6 +1110,9 @@ export function issueComments(
           reset: undefined,
           waits: undefined,
           unpushable: undefined,
+          ...(Object.hasOwn(update.facts, "modelDecision") && {
+            modelSummary: undefined,
+          }),
           ...(update.result && { summary: summaryLine(update.result.body) }),
           ...update.facts,
         },
@@ -1310,10 +1318,22 @@ export function issueComments(
         }
       }
     }
-    if (entries && !fits())
-      throw new CommentPublicationHold(
-        "The complete run comment exceeds 65,536 characters; recover capacity and retry the retained publication",
-      );
+    if (entries && !fits()) {
+      // The durable run record keeps the full decision. In a crowded pass,
+      // keep the model explanation and the original inline result bodies.
+      delete state.holdDetails;
+      for (const facts of Object.values(state.phases))
+        if (facts.modelDecision) {
+          facts.modelSummary = safeLine(
+            describeModelDecision(facts.modelDecision),
+          );
+          delete facts.modelDecision;
+        }
+      if (!fits())
+        throw new RunCommentCapacityHold(
+          "The complete run comment exceeds 65,536 characters; recover capacity and retry the retained publication",
+        );
+    }
     const kept = pass?.state.updated && body(pass.state.updated);
     const run = await upsert(
       tracker,
@@ -1418,8 +1438,6 @@ export function issueComments(
           consolidates,
           comments,
         );
-      const reasons = holds.map((hold) => hold.reason);
-      const details = holds.flatMap((hold) => hold.details ?? []);
       const phase =
         pass.state.phase ??
         phases.findLast((name) => pass.state.phases[name]) ??
@@ -1434,13 +1452,18 @@ export function issueComments(
         (projected.facts.state !== facts.state ||
           projected.facts.waits !== facts.waits ||
           (!projected.facts.waits && projected.facts.reason !== facts.reason));
-      if (
-        changed ||
-        (consolidates &&
-          (JSON.stringify(reasons) !== JSON.stringify(pass.state.holds ?? []) ||
-            JSON.stringify(details) !==
-              JSON.stringify(pass.state.holdDetails ?? [])))
-      ) {
+      const writeHolds = async (projectedHolds: Hold[]) => {
+        const reasons = projectedHolds.map((hold) => hold.reason);
+        const details = projectedHolds.flatMap((hold) => hold.details ?? []);
+        if (
+          !changed &&
+          (!consolidates ||
+            (JSON.stringify(reasons) ===
+              JSON.stringify(pass.state.holds ?? []) &&
+              JSON.stringify(details) ===
+                JSON.stringify(pass.state.holdDetails ?? [])))
+        )
+          return;
         remembered.set(issue, { comments, evidence });
         await write(
           issue,
@@ -1448,13 +1471,32 @@ export function issueComments(
             phase,
             facts,
             resume: pass.state.resume,
-            ...(consolidates && { holds }),
+            ...(consolidates && { holds: projectedHolds }),
           },
           undefined,
           {
             cached: true,
             ...(changed && { projectStop: async () => projected }),
           },
+        );
+      };
+      try {
+        await writeHolds(holds);
+      } catch (error) {
+        // Reuse the standalone hold notice when the pass has room for its
+        // existing results and ordinary holds but cannot carry a model wait.
+        const modelWait = (hold: Hold) =>
+          hold.key === holdKeys.admission || hold.details !== undefined;
+        if (!(error instanceof RunCommentCapacityHold)) throw error;
+        const wait = holds.filter(modelWait);
+        if (!wait.length) throw error;
+        await writeHolds(holds.filter((hold) => !modelWait(hold)));
+        return reconcileHoldNotices(
+          tracker,
+          issue,
+          wait,
+          consolidates,
+          comments,
         );
       }
       await reconcileHoldNotices(

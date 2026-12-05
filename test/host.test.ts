@@ -11468,12 +11468,64 @@ test("a denied issue-label pin explains its wait before the first claim", async 
   const issue = run.github.find("acme/widgets", 4);
   await run.tick();
   assert.equal(run.launched.length, 0);
+  const [, lead] = issue.comments[0]!.split("\n");
+  assert.ok(lead!.length <= 100, lead);
   assert.match(
     issue.comments.join("\n"),
     /Primary codex\/gpt-5\.5@high \(issue label\) · waits.*codex/,
   );
   assert.equal(runComments(issue).length, 0, "a wait does not start a pass");
 });
+
+for (const consolidated of [false, true])
+  test(`a terminal ${consolidated ? "consolidated" : "legacy"} report restores the model decision after its launch report fails`, async (t) => {
+    let launchFailed = false;
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, labels: ["state:ready"] }],
+      },
+      remotes: { "acme/widgets": remote(t, kindsFiles) },
+      configuration: {
+        actionRequestJournalConsumed: consolidated,
+        models: {
+          effort: "high",
+          default: "gpt-5.5",
+          retry: "gpt-5.5",
+          alternatives: { initial: ["claude-opus-5-5@medium"] },
+        },
+      },
+      usage: { codex: 92 },
+      wrapConnection(connection) {
+        return {
+          ...connection,
+          issueTracker: {
+            ...connection.issueTracker,
+            async createComment(issue, body) {
+              if (!launchFailed && body.startsWith("### 🔄 Implementing")) {
+                launchFailed = true;
+                throw new Error("launch report unavailable");
+              }
+              return connection.issueTracker.createComment(issue, body);
+            },
+          },
+        };
+      },
+    });
+    const issue = run.github.find("acme/widgets", 4);
+    await run.tick();
+    assert.ok(launchFailed);
+    assert.deepEqual(runComments(issue), []);
+    assert.equal(run.launched.length, 1);
+    issue.pullRequests.push("OPEN");
+    run.launched[0]!.finish();
+    await run.drain();
+    await run.restart().tick();
+    assert.equal(recordOf(run.state, 4, 1).resultPosted, true);
+    assert.match(
+      runComment(issue),
+      /Implement model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives/,
+    );
+  });
 
 test("shared implement capacity explains a wait without candidate denials", async (t) => {
   const run = host(t, {

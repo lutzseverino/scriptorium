@@ -1167,6 +1167,7 @@ export function createHost(
               {
                 phase: phaseOf(run),
                 facts: {
+                  ...runFacts(run),
                   state: outcomeStates[run.result.outcome],
                   reason: run.result.reason,
                   waits:
