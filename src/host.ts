@@ -1007,9 +1007,9 @@ export function createHost(
         ...(pass.gated !== undefined && { gated: pass.gated }),
         claims: [],
       };
-      // Implement-only repositories still continue owned PRs, but their PRs
-      // are absent from the review inventory used by admission.
-      if (!reviews && labels.skip !== undefined) {
+      // Admission also needs branch heads and closed PRs a worker can reopen.
+      // Review's open inventory alone cannot supply either version's evidence.
+      if (labels.skip !== undefined) {
         try {
           repository.skippedPullRequests =
             await platform.readSkippedPullRequests();
@@ -1031,9 +1031,23 @@ export function createHost(
         // An interrupted or paused run launches again; only its owned PRs
         // accumulate.
         if (run.interrupted || pausedEnding(run)) {
-          run.ownedPullRequests = (
-            await observeOwnership(platform, ended)
-          ).owned;
+          const { observation, owned } = await observeOwnership(
+            platform,
+            ended,
+          );
+          run.ownedPullRequests = owned;
+          // Older targets carry only a number and SHA. Recover the local
+          // branch from the same observation so its other PRs are checked too.
+          for (const target of [
+            run.continuation.target,
+            run.continuation.mergeRelaunch,
+          ]) {
+            if (!target || target.headBranch) continue;
+            const pr = observation.pullRequests.find(
+              ({ number }) => number === target.number,
+            );
+            if (pr && !pr.crossRepository) target.headBranch = pr.headBranch;
+          }
           record(run);
           continue;
         }
