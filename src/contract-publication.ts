@@ -42,7 +42,9 @@ import {
   assessPreparedCandidate,
   currentBodyDecision,
   currentGrantNotice,
+  preparedBriefFrame,
   preparedContractNotice,
+  preparedReplacementNotice,
   requirePreparedProtocol,
 } from "./contract-result.ts";
 import {
@@ -65,6 +67,8 @@ export type Publication = {
     url: string;
   };
   evidenceIntent?: { body: string; after: number; deletion: string | null };
+  // Highest comment ID when candidate validation first held before a write.
+  rejectedCandidateAfter?: number;
   notice?: string;
   noticeWait?: { startedAt: number; retriedAt?: number };
   condensedAcceptance?: true;
@@ -148,6 +152,28 @@ export async function publishContract(
     const tracker = connection.issueTracker;
     const commentsBeforePublication = await tracker.comments(number);
     requirePreparedProtocol(commentsBeforePublication, configuration);
+    const restoreTriage = async () => {
+      const triage = configuration.labels.triage;
+      if (triage && !(await tracker.issue(number)).labels.includes(triage))
+        await tracker.addLabels(number, [triage]);
+    };
+    if (!state.evidence && state.rejectedCandidateAfter !== undefined) {
+      const replacement = await preparedReplacementNotice(
+        connection,
+        configuration,
+        number,
+        commentsBeforePublication,
+        state.rejectedCandidateAfter,
+      );
+      if (replacement) {
+        if (!same(await readContractMode(connection), mode))
+          return hold("Cutoff changed before settling the prepared result");
+        await restoreTriage();
+        throw new ContractPublicationStop(
+          `[The configured validator's notice](${replacement.comment.url}) selects a fresh brief after the unpublished candidate was held; publication requests no readiness`,
+        );
+      }
+    }
     const ready = configuration.labels.ready;
     const ordinary = post.add.filter((label) => label !== ready);
     const body =
@@ -168,13 +194,32 @@ export async function publishContract(
       post.triage.author,
       configuration.contractResult,
       async (comments) => {
-        await assessPreparedCandidate(
-          connection,
-          configuration,
-          number,
-          body,
-          comments,
-        );
+        try {
+          await assessPreparedCandidate(
+            connection,
+            configuration,
+            number,
+            body,
+            comments,
+          );
+        } catch (error) {
+          if (
+            error instanceof ContractPublicationHold &&
+            state.rejectedCandidateAfter === undefined
+          ) {
+            state.rejectedCandidateAfter = comments.reduce(
+              (last, { id }) => Math.max(last, id),
+              0,
+            );
+            save();
+          }
+          throw error;
+        }
+        // Clear the unpublished checkpoint before a write can be attempted.
+        if (state.rejectedCandidateAfter !== undefined) {
+          delete state.rejectedCandidateAfter;
+          save();
+        }
         await applyLabels();
       },
     );
@@ -213,13 +258,7 @@ export async function publishContract(
     } catch (error) {
       if (error instanceof ContractPublicationHold) return waitForNotice(error);
       // The stop names the triage state, which the issue keeps or regains.
-      const triage = configuration.labels.triage;
-      if (
-        error instanceof ContractPublicationStop &&
-        triage &&
-        !(await tracker.issue(number)).labels.includes(triage)
-      )
-        await tracker.addLabels(number, [triage]);
+      if (error instanceof ContractPublicationStop) await restoreTriage();
       throw error;
     }
     if (!notice) return waitForNotice();
@@ -819,14 +858,6 @@ async function acceptContract(
     if ((await tracker.issue(number)).labels.includes(label))
       await tracker.removeLabel(number, label);
   return state.evidence!.url;
-}
-
-// Supply the factory's lead for the Agent Brief template's bare opening.
-function preparedBriefFrame(comment: string): string {
-  const opening = comment.trimStart().split(/\r?\n/, 1)[0].trimEnd();
-  return opening === "## Agent Brief"
-    ? `✅ **Brief ready**\n\n${comment}`
-    : comment;
 }
 
 // Asks for the validator's evaluation of the issue: through the runner's

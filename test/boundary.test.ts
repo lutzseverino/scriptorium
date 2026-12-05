@@ -4,9 +4,9 @@ import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 
 // The package's boundary with Repo Canon and the hosting platform: it imports
-// Node.js, Sandcastle, Postern, Canon's installed result reader and its
-// installed review attestation. The
-// factory decides readiness without reading an issue's body or parsing Markdown.
+// Node.js, Sandcastle, Postern, and Canon's installed contract tools.
+// Prepared publication reuses Canon's Markdown reader to frame a bare brief.
+// Readiness still comes from the posted validator notice.
 const source = resolve(import.meta.dirname, "../src");
 
 test("the package's modules import only each other and their declared runtime boundaries", () => {
@@ -19,7 +19,10 @@ test("the package's modules import only each other and their declared runtime bo
       /^(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gms,
     )) {
       const where = `${relative(source, file)} imports ${specifier}`;
-      if (specifier === "../vendor/repo-canon/validate-issue-contract.mjs")
+      if (
+        specifier === "../vendor/repo-canon/validate-issue-contract.mjs" ||
+        specifier === "../operations/lib/rendered-markdown.mjs"
+      )
         assert.equal(relative(source, file), "contract-result.ts", where);
       else if (specifier === "../scripts/issue-contract-sources.mjs")
         assert.equal(relative(source, file), "review-attestation.ts", where);

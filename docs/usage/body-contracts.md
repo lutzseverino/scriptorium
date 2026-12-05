@@ -236,11 +236,12 @@ Distinguish these recovery actions:
   history or obtain fresh independent triage/review of the current revision;
   never reconstruct proof from a mutable report. For a fresh hand triage,
   preserve the original evidence and publish a new valid brief through the
-  contract source route currently selected by the repository. When the
-  retained run has already posted evidence, a later trusted notice selecting
-  the fresh source stops its prepared publication and releases its claim.
-  Have an independent reviewer accept the exact new revision before
-  requesting readiness or further factory work.
+  contract source route currently selected by the repository. A later trusted
+  notice selecting the fresh source stops the retained prepared publication
+  and releases its claim. When the old candidate was held before posting, the
+  replacement brief must post after the saved rejection and the notice must
+  match that brief's current revision. Have an independent reviewer accept the
+  exact new revision before requesting readiness or further factory work.
 - If the publication mode or cutoff changed while a result was retained, keep
   publication frozen and obtain fresh triage in the current mode. A prepared
   checkpoint never falls back to legacy publication after body-mode cutoff.
