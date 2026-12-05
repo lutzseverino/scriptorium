@@ -5,6 +5,8 @@
 // Validation, provisioning, claim reads, exclusions and the contract result's
 // freshness derive their role sets from this table.
 
+import type { RunKindName } from "./factory-configuration.ts";
+
 export type Need = "required" | "optional";
 
 // The ways an issue's next launch continues, as exclusions name them.
@@ -47,6 +49,7 @@ type Role = {
 type Exclusion = {
   precedence: number;
   from: Continuing[];
+  exceptWhenResuming?: RunKindName;
   reason(label: string, ready: string): string;
 };
 
@@ -63,7 +66,7 @@ export const labelRoles = {
     applied: true,
     stop: true,
     answers: true,
-    excludes: [stopped],
+    excludes: [{ ...stopped, exceptWhenResuming: "triage" }],
   },
   reporter: {
     versions: { 3: "optional" },
@@ -277,13 +280,22 @@ export function exclusionReason(
   issueLabels: string[],
   labels: Labels,
   continuing: Continuing,
+  runKind?: RunKindName,
 ): string | null {
   const excluded = roles
     .flatMap(([name, { excludes = [] }]) => {
       const label = labels[name];
       return label !== undefined && issueLabels.includes(label)
         ? excludes
-            .filter(({ from }) => from.includes(continuing))
+            .filter(
+              ({ from, exceptWhenResuming }) =>
+                from.includes(continuing) &&
+                !(
+                  continuing === "resume" &&
+                  runKind !== undefined &&
+                  runKind === exceptWhenResuming
+                ),
+            )
             .map((exclusion) => ({ ...exclusion, label }))
         : [];
     })
