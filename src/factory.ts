@@ -1458,10 +1458,8 @@ function standInStep(
   };
 }
 
-// The stand-in step for a fresh launch of `chosen` without diversity, over
-// the providers' facts alone, as `status` shows it to hand launches: each
-// provider's cap, holds and drain threshold gate it. Implement capacity, which
-// holds every provider alike, is left out.
+// Status's provider-only pace comparison for a hypothetical host default.
+// Admission applies the full repository, issue and continuation context.
 export function freshStandIn(
   chosen: Model,
   facts: ProviderFacts,

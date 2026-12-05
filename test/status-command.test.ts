@@ -632,7 +632,7 @@ test("text and JSON show a narrower model's stand-in or chosen model, with why, 
     }),
   );
   assert.deepEqual(shown.lines, [
-    "narrower codex/gpt-narrow: runs claude-code/claude-broad@xhigh; stand-in: spare usage (30% used, 50% elapsed)",
+    "narrower codex/gpt-narrow: host-default pace candidate claude-code/claude-broad@xhigh; spare usage (30% used, 50% elapsed)",
   ]);
 
   // The chosen provider cannot launch even with spare usage on the broader provider.
@@ -649,7 +649,7 @@ test("text and JSON show a narrower model's stand-in or chosen model, with why, 
     }),
   );
   assert.deepEqual(shown.lines, [
-    `narrower codex/gpt-narrow: waits for codex/gpt-narrow@high; ${drained}`,
+    `narrower codex/gpt-narrow: provider gate for codex/gpt-narrow@high; ${drained}`,
   ]);
 
   // The broader provider is over pace, and the chosen one can launch.
@@ -671,7 +671,7 @@ test("text and JSON show a narrower model's stand-in or chosen model, with why, 
     }),
   );
   assert.deepEqual(shown.lines, [
-    "narrower codex/gpt-narrow: runs codex/gpt-narrow@high; chosen model: claude-code/claude-broad has no spare usage (over-pace, 60% used, 50% elapsed)",
+    "narrower codex/gpt-narrow: host-default pace keeps codex/gpt-narrow@high; claude-code/claude-broad has no spare usage (over-pace, 60% used, 50% elapsed)",
   ]);
 
   // The broader provider runs its cap.
@@ -697,7 +697,7 @@ test("text and JSON show a narrower model's stand-in or chosen model, with why, 
     }),
   );
   assert.deepEqual(shown.lines, [
-    `narrower codex/gpt-narrow: runs codex/gpt-narrow@high; chosen model: claude-code/claude-broad cannot launch (${capped})`,
+    `narrower codex/gpt-narrow: host-default pace keeps codex/gpt-narrow@high; claude-code/claude-broad cannot launch (${capped})`,
   ]);
 
   // A stale broader reading is unknown usage.
@@ -724,7 +724,7 @@ test("text and JSON show a narrower model's stand-in or chosen model, with why, 
     }),
   );
   assert.deepEqual(shown.lines, [
-    "narrower codex/gpt-narrow: runs codex/gpt-narrow@high; chosen model: claude-code/claude-broad spare usage unknown (no-fresh-reading)",
+    "narrower codex/gpt-narrow: host-default pace keeps codex/gpt-narrow@high; claude-code/claude-broad spare usage unknown (no-fresh-reading)",
   ]);
 
   // A live read replaces that stale reading.
@@ -775,8 +775,15 @@ test("a narrower model's pick is unknown while status cannot establish a fact th
   ]);
 });
 
-test("the status pick and the factory's launch decision agree on one snapshot", async (t) => {
-  const { write, read, config } = pairFixture(t);
+test("status reports the factory's model admission and identifies provider-only advice as partial", async (t) => {
+  const { write, path, state, config } = pairFixture(t);
+  config.repositories = ["acme/widgets"];
+  config.models.default = "codex/gpt-narrow";
+  config.models.alternatives = {
+    initial: ["claude-code/claude-broad"],
+    review: ["claude-code/claude-broad"],
+  };
+  writeFileSync(path, JSON.stringify(config));
   const registry = createRegistry(config.providers, config.models);
   const now = "2026-11-08T12:00:00.000Z";
   const owner = { kind: "user" as const, login: "owner", role: "admin" };
@@ -793,28 +800,94 @@ test("the status pick and the factory's launch decision agree on one snapshot", 
     subIssues: [],
     blockedBy: [],
   };
-  const cases: PairFacts[] = [
-    { usage: { codex: weekly(20), "claude-code": weekly(30) } },
-    { usage: { codex: weekly(92), "claude-code": weekly(60) } },
-    { usage: { codex: weekly(20), "claude-code": weekly(60) } },
+  const cases: (PairFacts & {
+    pinned?: boolean;
+    shared?: boolean;
+    held?: boolean;
+    review?: boolean;
+    recorded?: "implement" | "review";
+    reason: string;
+  })[] = [
     {
       usage: { codex: weekly(20), "claude-code": weekly(30) },
+      reason: "spare-usage",
+    },
+    {
+      usage: { codex: weekly(92), "claude-code": weekly(60) },
+      reason: "usage-threshold",
+    },
+    {
+      usage: { codex: weekly(92), "claude-code": weekly(30) },
+      pinned: true,
+      reason: "usage-threshold",
+    },
+    {
+      usage: { codex: weekly(20), "claude-code": weekly(30) },
+      shared: true,
+      reason: "shared-capacity",
+    },
+    {
+      usage: { codex: weekly(20), "claude-code": weekly(30) },
+      held: true,
+      reason: "factory hold",
+    },
+    {
+      usage: { codex: weekly(20), "claude-code": weekly(60) },
+      reason: "primary",
+    },
+    {
+      usage: { codex: weekly(20), "claude-code": weekly(60) },
+      review: true,
+      reason: "review-diversity",
+    },
+    {
+      usage: { codex: weekly(20), "claude-code": weekly(60) },
+      recorded: "implement",
+      reason: "chosen provider cannot launch",
+    },
+    {
+      usage: { codex: weekly(20), "claude-code": weekly(60) },
+      recorded: "review",
+      reason: "provider diversity was unavailable",
+    },
+    {
+      usage: { codex: weekly(20), "claude-code": weekly(60) },
+      running: { codex: 1 },
+      reason: "provider-capacity",
+    },
+    {
+      usage: { codex: weekly(92), "claude-code": weekly(30) },
       running: { "claude-code": 2 },
+      reason: "provider-capacity",
     },
     {
       usage: { codex: weekly(20), "claude-code": weekly(30) },
       owners: {
         "claude-code": { hold: { since: now, used: 91 }, reserve: null },
       },
+      reason: "primary",
     },
     {
       usage: { "claude-code": weekly(60) },
       owners: { codex: { hold: { since: now, used: 91 }, reserve: null } },
+      reason: "owner-hold",
     },
   ];
+  const historicalStandIn = {
+    chosen: "codex/gpt-narrow",
+    reason: {
+      kind: "chosen provider cannot launch" as const,
+      reason: "codex already runs its cap of 1 agent",
+    },
+  };
+  const reviewTarget = {
+    number: 42,
+    headCommit: "a".repeat(40),
+    baseBranch: "main",
+    createdAt: "2026-11-08T11:30:00Z",
+  };
   for (const facts of cases) {
     write(facts);
-    const [{ pick }] = (await read()).picks;
     const runs: Run[] = Object.entries(facts.running ?? {}).flatMap(
       ([provider, count]) =>
         Array.from({ length: count }, (_, index) => ({
@@ -830,6 +903,33 @@ test("the status pick and the factory's launch decision agree on one snapshot", 
           ended: null,
         })),
     );
+    const recordedReview = facts.recorded === "review";
+    if (facts.review || facts.recorded) {
+      runs.push({
+        repository: "acme/widgets",
+        issue: 4,
+        ...(facts.review ? narrow : broad),
+        continuation: {
+          attempt: 2,
+          ...(recordedReview && { runKind: "review", target: reviewTarget }),
+        },
+        startedAt: "2026-11-08T11:00:00Z",
+        log: "/srv/factory/logs/issue-4.log",
+        exited: true,
+        ...(facts.recorded === "implement" && { standIn: historicalStandIn }),
+        ...(recordedReview && { diversity: "unavailable" }),
+        ended: facts.review
+          ? {
+              timedOut: false,
+              pullRequest: "open",
+              openPullRequest: {
+                ...reviewTarget,
+                draft: true,
+              },
+            }
+          : { interrupted: true },
+      });
+    }
     const snapshot: Snapshot = {
       now,
       repositories: [
@@ -859,13 +959,30 @@ test("the status pick and the factory's launch decision agree on one snapshot", 
             modelLabelPrefix: "model:",
             runKinds: {
               implement: { skill: "implement", arguments: "#{issue}" },
+              ...((facts.review || recordedReview) && {
+                review: {
+                  skill: "review",
+                  arguments: "#{pullRequest}",
+                  differentProvider: true,
+                },
+              }),
             },
           },
           authorization: { authorizedRoles: ["admin"], neverAuthorize: [] },
           paused: null,
-          issues: [ready],
+          issues: [
+            {
+              ...ready,
+              labels: [
+                ...ready.labels,
+                ...(facts.pinned ? ["model:gpt-narrow"] : []),
+                ...(facts.review || facts.recorded ? ["factory:running"] : []),
+              ],
+            },
+          ],
           claims: [],
           modelPolicy: null,
+          factoryHold: facts.held ? [8] : [],
         },
       ],
       runs,
@@ -879,43 +996,156 @@ test("the status pick and the factory's launch decision agree on one snapshot", 
         drainThreshold: pairPolicy.drainThreshold,
         pauseThreshold: pairPolicy.pauseThreshold,
         timeLimitMinutes: 240,
+        ...(facts.shared && { implement: { total: 0 } }),
       },
     };
     const decisions = decideFactory(snapshot, registry);
-    const launch = decisions.find(
-      (decision) => decision.kind === "launch" && decision.issue === 4,
+    const admission = decisions.find(
+      (decision) =>
+        (decision.kind === "launch" || decision.kind === "skip") &&
+        decision.issue === 4,
     );
-    const label = JSON.stringify(facts);
-    if (pick.state === "chosen model" && pick.chosenCannotLaunch !== null) {
-      assert.equal(launch, undefined, label);
-      continue;
+    assert.ok(admission?.kind === "launch" || admission?.kind === "skip");
+    const statusPath = join(state, "status.json");
+    const { providers } = JSON.parse(readFileSync(statusPath, "utf8"));
+    writeFileSync(
+      statusPath,
+      JSON.stringify(
+        hostStatus(
+          now,
+          [
+            {
+              name: "acme/widgets",
+              configuration: valid,
+              modelPolicy: { state: "absent" },
+              paused: null,
+            },
+          ],
+          decisions,
+          providers,
+          undefined,
+          runs,
+          snapshot.settings.implement,
+        ),
+      ),
+    );
+    const json = await command([path, "--json"]);
+    assert.equal(json.code, 0);
+    const budget = JSON.parse(json.output[0]) as LaunchBudget;
+    assert.equal(budget.modelAdvice.observation.state, "last-observed");
+    assert.equal(budget.modelAdvice.observation.at, now);
+    assert.equal(budget.modelAdvice.launchPermission, "not-established");
+    assert.equal(budget.modelAdvice.providerOnly.state, "partial");
+    assert.ok(
+      budget.modelAdvice.providerOnly.missingContext.includes(
+        "issue model label",
+      ),
+    );
+    const entry = budget.modelAdvice.admissions?.find(
+      ({ issue }) => issue === 4,
+    );
+    assert.ok(entry);
+    assert.equal(entry.kind, admission.kind);
+    assert.deepEqual(entry.modelDecision, admission.modelDecision);
+    if (facts.review)
+      assert.deepEqual(entry.modelDecision?.diversity, {
+        implementedBy: "codex",
+        outcome: "satisfied",
+      });
+    if (facts.recorded) {
+      assert.equal(entry.kind, "launch");
+      assert.equal(entry.selection, "recorded");
+      if (recordedReview) {
+        assert.equal(entry.runKind, "review");
+        assert.equal(entry.diversity, "unavailable");
+        assert.equal(entry.modelDecision, undefined);
+      } else {
+        assert.deepEqual(entry.standIn, historicalStandIn);
+      }
     }
-    assert.ok(launch?.kind === "launch", label);
     assert.deepEqual(
-      {
-        provider: launch.provider,
-        model: launch.model,
-        effort: launch.effort,
-        standIn: launch.standIn?.reason ?? null,
-      },
-      {
-        ...pick.runs,
-        standIn: pick.state === "stand-in" ? pick.reason : null,
-      },
-      label,
+      entry.kind === "launch" ? entry.actual : entry.reason,
+      admission.kind === "launch"
+        ? {
+            provider: admission.provider,
+            model: admission.model,
+            effort: admission.effort,
+          }
+        : admission.reason,
     );
+    const text = (await command([path])).output[0];
+    assert.match(text, /provider-only model advice is partial/);
+    assert.match(text, /acme\/widgets#4: (selected|waits)/);
+    assert.ok(text.includes(facts.reason), text);
   }
 });
 
-test("a host with no pair shows no narrower model and otherwise unchanged text", async (t) => {
+test("a host with no pair still identifies provider observations as partial", async (t) => {
   const { path } = fixture(t);
   const json = await command([path, "--json"]);
   assert.deepEqual(JSON.parse(json.output[0]).narrowerModels, []);
   const text = (await command([path])).output[0];
   assert.doesNotMatch(text, /^narrower /m);
-  const lines = text.split("\n");
-  assert.ok(lines[1].startsWith("models="));
-  assert.ok(lines[2].startsWith("host: implement"));
+  assert.match(text, /^models=/m);
+  assert.match(text, /^host: implement/m);
+  assert.match(text, /provider-only model advice is partial/);
+});
+
+test("model admission advice requires a recorded pass covering the configured repositories", async (t) => {
+  const { path, state, write, config } = pairFixture(t);
+  config.repositories = ["acme/widgets"];
+  writeFileSync(path, JSON.stringify(config));
+  write({ usage: { codex: weekly(20), "claude-code": weekly(30) } });
+  const json = async (): Promise<LaunchBudget> =>
+    JSON.parse((await command([path, "--json"])).output[0]);
+  const legacy = await json();
+  assert.equal(legacy.narrowerModels[0].pick.state, "stand-in");
+  assert.equal(legacy.modelAdvice.providerOnly.state, "partial");
+  assert.equal(legacy.modelAdvice.observation.state, "unavailable");
+  assert.equal(legacy.modelAdvice.admissions, null);
+
+  const statusPath = join(state, "status.json");
+  const recorded = JSON.parse(readFileSync(statusPath, "utf8"));
+  writeFileSync(
+    statusPath,
+    JSON.stringify(
+      hostStatus(
+        recorded.updatedAt,
+        [
+          {
+            name: "acme/widgets",
+            configuration: valid,
+            modelPolicy: { state: "absent" },
+            paused: null,
+          },
+        ],
+        [],
+        recorded.providers,
+      ),
+    ),
+  );
+  assert.deepEqual((await json()).modelAdvice.admissions, []);
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...config,
+      repositories: ["acme/widgets", "acme/gadgets"],
+    }),
+  );
+  const incomplete = (await json()).modelAdvice;
+  assert.equal(incomplete.observation.state, "unavailable");
+  assert.equal(incomplete.admissions, null);
+  writeFileSync(path, JSON.stringify(config));
+  writeFileSync(
+    join(state, "events-state.json"),
+    JSON.stringify({ pending: {} }),
+  );
+  const pending = (await json()).modelAdvice;
+  assert.equal(pending.admissions, null);
+  assert.match(
+    pending.observation.problem ?? "",
+    /pending operational transaction/,
+  );
 });
 
 test("a stopped host's old operational snapshot remains last-observed, including its owner hold", async (t) => {

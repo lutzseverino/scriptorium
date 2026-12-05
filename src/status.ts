@@ -12,6 +12,7 @@ import {
   type Run,
   type RunKindCounts,
 } from "./factory.ts";
+import type { Model } from "./providers.ts";
 import type { ImplementLimits } from "./host-configuration.ts";
 import {
   runKindNames,
@@ -160,9 +161,64 @@ export type Status = {
   providers: ProviderStatus[];
   capacity: Capacity;
   unresolvedRuns: UnresolvedRun[];
+  modelAdmissions: ModelAdmission[];
   imageStorage?: ImageStorageStatus;
   credentials?: Credentials;
 };
+
+type Launch = Extract<Decision, { kind: "launch" }>;
+type Skip = Extract<Decision, { kind: "skip" }>;
+
+export type ModelAdmission = Pick<Decision, "repository" | "issue"> &
+  (
+    | (Pick<
+        Launch,
+        "kind" | "selection" | "modelDecision" | "standIn" | "diversity"
+      > & {
+        actual: Model;
+        runKind: RunKindName;
+        attempt: Launch["continuation"]["attempt"];
+      })
+    | Pick<Skip, "kind" | "reason" | "hold" | "modelDecision">
+  );
+
+// The first admission disposition precedes any extra skip decisions for
+// hold reconciliation. Keep its provenance, without persisting the inputs.
+function modelAdmissions(decisions: readonly Decision[]): ModelAdmission[] {
+  const entries = new Map<string, ModelAdmission>();
+  for (const decision of decisions) {
+    if (decision.kind !== "launch" && decision.kind !== "skip") continue;
+    const { repository, issue, modelDecision } = decision;
+    const key = `${repository}#${issue}`;
+    if (entries.has(key)) continue;
+    const at = { repository, issue, ...(modelDecision && { modelDecision }) };
+    if (decision.kind === "skip") {
+      const { reason, hold } = decision;
+      entries.set(key, { ...at, kind: "skip", reason, ...(hold && { hold }) });
+      continue;
+    }
+    const {
+      provider,
+      model,
+      effort,
+      selection,
+      standIn,
+      diversity,
+      continuation,
+    } = decision;
+    entries.set(key, {
+      ...at,
+      kind: "launch",
+      actual: { provider, model, effort },
+      selection,
+      runKind: continuation.runKind ?? "implement",
+      attempt: continuation.attempt,
+      ...(standIn && { standIn }),
+      ...(diversity && { diversity }),
+    });
+  }
+  return [...entries.values()];
+}
 
 // Each repository in the order given, with its configuration, its pause or
 // null, and the issues this pass skipped there.
@@ -206,6 +262,7 @@ export function hostStatus(
       })),
     },
     unresolvedRuns,
+    modelAdmissions: modelAdmissions(decisions),
     ...(imageStorage && { imageStorage }),
     ...(credentials && { credentials }),
     repositories: repositories.map(

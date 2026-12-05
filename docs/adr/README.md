@@ -35,9 +35,8 @@ This directory records consequential decisions local to the factory.
   triage, implement and review run kinds, each optional, hand off through
   labels and artifacts, and the host posts every run's result.
 - [Stand in a broader model at launch by provider pace](0009-stand-in-a-broader-model-at-launch-by-provider-pace.md):
-  the host declares narrower-than pairs, and the factory runs the broader model
-  at launch while its provider has spare usage or the narrower one's cannot
-  launch.
+  the factory can use a declared broader model with spare provider usage for
+  an available host default. Provider denial uses authorized stage alternatives.
 - [Link run results and mention whoever must act](0010-link-run-results-and-mention-whoever-must-act.md):
   the default run comment shows each run result's lead line and link instead of a copy,
   the result's disclosure moves to a footer, and the action comment mentions

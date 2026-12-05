@@ -490,8 +490,9 @@ by canonical identity. An unrestricted provider does not enumerate every
 possible model. Guidance is optional, including on a configured default.
 
 Model guidance is the host owner's short statement of which work a model in
-the host's catalog suits, from which every launcher chooses a model by fit,
-the cheaper one where several fit. A model without guidance is used only when
+the host's catalog suits. Where several models fit, choose one the host
+declares narrower than another fitting model, otherwise choose the cheaper
+one. A model without guidance is used only when
 named for a launch or as a configured default. Triage receives validated
 catalog, guidance, effort and default facts through the shared run prompt;
 Repo Canon owns the judgment rule. Factory review and implement retry remain
@@ -543,8 +544,8 @@ effort and completes the selection step.
 
 The run record's `modelDecision` and the run comment describe the primary,
 its source, the model that ran, the authority for the choice, and provider or
-diversity reasons where applicable. The host status file records the same
-decision data for waits. An exhausted chain also appears in the active pass's
+diversity reasons where applicable. [Model advice](#model-advice) shows the
+same decision data for the last admission pass. An exhausted chain also appears in the active pass's
 hold details or the legacy hold notice. When a consolidated run comment nears
 its size limit, it keeps its earlier results and their placement, and shortens
 the model explanation instead: first to a one-line summary, then to the
@@ -610,6 +611,36 @@ admission, and the run records diversity as unavailable. A review pinned to a
 label reports the actual provider comparison. A chain alone does not request
 diversity.
 
+### Migrating from the original #191 selection
+
+Keep the issue label on initial implementation and its hand-backs to pin
+the model. A retry or another stage pins the same label when its policy selects
+`{ "source": "issue-label" }`. If the pinned provider is full or held, wait
+for its gate to clear. Apply the same pin for a labelled hand launch and use
+status to inspect the gates. Partial pace advice supplies no replacement
+authority.
+
+To let unpinned work continue during a provider hold, declare compatible models
+in the affected stage's `models.alternatives`, in the order you want them tried.
+For example, configure `review: ["codex/gpt-5.5@high"]` under `models.alternatives`
+when the review primary uses Claude Code and Codex is configured and allowed.
+If review inherits `models.default`, its chain still comes from `review`.
+Each candidate resolves its own explicit effort, metadata override, or host
+effort, in that order. On a single-provider host, keep every selection within
+that provider. Review can still run independently and reports requested
+provider diversity as unavailable when it runs on the implementing provider.
+
+A repository with `fallback: "host-default"` uses the stage's host default
+followed by its alternatives. A repository with `fallback: "wait"` declines
+that chain. An absent policy, including supported version 2 configurations
+that ignore the policy file, uses the host's opted-in alternatives for unpinned
+stages. Provider diversity uses the same authorized candidates.
+
+Keep fit pairs to use spare usage for an available fresh host default. The
+pace rule remains available with repository `wait` and checks requested
+diversity. An unavailable primary uses the stage fallback policy. Historical
+run records can still carry the original outage stand-in reason.
+
 ### Stand-ins
 
 A host can declare that one model's suitable work is a subset of another's
@@ -627,8 +658,8 @@ Each entry must be a canonical `<provider>/<model>` identity without
 form no cycle, and each pair stands alone: a model narrower than one narrower
 than a third is not narrower than the third. Aliases of one model carry the
 same list or are refused as conflicting metadata. A broader model joins the
-catalog. The pair is the only setting; a host that declares none launches as
-before. [ADR 0009](../adr/0009-stand-in-a-broader-model-at-launch-by-provider-pace.md)
+catalog. Hosts use the pair to declare fit for the pace rule.
+[ADR 0009](../adr/0009-stand-in-a-broader-model-at-launch-by-provider-pace.md)
 records why.
 
 A provider has **spare usage** while its fresh reading's longest window with
@@ -2637,7 +2668,8 @@ untouched.
 
 The command's JSON document has `version: 1`, `observedAt` (when inspection
 began), `capacity`, [`coverage`](#coverage), [`health`](#health), `models`,
-[`narrowerModels`](#narrower-models), `attachmentUploadCredential` and `providers`.
+[`modelAdvice`](#model-advice), [`narrowerModels`](#narrower-models),
+`attachmentUploadCredential` and `providers`.
 `attachmentUploadCredential` contains only `configured`, a boolean from the
 host configuration, never a credential value or its source. Each
 provider reuses the operational fields documented under
@@ -2709,23 +2741,54 @@ the command cannot read it from `status.json`, `credentials.health` is
 names why. The command reads no credential copy and adds no staleness limit of
 its own.
 
+### Model advice
+
+`modelAdvice.admissions` shows the last pass's first launch or skip decision
+for each evaluated issue or pull request. The factory evaluates repository policy,
+the selection stage, issue labels, continuations, holds and capacity together,
+using the pass's usage readings and time. Status reads the resulting decision
+from `status.json`. Its `observation.at` is the pass time. A live usage refresh
+updates provider observations and the partial pace comparison below. The
+recorded admission decisions still describe their original pass.
+
+Each entry identifies the `repository` and `issue`. A `launch` entry adds the
+`actual` model and effort, its `selection`, `runKind` and `attempt`.
+It describes admission's selection, before sandbox launch completes. A
+`skip` entry gives the wait `reason` and the applicable named `hold` when
+available. When selection reached a primary, `modelDecision` preserves its
+source, actual model or wait, authorization, declined candidates and requested
+diversity outcome. A repository hold can stop admission before selection
+reaches a primary. A recorded relaunch can carry its earlier `modelDecision`
+or `standIn` explanation. Older reviews can carry their outcome as
+`diversity: "unavailable"`. Provider capacity, usage denials, and shared
+implement capacity have distinct reasons. Repository-level pauses, including
+GitHub quota holds, are shown in [coverage](#coverage) when the host could
+not evaluate issues in that repository.
+
+An empty list means the observed pass recorded no launch or skip entries
+for the configured repositories. A missing, older or unusable record, or one
+that predates a configured repository's first observed pass, leaves
+`admissions` at `null` and the observation unavailable. The text shows the
+observation followed by the recorded decisions. Both decision and provider
+observations leave `launchPermission` at `not-established`.
+
 ### Narrower models
 
 The top-level `narrowerModels` field lists each model the host declares
-narrower than another, in catalog order, with the model a fresh launch of it
-without diversity would run right now. The command runs the factory's own
-[stand-in step](#stand-ins) over the provider facts it projects: each
-provider's usage, live with `--live-usage`, its usage and owner holds, its
-reserve raise, its last-observed running work and its configured cap and
-thresholds. Implement capacity, which holds every provider alike, is left
-out. A host that declares no pair has an empty list and no text line. Each
-entry has `model`, its `narrowerThan` list and a `pick`:
+narrower than another, in catalog order. It compares pace for a hypothetical
+host default using each provider's usage, usage and owner holds, reserve
+raise, last-observed running work, cap and thresholds.
+`modelAdvice.providerOnly` marks this view `partial` and names missing
+context, including repository policy, stage and continuation, the issue
+label, diversity and shared gates. A host that declares no pair has an empty
+list and no pair text line. Each entry retains its `model`, `narrowerThan`
+and `pick` fields:
 
-| `pick.state`   | Fields and meaning                                                                                                                                                                                                                                       |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `stand-in`     | `runs`, the broader model with its resolved effort; `reason`, `{ "kind": "spare usage", "used", "elapsed" }` or `{ "kind": "chosen provider cannot launch", "reason" }`; and `declined`, for any broader model tried before it.                          |
-| `chosen model` | `runs`, the narrower model with its resolved effort; `chosenCannotLaunch`, the gate's reason when even the chosen model would wait, otherwise `null`; and `declined`, why each broader model did not stand in.                                           |
-| `unknown`      | `unavailable`, the facts this command cannot establish for a provider the step reads: `<provider> work`, `<provider> usage` or `<provider> owner control`. The command never guesses a pick from missing observations and never shows one as a stand-in. |
+| `pick.state`   | Fields and meaning                                                                                                                                                                                                                                        |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stand-in`     | `runs`, the broader model with its resolved effort; `reason`, `{ "kind": "spare usage", "used", "elapsed" }`; and `declined`, for any broader model tried before it. Historical output can carry `{ "kind": "chosen provider cannot launch", "reason" }`. |
+| `chosen model` | `runs`, the narrower model with its resolved effort; `chosenCannotLaunch`, its observed provider gate reason or `null`; and `declined`, why each broader model did not qualify for pace.                                                                  |
+| `unknown`      | `unavailable`, the facts this command cannot establish for a provider the step reads: `<provider> work`, `<provider> usage` or `<provider> owner control`. The command never guesses a pick from missing observations and never shows one as a stand-in.  |
 
 Each `declined` entry names its `broader` model and its `kind`:
 `cannot launch` with the gate's `reason`; `no spare usage` with that
@@ -2734,16 +2797,15 @@ reading; or `outside capabilities` with the resolver's `reason`. Text renders
 one line per entry after `models=`:
 
 ```text
-narrower codex/gpt-narrow: runs claude-code/claude-broad@xhigh; stand-in: spare usage (30% used, 50% elapsed)
-narrower codex/gpt-narrow: runs codex/gpt-narrow@high; chosen model: claude-code/claude-broad has no spare usage (over-pace, 60% used, 50% elapsed)
-narrower codex/gpt-narrow: runs codex/gpt-narrow@high; chosen model: claude-code/claude-broad spare usage unknown (no-fresh-reading)
+narrower codex/gpt-narrow: host-default pace candidate claude-code/claude-broad@xhigh; spare usage (30% used, 50% elapsed)
+narrower codex/gpt-narrow: host-default pace keeps codex/gpt-narrow@high; claude-code/claude-broad has no spare usage (over-pace, 60% used, 50% elapsed)
+narrower codex/gpt-narrow: host-default pace keeps codex/gpt-narrow@high; claude-code/claude-broad spare usage unknown (no-fresh-reading)
 narrower codex/gpt-narrow: pick unknown; unavailable: codex work, claude-code work
 ```
 
-The pick is advice for a hand launch labelled with the narrower model, never a
-launch grant: `launchPermission` stays `not-established`, and the factory
-decides again at its own launch. Its run kind's gates, repository policy and
-review diversity still apply there.
+Hand launchers establish their own model authority and applicable launch gates.
+When the issue label pins the selected model, use that model when its gates
+allow and wait when it is held.
 
 Exit status is `0` for an observation (including unavailable facts), `1` for
 invalid or unreadable host configuration, and `2` for malformed arguments.
@@ -2763,6 +2825,8 @@ reason. Each entry also has the `pass` and `ownerWaits` facts in the shape
 host holds whose ending is not resolved, with the `repository`, `issue`,
 `runKind`, `startedAt`, `limitAt`, `phase` and `resultPosted` that health's
 overdue runs are selected from.
+The file's `modelAdmissions` holds the entries shown under
+[`modelAdvice.admissions`](#model-advice), at the pass's `updatedAt`.
 It also lists every configured provider in configuration order, even with no
 frontier issue or running work. A repository with active merge relaunches has
 `mergeRelaunches` entries naming each `issue`, `pullRequest` and `headCommit`;

@@ -36,6 +36,7 @@ import {
   time,
   type ConfigurationCoverage,
   type ConfigurationProblemState,
+  type ModelAdmission,
   type ModelPolicyCoverage,
   type ObjectValue,
   type OwnerWaits,
@@ -142,10 +143,8 @@ type BudgetCredentials = Omit<Credentials, "observedAt"> & {
   observedAt: string | null;
 };
 
-// What a fresh launch without diversity would run right now for a model
-// declared narrower than another, by the factory's own stand-in step, or
-// unknown while status cannot establish a fact that step reads. It is advice,
-// never a launch grant.
+// The provider-only result of the pace step for a hypothetical available
+// host default. Keep the existing narrowerModels JSON fields for consumers.
 type LaunchPick =
   | {
       state: "stand-in";
@@ -167,11 +166,22 @@ type NarrowerModel = {
   pick: LaunchPick;
 };
 
+type ModelAdvice = {
+  observation: Observation;
+  admissions: ModelAdmission[] | null;
+  providerOnly: {
+    state: "partial";
+    missingContext: string[];
+  };
+  launchPermission: "not-established";
+};
+
 export type LaunchBudget = {
   version: 1;
   observedAt: string;
   models: ModelFacts;
   narrowerModels: NarrowerModel[];
+  modelAdvice: ModelAdvice;
   capacity: BudgetCapacity;
   coverage: Coverage;
   health: Health;
@@ -692,6 +702,7 @@ export async function readBudget(
     configuration.stateDirectory,
     "events-state.json",
   );
+  const pending = checkpoint.data?.pending !== undefined;
   const entries = coverageEntries(configuration, workFile, now);
   const registry = createRegistry(
     configuration.providers,
@@ -703,13 +714,9 @@ export async function readBudget(
     attachmentUploadCredential: {
       configured: configuration.attachmentUploadCredential !== undefined,
     },
-    capacity: readCapacity(
-      configuration,
-      workFile,
-      checkpoint.data?.pending !== undefined,
-      now,
-    ),
+    capacity: readCapacity(configuration, workFile, pending, now),
     coverage: readCoverage(configuration, workFile, entries),
+    modelAdvice: readModelAdvice(configuration, workFile, pending, entries),
     health: readHealth(configuration, workFile, entries, now),
     credentials: readCredentials(configuration, workFile, now),
     models: registry.modelFacts,
@@ -748,7 +755,6 @@ export async function readBudget(
             );
           const selected = candidates[0];
           const work = selected?.entry ?? null;
-          const pending = checkpoint.data?.pending !== undefined;
           const workKnown =
             !pending &&
             work !== null &&
@@ -1037,6 +1043,74 @@ export async function readBudget(
   };
 }
 
+function isModelAdmission(value: unknown): value is ModelAdmission {
+  const entry = object(value);
+  if (
+    !entry ||
+    typeof entry.repository !== "string" ||
+    !count(entry.issue) ||
+    entry.issue === 0 ||
+    (entry.modelDecision !== undefined && !object(entry.modelDecision))
+  )
+    return false;
+  if (entry.kind === "skip") return typeof entry.reason === "string";
+  const actual = object(entry.actual);
+  return (
+    entry.kind === "launch" &&
+    typeof entry.selection === "string" &&
+    (entry.attempt === 1 || entry.attempt === 2) &&
+    (entry.diversity === undefined || entry.diversity === "unavailable") &&
+    runKindNames.includes(entry.runKind as RunKindName) &&
+    actual !== null &&
+    [actual.provider, actual.model, actual.effort].every(
+      (field) => typeof field === "string",
+    )
+  );
+}
+
+function readModelAdvice(
+  configuration: HostConfiguration,
+  work: ReturnType<typeof readObservation>,
+  pending: boolean,
+  coverage: Map<string, CoverageEntry> | null,
+): ModelAdvice {
+  const recorded = work.data?.modelAdmissions;
+  const at = work.data?.updatedAt;
+  const known =
+    !pending &&
+    coverage !== null &&
+    time(at) &&
+    Array.isArray(recorded) &&
+    recorded.every(isModelAdmission);
+  return {
+    observation: known
+      ? { ...work.observation, at }
+      : unavailable(
+          "status.json",
+          pending
+            ? "pending operational transaction; host recovery required"
+            : (work.observation.problem ??
+                "missing, legacy or inconsistent admission observation"),
+        ),
+    admissions: known
+      ? recorded.filter(({ repository }) =>
+          configuration.repositories.includes(repository),
+        )
+      : null,
+    providerOnly: {
+      state: "partial",
+      missingContext: [
+        "repository model policy",
+        "selection stage and continuation",
+        "issue model label",
+        "requested review diversity",
+        "shared admission gates",
+      ],
+    },
+    launchPermission: "not-established",
+  };
+}
+
 // Each model the host declares narrower than another, with the factory's
 // stand-in step run over the provider facts this command projected: their
 // usage, live with `--live-usage`, holds, owner control and running counts.
@@ -1148,6 +1222,7 @@ export function formatStatus(budget: LaunchBudget): string {
   return [
     `Observed ${budget.observedAt}; not a launch grant or reservation.`,
     `models=${JSON.stringify(budget.models)}`,
+    `The provider-only model advice is partial. Missing context includes ${budget.modelAdvice.providerOnly.missingContext.join(", ")}.`,
     ...budget.narrowerModels.map(pickText),
     ...[
       { name: "host", ...budget.capacity.host },
@@ -1175,6 +1250,8 @@ export function formatStatus(budget: LaunchBudget): string {
         `  ${repository}#${issue}: runKind=${run.runKind} phase=${run.phase} startedAt=${run.startedAt} limitAt=${run.limitAt} resultPosted=${run.resultPosted}`,
     ),
     `health observation=${JSON.stringify(budget.health.observation)}`,
+    `model admission observation=${JSON.stringify(budget.modelAdvice.observation)}`,
+    ...(budget.modelAdvice.admissions ?? []).map(admissionText),
     ...budget.providers.flatMap((provider) => [
       `${provider.provider}: cap=${provider.cap} running=${value(provider.running)} free=${value(provider.free)} paused=${value(provider.paused)} retained=${value(provider.retained)}`,
       ...[
@@ -1211,7 +1288,28 @@ export function formatStatus(budget: LaunchBudget): string {
   ].join("\n");
 }
 
-// One narrower model's pick: the model a fresh launch would run and why.
+function admissionText(entry: ModelAdmission): string {
+  const outcome =
+    entry.kind === "launch"
+      ? `selected ${entry.actual.provider}/${entry.actual.model}@${entry.actual.effort} (${entry.selection}, ${entry.runKind} attempt ${entry.attempt})`
+      : `waits: ${entry.reason}`;
+  const details = [
+    entry.modelDecision &&
+      `modelDecision=${JSON.stringify(entry.modelDecision)}`,
+    entry.kind === "launch" &&
+      entry.standIn &&
+      `standIn=${JSON.stringify(entry.standIn)}`,
+    entry.kind === "launch" &&
+      entry.diversity === "unavailable" &&
+      !entry.modelDecision?.diversity &&
+      "provider diversity was unavailable",
+  ].filter(Boolean);
+  return [`${entry.repository}#${entry.issue}: ${outcome}`, ...details].join(
+    " · ",
+  );
+}
+
+// A provider-only pace comparison for a hypothetical host default.
 function pickText({ model, pick }: NarrowerModel): string {
   const prefix = `narrower ${model}:`;
   if (pick.state === "unknown")
@@ -1219,9 +1317,9 @@ function pickText({ model, pick }: NarrowerModel): string {
   const percent = (value: number) => Math.round(value * 10) / 10;
   const identity = `${pick.runs.provider}/${pick.runs.model}@${pick.runs.effort}`;
   if (pick.state === "stand-in")
-    return `${prefix} runs ${identity}; stand-in: ${standInReason(pick.reason)}`;
+    return `${prefix} host-default pace candidate ${identity}; ${standInReason(pick.reason)}`;
   if (pick.chosenCannotLaunch !== null)
-    return `${prefix} waits for ${identity}; ${pick.chosenCannotLaunch}`;
+    return `${prefix} provider gate for ${identity}; ${pick.chosenCannotLaunch}`;
   const declined = pick.declined.map((entry) => {
     switch (entry.kind) {
       case "outside capabilities":
@@ -1238,5 +1336,5 @@ function pickText({ model, pick }: NarrowerModel): string {
       }
     }
   });
-  return `${prefix} runs ${identity}; chosen model: ${declined.join("; ")}`;
+  return `${prefix} host-default pace keeps ${identity}; ${declined.join("; ")}`;
 }
