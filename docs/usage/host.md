@@ -1438,16 +1438,16 @@ work cannot launch. While answered work waits to resume, the phase shows
 `Paused` and names a current blocker or hold when present. Its continuation
 still points to the same work and pull requests.
 
-A failed report write for a posted result stays with its run. The host logs
-the issue and the error, and the run keeps its result link, stays claimed and
-waits for publication without settling or relaunching. The repository is not
-paused: its other endings publish and settle, and its other issues launch in
-the same pass. A later pass, including after a restart, retries only the report
-write, without a second standalone result. A failure that describes the
-repository's shared quota or credential still holds the whole repository: a
-rate-limited refusal places the [quota hold](#github-quota-holds), and an
-unauthenticated or forbidden one fails the repository's platform reads for the
-pass.
+An issue-local failure in a standalone result post or its terminal report
+write stays with the run. The host logs the issue and error once per pass.
+The run keeps its publication progress, stays claimed and waits for publication
+without settling or relaunching. The repository's other endings publish and
+settle, and its other issues can launch in the same pass. A later pass,
+including after a restart, resumes publication. It reuses any standalone result
+comment that already landed and retries the report write alone if the post
+finished. A rate-limited refusal places the repository's
+[quota hold](#github-quota-holds). An unauthenticated or forbidden refusal fails
+the repository's platform reads for the pass.
 
 A retained triage publication waiting for the validator appears in
 `status.json` under the repository's `held` issues and in `unresolvedRuns`

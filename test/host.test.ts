@@ -12392,6 +12392,233 @@ for (const outcome of ["stop", "failed"] as const)
     else assert.ok(issue.labels.includes("factory:needs-input"));
   });
 
+for (const [boundary, error] of [
+  ["comment creation", new PlatformError("unavailable", "post unavailable")],
+  ["comment creation", new Error("post unavailable")],
+  ["comment read", new PlatformError("unavailable", "post unavailable")],
+  ["label write", new PlatformError("unavailable", "post unavailable")],
+] as const)
+  for (const recovery of ["pass", "restart"] as const)
+    test(`a standalone result post failing at ${boundary} with ${error.constructor.name} recovers on a later ${recovery}`, async (t) => {
+      let failPost = false;
+      const run = host(t, {
+        repositories: {
+          "acme/widgets": [{ number: 4 }, { number: 5 }, { number: 6 }],
+        },
+        remotes: { "acme/widgets": remote(t, factoryFiles) },
+        wrapConnection(connection) {
+          const tracker = connection.issueTracker;
+          return {
+            ...connection,
+            issueTracker: {
+              ...tracker,
+              async comments(number) {
+                if (failPost && number === 4 && boundary === "comment read")
+                  throw error;
+                return tracker.comments(number);
+              },
+              async createComment(number, body) {
+                if (
+                  failPost &&
+                  number === 4 &&
+                  boundary === "comment creation" &&
+                  body.startsWith("Which database should the tests use?")
+                )
+                  throw error;
+                return tracker.createComment(number, body);
+              },
+              async addLabels(number, labels) {
+                if (
+                  failPost &&
+                  number === 4 &&
+                  boundary === "label write" &&
+                  labels.includes("factory:needs-input")
+                )
+                  throw error;
+                return tracker.addLabels(number, labels);
+              },
+            },
+          };
+        },
+      });
+      await run.tick();
+      const failing = run.github.find("acme/widgets", 4);
+      const sibling = run.github.find("acme/widgets", 5);
+      const launched = (number: number) =>
+        run.launched.filter((launch) =>
+          launch.options.name?.endsWith(`#${number}`),
+        );
+      const identity = recordOf(run.state, 4, 1).provenance.id;
+      const standaloneResults = () =>
+        failing.comments.filter((body) =>
+          body.includes("<!-- scriptorium:run-result "),
+        );
+      const reportedResults = () =>
+        JSON.parse(
+          execFileSync(
+            process.execPath,
+            ["src/main.ts", "results", "--author", "factory[bot]"],
+            {
+              cwd: new URL("..", import.meta.url),
+              input: JSON.stringify([
+                {
+                  body: runComment(failing),
+                  author: { login: "factory[bot]" },
+                },
+              ]),
+              encoding: "utf8",
+              timeout: 10_000,
+            },
+          ),
+        ).results;
+      launched(4)[0].finish(undefined, undefined, {
+        outcome: "stop",
+        state: "factory:needs-input",
+        body: "Which database should the tests use?",
+      });
+      launched(5)[0].finish(undefined, undefined, {
+        outcome: "stop",
+        state: "factory:needs-input",
+        body: "Which queue should the worker read?",
+      });
+      assert.equal(launched(6).length, 0);
+      await run.drain();
+      failPost = true;
+      run.clock.now = new Date("2026-10-09T17:00:00Z");
+      await run.tick();
+
+      assert.equal(run.status().repositories[0].state, "running");
+      const health = healthOf(run);
+      assert.equal(health.repositories[0].pass.failingSince, null);
+      assert.equal(health.repositories[0].pass.failure, undefined);
+      assert.equal(recordOf(run.state, 5, 1).resultPosted, true);
+      assert.equal(recordOf(run.state, 5, 1).settled, true);
+      assert.ok(!sibling.labels.includes("factory:running"));
+      assert.ok(sibling.labels.includes("factory:needs-input"));
+      assert.equal(launched(6).length, 1);
+
+      const retained = recordOf(run.state, 4, 1);
+      assert.equal(retained.resultLink, undefined);
+      assert.equal(retained.resultPosted, undefined);
+      assert.equal(retained.ended, null);
+      assert.equal(retained.settled, false);
+      assert.ok(failing.labels.includes("factory:running"));
+      assert.equal(launched(4).length, 1);
+      assert.deepEqual(reportedResults(), []);
+      assert.equal(run.status().providers[0].retained, 1);
+      assert.equal(
+        health.overdueRuns.find(({ issue }: { issue: number }) => issue === 4)
+          ?.phase,
+        "exited",
+      );
+      assert.equal(
+        run.reports.filter(
+          (line) =>
+            line.startsWith("acme/widgets#4 standalone result post failed") &&
+            line.includes("post unavailable"),
+        ).length,
+        1,
+        run.reports.join("\n"),
+      );
+      const landed = standaloneResults();
+      assert.equal(landed.length, boundary === "label write" ? 1 : 0);
+      assert.ok(!failing.labels.includes("factory:needs-input"));
+
+      failPost = false;
+      run.clock.now = new Date("2026-10-09T17:05:00Z");
+      await (recovery === "restart" ? run.restart() : run).tick();
+      assert.deepEqual(reportedResults(), [{ run: identity, outcome: "stop" }]);
+      const posted = recordOf(run.state, 4, 1);
+      assert.ok(posted.resultLink);
+      assert.equal(posted.resultPosted, true);
+      assert.equal(posted.settled, true);
+      assert.deepEqual(healthOf(run).repositories[0].pass.lastPublication, {
+        at: "2026-10-09T17:05:00.000Z",
+        issue: 4,
+        runKind: "implement",
+      });
+      assert.ok(!failing.labels.includes("factory:running"));
+      assert.ok(failing.labels.includes("factory:needs-input"));
+      assert.equal(launched(4).length, 1);
+      assert.equal(standaloneResults().length, 1);
+      if (landed.length) assert.deepEqual(standaloneResults(), landed);
+    });
+
+for (const reason of ["rateLimited", "unauthenticated", "forbidden"] as const)
+  test(`a standalone result post failing as ${reason} pauses the repository and reuses the result on recovery`, async (t) => {
+    let refuseLabels = false;
+    const reset = "2026-10-09T12:05:00Z";
+    const run = host(t, {
+      repositories: { "acme/widgets": [{ number: 4 }] },
+      remotes: { "acme/widgets": remote(t, factoryFiles) },
+      wrapConnection(connection) {
+        return {
+          ...connection,
+          issueTracker: {
+            ...connection.issueTracker,
+            async addLabels(number, labels) {
+              if (refuseLabels && labels.includes("factory:needs-input")) {
+                if (reason === "rateLimited")
+                  run.github.quotas["acme/widgets"] = {
+                    remaining: 0,
+                    reset: Date.parse(reset) / 1000,
+                  };
+                throw new PlatformError(reason, "result label refused");
+              }
+              return connection.issueTracker.addLabels(number, labels);
+            },
+          },
+        };
+      },
+    });
+    await run.tick();
+    const issue = run.github.find("acme/widgets", 4);
+    run.launched[0].finish(undefined, undefined, {
+      outcome: "stop",
+      state: "factory:needs-input",
+      body: "Which database should the tests use?",
+    });
+    await run.drain();
+    refuseLabels = true;
+    await run.tick();
+
+    assert.equal(run.status().repositories[0].state, "paused");
+    const retained = recordOf(run.state, 4, 1);
+    assert.equal(retained.resultLink, undefined);
+    assert.equal(retained.resultPosted, undefined);
+    assert.equal(retained.settled, false);
+    assert.ok(issue.labels.includes("factory:running"));
+    const standaloneResults = () =>
+      issue.comments.filter((body) =>
+        body.includes("<!-- scriptorium:run-result "),
+      );
+    const landed = standaloneResults();
+    assert.equal(landed.length, 1);
+    if (reason === "rateLimited") {
+      const holds = JSON.parse(
+        readFileSync(join(run.state, "quota.json"), "utf8"),
+      );
+      assert.equal(holds["acme/widgets"].until, new Date(reset).toISOString());
+      run.github.quotas["acme/widgets"] = { remaining: 5000 };
+      run.clock.now = new Date(reset);
+    } else {
+      assert.match(
+        healthOf(run).repositories[0].pass.failure,
+        /^its platform reads failed: .*result label refused/,
+      );
+    }
+
+    refuseLabels = false;
+    await run.tick();
+    assert.equal(run.status().repositories[0].state, "running");
+    assert.equal(recordOf(run.state, 4, 1).resultPosted, true);
+    assert.equal(recordOf(run.state, 4, 1).settled, true);
+    assert.ok(issue.labels.includes("factory:needs-input"));
+    assert.ok(!issue.labels.includes("factory:running"));
+    assert.equal(run.launched.length, 1);
+    assert.deepEqual(standaloneResults(), landed);
+  });
+
 for (const [failure, error] of [
   [
     "PlatformError unavailable",
@@ -13388,6 +13615,95 @@ function publicationConnection(
   };
 }
 
+test("a failed triage contract publication retains its checkpoint while a sibling settles", async (t) => {
+  const interrupted = contractFixture(4);
+  const sibling = contractFixture(5);
+  const run = host(t, {
+    repositories: {
+      "acme/widgets": [4, 5].map((number) => ({
+        number,
+        labels: ["state:triage"],
+      })),
+    },
+    remotes: {
+      "acme/widgets": remote(t, {
+        ...kindsFiles,
+        ".scriptorium/config.json": JSON.stringify(contractConfiguration),
+      }),
+    },
+    caps: { "claude-code": 2, codex: 1 },
+    wrapConnection: publicationConnection([interrupted, sibling]),
+  });
+  await run.tick();
+  assert.equal(run.launched.length, 2);
+  run.launched
+    .find((launch) => launch.options.name?.endsWith("#4"))!
+    .finish(undefined, undefined, {
+      outcome: "done",
+      state: "state:ready",
+      labels: ["type:enhancement", "model:claude-sonnet-5-5"],
+      body: bodyBrief,
+    });
+  run.launched
+    .find((launch) => launch.options.name?.endsWith("#5"))!
+    .finish(undefined, undefined, {
+      outcome: "stop",
+      state: "state:owner",
+      body: "Which behavior should be kept?",
+    });
+  await run.drain();
+  interrupted.controls.fail = "dispatch";
+  await run.tick();
+
+  assert.equal(run.status().repositories[0].state, "running");
+  assert.equal(recordOf(run.state, 5, 1).resultPosted, true);
+  assert.equal(recordOf(run.state, 5, 1).settled, true);
+  assert.ok(!sibling.issue.labels.includes("factory:running"));
+  const retained = recordOf(run.state, 4, 1);
+  assert.equal(retained.publication.mode, "body");
+  assert.equal(retained.resultLink, undefined);
+  assert.equal(retained.resultPosted, undefined);
+  assert.equal(retained.settled, false);
+  assert.ok(interrupted.issue.labels.includes("factory:running"));
+  assert.ok(!interrupted.issue.labels.includes("state:ready"));
+  assert.ok(
+    run.reports.some((line) =>
+      /acme\/widgets#4 .*interrupted dispatch/.test(line),
+    ),
+  );
+  const evidence = () =>
+    interrupted.comments.filter((comment) =>
+      comment.body.includes("triage-attestation"),
+    );
+  const publishedEvidence = structuredClone(evidence());
+  const publishedBody = interrupted.issue.body;
+  assert.equal(publishedEvidence.length, 1);
+  assert.ok(publishedBody.includes("## Original request"));
+
+  await run.restart().tick();
+  const recovered = recordOf(run.state, 4, 1);
+  assert.equal(recovered.resultLink, publishedEvidence[0].url);
+  assert.equal(recovered.resultPosted, true);
+  assert.equal(recovered.settled, true);
+  assert.ok(interrupted.issue.labels.includes("state:ready"));
+  assert.ok(!interrupted.issue.labels.includes("factory:running"));
+  assert.equal(interrupted.issue.body, publishedBody);
+  assert.equal(
+    interrupted.writes.filter((write) => write === "body").length,
+    1,
+  );
+  assert.deepEqual(evidence(), publishedEvidence);
+  assert.equal(
+    interrupted.comments.filter(
+      (comment) =>
+        /^<!-- scriptorium:run(?:-result)? .*"outcome":"done".* -->$/.test(
+          lastLine(comment.body),
+        ) && !comment.body.includes('"phases":'),
+    ).length,
+    0,
+  );
+});
+
 for (const blocked of ["notice", "protocol"] as const)
   test(`a ${blocked} publication wait retains its run while sibling results settle and independent work starts`, async (t) => {
     const protocols = [4, 5, 6].map((number) => contractFixture(number));
@@ -13588,8 +13904,17 @@ for (const checkpoint of ["mode", "none", "stop", "unreadable"] as const)
         ? { mode: "prepared" }
         : undefined,
     );
-    if (checkpoint === "none")
-      assert.equal(run.status().repositories[0].state, "paused");
+    if (checkpoint === "none") {
+      assert.equal(run.status().repositories[0].state, "running");
+      assert.equal(healthOf(run).repositories[0].pass.failure, undefined);
+      assert.ok(
+        run.reports.some((line) =>
+          /acme\/widgets#4 standalone result post failed.*Shared repository mode read unavailable/.test(
+            line,
+          ),
+        ),
+      );
+    }
     unavailable = false;
     protocol.controls.format = undefined;
     unreadable = checkpoint === "unreadable";
