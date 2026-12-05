@@ -1195,9 +1195,9 @@ type Choice = {
 // Admission preserves reason precedence: fresh repository gates and a fresh
 // merge's release hold precede model validation; retry/resume models precede
 // repository gates. A paused run's first notice precedes all admission holds.
-// A model chosen for a stage that is unavailable falls back to the host's
-// default for that stage only when the repository's model policy says so,
-// and only when that default is available; otherwise the launch waits.
+// An unavailable named repository preference can fall back to an available
+// host stage default when the repository allows it. An issue label selected
+// for the stage binds the launch to that model.
 function admit(
   next: Admission,
   running: RunningCounts,
@@ -1264,7 +1264,7 @@ function admit(
       models,
       available,
     );
-  if (modelSource.kind === "stage")
+  if (choice.selection === "host-default" && !repositoryHeld)
     choice = chooseStandIn(choice, next.diversity, snapshot, models, available);
   let reason =
     repositoryHeld?.reason ??
@@ -1275,7 +1275,7 @@ function admit(
     !repositoryHeld &&
     modelSource.kind === "stage" &&
     policy?.fallback === "host-default" &&
-    choice.selection !== "host-default"
+    choice.selection === "policy"
   ) {
     const fallback = hostDefault(modelSource.stage, snapshot.settings, models);
     if (!("error" in fallback) && available(fallback.model) === null) {
@@ -1361,9 +1361,8 @@ export type ProviderFacts = Pick<
   "now" | "usage" | "holds" | "owners"
 > & { settings: Pick<Settings, "caps" | "drainThreshold" | "pauseThreshold"> };
 
-// A broader model stands in when its provider can launch and has spare usage,
-// or, when the chosen provider cannot launch, a fresh reading below the
-// configured drain threshold.
+// Pace applies while the chosen model can launch. A broader candidate
+// must also be able to launch and have fresh spare usage.
 // Seam (deferred): the stand-in choice; consumers: 2 (admission, status); extract at 3.
 function standInStep(
   chosen: Model,
@@ -1372,12 +1371,20 @@ function standInStep(
   models: Models,
   available: (model: Model) => string | null,
 ): StandInStep {
+  const unavailable = available(chosen);
+  const declined: NoStandIn[] = [];
+  if (unavailable !== null)
+    return {
+      model: chosen,
+      standIn: null,
+      chosenCannotLaunch: unavailable,
+      declined,
+    };
+
   const identity = `${chosen.provider}/${chosen.model}`;
   const broaderModels =
     models.modelFacts.catalog.find((entry) => entry.identity === identity)
       ?.narrowerThan ?? [];
-  const unavailable = available(chosen);
-  const declined: NoStandIn[] = [];
   for (const broaderIdentity of broaderModels) {
     const broader = models.resolveModel(broaderIdentity);
     const at = { broader: broaderIdentity };
@@ -1398,36 +1405,31 @@ function standInStep(
       declined.push({ ...at, kind: "cannot launch", reason: blocked });
       continue;
     }
-    const reading = facts.usage[broader.provider] ?? null;
-    const spare = spareUsage(reading, facts.now, facts.settings.drainThreshold);
-    const standIn = (reason: StandIn["reason"]): StandInStep => ({
-      model: broader,
-      standIn: { chosen: identity, reason },
-      chosenCannotLaunch: unavailable,
-      declined,
-    });
+    const spare = spareUsage(
+      facts.usage[broader.provider] ?? null,
+      facts.now,
+      facts.settings.drainThreshold,
+    );
     if (spare.state === "yes")
-      return standIn({
-        kind: "spare usage",
-        used: spare.pace.used,
-        elapsed: spare.pace.elapsed,
-      });
-    if (
-      unavailable &&
-      reading &&
-      (facts.settings.drainThreshold === null ||
-        reading.used < facts.settings.drainThreshold)
-    )
-      return standIn({
-        kind: "chosen provider cannot launch",
-        reason: unavailable,
-      });
+      return {
+        model: broader,
+        standIn: {
+          chosen: identity,
+          reason: {
+            kind: "spare usage",
+            used: spare.pace.used,
+            elapsed: spare.pace.elapsed,
+          },
+        },
+        chosenCannotLaunch: null,
+        declined,
+      };
     declined.push({ ...at, kind: "no spare usage", spareUsage: spare });
   }
   return {
     model: chosen,
     standIn: null,
-    chosenCannotLaunch: unavailable,
+    chosenCannotLaunch: null,
     declined,
   };
 }
@@ -1467,10 +1469,9 @@ function implementGate(
   return null;
 }
 
-// A stage's model: an implement attempt's issue label first, then the
-// repository's policy preference for the stage, then the host's default for
-// it. A preference may reuse the issue's label, which it then needs. Every
-// choice stays inside the host's capabilities.
+// Initial implementation, including a hand-back, starts with the issue
+// label when present. Otherwise the stage uses its repository preference
+// or host default. A preference may select the issue label for any stage.
 function stageModel(
   stage: Stage,
   label: Model | null,
@@ -1518,11 +1519,10 @@ function hostDefault(
 }
 
 // A review asking for a provider other than its implement attempt's may
-// switch only to the host's explicitly configured review default, when the
-// repository has no model policy or its fallback is host-default, and only
-// when that default is available on another provider. Otherwise it stays on
-// its choice and says diversity was unavailable: it never searches the host's
-// models and never waits for diversity alone.
+// switch an unpinned choice to the host's explicitly configured review
+// default when the repository permits it and that default is available on
+// another provider. Otherwise the review keeps its choice and reports
+// unavailable diversity.
 function diverse(
   choice: Choice,
   implementedBy: string,
@@ -1533,6 +1533,7 @@ function diverse(
 ): Choice {
   if (choice.model.provider !== implementedBy) return choice;
   const alternative =
+    choice.selection !== "issue-label" &&
     settings.reviewModel !== undefined &&
     (policy === null || policy.fallback === "host-default")
       ? models.resolveModel(settings.reviewModel)

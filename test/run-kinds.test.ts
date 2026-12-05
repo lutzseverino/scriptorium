@@ -274,12 +274,111 @@ function weekly(used: number) {
   return { used, at: now, reset, windows: [{ used, reset, minutes: 10080 }] };
 }
 
+test("all stages that select the issue label run it or wait", () => {
+  const label = "model:gpt-narrow@low";
+  const fromLabel = { source: "issue-label" } as const;
+  const policy: ModelPolicy = {
+    version: 1,
+    fallback: "host-default",
+    runKinds: {
+      implement: {
+        initial: { provider: "claude-code", model: "claude-broad" },
+        retry: fromLabel,
+      },
+      triage: fromLabel,
+      review: fromLabel,
+    },
+  };
+  const hostModel = "claude-code/claude-broad";
+  const base = {
+    resolver: pairRegistry(),
+    settings: {
+      ...pairSettings,
+      defaultModel: hostModel,
+      retryModel: hostModel,
+      reviewModel: hostModel,
+      triageModel: hostModel,
+    },
+    policy,
+    kinds: { differentProvider: true },
+  };
+  const cases: [string, NonNullable<Parameters<typeof decide>[0]>][] = [
+    ["triage", { issues: [issue(4, [labels.triage, label])] }],
+    ["initial", { issues: [issue(4, [labels.ready, label])] }],
+    [
+      "retry",
+      {
+        issues: [issue(4, [...claimed, label])],
+        runs: [failedFirst],
+      },
+    ],
+    [
+      "review",
+      {
+        issues: [issue(4, [...claimed, label])],
+        runs: [ended({ provider: "codex", model: "gpt-narrow" }, true)],
+      },
+    ],
+    [
+      "hand-back",
+      {
+        issues: [issue(4, [...claimed, label])],
+        runs: [ended({ continuation: { runKind: "review" } }, true)],
+      },
+    ],
+  ];
+  for (const [stage, details] of cases) {
+    const launch = launchOf(
+      decide({
+        ...base,
+        ...details,
+        usage: { codex: weekly(20), "claude-code": weekly(30) },
+      }),
+    );
+    assert.equal(launch?.selection, "issue-label", stage);
+    assert.equal(launch?.model, "gpt-narrow", stage);
+    assert.equal(launch?.effort, "low", stage);
+    assert.equal(launch?.standIn, undefined, stage);
+    assert.equal(
+      launch?.diversity,
+      stage === "review" ? "unavailable" : undefined,
+      stage,
+    );
+    const held = decide({
+      ...base,
+      ...details,
+      usage: { codex: weekly(85), "claude-code": weekly(30) },
+    });
+    assert.equal(launchOf(held), undefined, stage);
+    assert.match(skipOf(held)?.reason ?? "", /codex usage 85%/, stage);
+  }
+  const different = launchOf(
+    decide({
+      ...base,
+      issues: [issue(4, [...claimed, label])],
+      runs: [
+        ended(
+          {
+            provider: "claude-code",
+            model: "claude-broad",
+            continuation: { attempt: 2 },
+          },
+          true,
+        ),
+      ],
+      usage: { "claude-code": weekly(30) },
+    }),
+  );
+  assert.equal(different?.selection, "issue-label");
+  assert.equal(different?.diversity, undefined);
+});
+
 test("spare usage stands in a broader model and resolves that model's effort", () => {
   const launch = launchOf(
     decide({
-      issues: [issue(4, [labels.ready, "model:gpt-narrow@low"])],
       resolver: pairRegistry(),
       settings: pairSettings,
+      policy: { version: 1, fallback: "wait", runKinds: {} },
       usage: { codex: weekly(20), "claude-code": weekly(30) },
     }),
   );
@@ -298,23 +397,19 @@ test("spare usage stands in a broader model and resolves that model's effort", (
   });
 });
 
-test("an unavailable chosen provider can use a fresh broader provider over pace but below drain", () => {
-  const launch = launchOf(
-    decide({
+test("an unavailable host default waits despite a launchable broader model", () => {
+  for (const broader of [weekly(30), weekly(60)]) {
+    const decisions = decide({
       resolver: pairRegistry(),
       settings: pairSettings,
-      usage: { codex: weekly(85), "claude-code": weekly(60) },
-    }),
-  );
-  assert.equal(launch?.model, "claude-broad");
-  assert.equal(launch?.selection, "stand-in");
-  assert.deepEqual(launch?.standIn, {
-    chosen: "codex/gpt-narrow",
-    reason: {
-      kind: "chosen provider cannot launch",
-      reason: "codex usage 85% is at or above the 80% drain threshold",
-    },
-  });
+      usage: { codex: weekly(85), "claude-code": broader },
+    });
+    assert.equal(launchOf(decisions), undefined);
+    assert.equal(
+      skipOf(decisions)?.reason,
+      "codex usage 85% is at or above the 80% drain threshold",
+    );
+  }
 });
 
 test("stand-ins respect pace, freshness, caps and every existing hold", () => {
@@ -395,41 +490,31 @@ test("stand-ins respect pace, freshness, caps and every existing hold", () => {
       },
     },
   ]) {
-    const launch = launchOf(
-      decide({ ...base, ...details, usage: { "claude-code": weekly(60) } }),
-    );
-    assert.equal(launch?.selection, "stand-in");
-    assert.equal(launch?.standIn?.reason.kind, "chosen provider cannot launch");
+    const blocked = decide({
+      ...base,
+      ...details,
+      usage: { "claude-code": weekly(30) },
+    });
+    assert.equal(launchOf(blocked), undefined);
+    assert.match(skipOf(blocked)?.reason ?? "", /codex/);
   }
-  // A reserve raise may permit launching, but cannot manufacture a reading
-  // below the configured drain threshold for case C.
-  assert.equal(
-    launchOf(
-      decide({
-        ...base,
-        settings: { ...pairSettings, caps: { codex: 0, "claude-code": 2 } },
-        owners: {
-          "claude-code": {
-            hold: null,
-            reserve: {
-              drainThreshold: 95,
-              since: now,
-              until: "2026-10-09T13:00:00Z",
-            },
-          },
-        },
-        usage: { "claude-code": weekly(85) },
-      }),
-    ),
-    undefined,
-  );
 });
 
-test("every fresh stage stands in, while interrupted, paused and merge relaunches keep their model", () => {
+test("only fresh host defaults use pace while named stage preferences stay selected", () => {
   const base = {
     resolver: pairRegistry(),
     settings: pairSettings,
     usage: { "claude-code": weekly(30) },
+  };
+  const preferred = { provider: "codex", model: "gpt-narrow", effort: "low" };
+  const policy: ModelPolicy = {
+    version: 1,
+    fallback: "host-default",
+    runKinds: {
+      implement: { initial: preferred, retry: preferred },
+      triage: preferred,
+      review: preferred,
+    },
   };
   for (const details of [
     { issues: [issue(4, [labels.triage])] },
@@ -452,7 +537,34 @@ test("every fresh stage stands in, while interrupted, paused and merge relaunche
     const launch = launchOf(decide({ ...base, ...details }));
     assert.equal(launch?.selection, "stand-in");
     assert.equal(launch?.model, "claude-broad");
+    const preferredLaunch = launchOf(decide({ ...base, ...details, policy }));
+    assert.equal(preferredLaunch?.selection, "policy");
+    assert.equal(preferredLaunch?.model, "gpt-narrow");
+    assert.equal(preferredLaunch?.effort, "low");
+    assert.equal(preferredLaunch?.standIn, undefined);
   }
+  const retry = launchOf(
+    decide({
+      ...base,
+      issues: [issue(4, [...claimed, "model:claude-broad@high"])],
+      runs: [failedFirst],
+      policy,
+    }),
+  );
+  assert.equal(retry?.continuation.attempt, 2);
+  assert.equal(retry?.selection, "policy");
+  assert.equal(retry?.model, "gpt-narrow");
+  assert.equal(retry?.effort, "low");
+});
+
+test("interrupted, paused and merge relaunches keep their model, effort and stand-in history", () => {
+  const historicalStandIn = {
+    chosen: "claude-code/claude-narrow",
+    reason: {
+      kind: "chosen provider cannot launch" as const,
+      reason: "claude-code already runs its cap of 2 agents",
+    },
+  };
   for (const previous of [
     run({
       provider: "codex",
@@ -484,7 +596,9 @@ test("every fresh stage stands in, while interrupted, paused and merge relaunche
     }),
   ]) {
     const decisions = decide({
-      ...base,
+      resolver: pairRegistry(),
+      settings: pairSettings,
+      usage: { "claude-code": weekly(30) },
       issues: [
         issue(4, [
           ...claimed,
@@ -493,7 +607,7 @@ test("every fresh stage stands in, while interrupted, paused and merge relaunche
             : []),
         ]),
       ],
-      runs: [previous],
+      runs: [{ ...previous, effort: "low", standIn: historicalStandIn }],
     });
     const launch = launchOf(decisions);
     assert.equal(
@@ -501,11 +615,14 @@ test("every fresh stage stands in, while interrupted, paused and merge relaunche
       "recorded",
       JSON.stringify({ previous, decisions }),
     );
+    assert.equal(launch?.provider, "codex");
     assert.equal(launch?.model, "gpt-narrow");
+    assert.equal(launch?.effort, "low");
+    assert.deepEqual(launch?.standIn, historicalStandIn);
   }
 });
 
-test("stand-ins run after review diversity and never return to the implementing provider", () => {
+test("host-default pace can satisfy review diversity under wait and preserves diversity already available", () => {
   const resolver = pairRegistry();
   const base = {
     resolver,
@@ -526,13 +643,13 @@ test("stand-ins run after review diversity and never return to the implementing 
     decide({
       ...base,
       runs: [ended({ provider: "codex", model: "gpt-narrow" }, true)],
+      policy: { version: 1, fallback: "wait", runKinds: {} },
     }),
   );
   assert.equal(other?.model, "claude-broad");
   assert.equal(other?.selection, "stand-in");
   assert.equal(other?.diversity, undefined);
-  // Diversity first chooses codex's host default; its broader model belongs
-  // to the implementer and must be skipped, even with spare usage.
+  // A named review preference can still use the host review default for diversity.
   const diverse = launchOf(
     decide({
       ...base,
@@ -1955,30 +2072,7 @@ test("an unavailable preference waits, or takes an available host default under 
   );
 });
 
-test("an unavailable issue label falls back only under host-default, and forbidden labels never do", () => {
-  const issues = [
-    issue(4, [labels.ready, "model:provider-a/model-impl"]),
-    issue(8, claimed),
-    issue(9, claimed),
-  ];
-  const fallback = (policy?: ModelPolicy) =>
-    launchOf(
-      decide({
-        issues,
-        runs: busy,
-        policy,
-        settings: { defaultModel: "provider-b/model-host" },
-      }),
-    );
-  assert.equal(fallback(), undefined);
-  assert.equal(
-    fallback({ version: 1, fallback: "wait", runKinds: {} }),
-    undefined,
-  );
-  assert.equal(
-    fallback({ version: 1, fallback: "host-default", runKinds: {} })?.selection,
-    "fallback",
-  );
+test("forbidden labels still hold even when the repository permits fallback", () => {
   for (const label of [
     "model:provider-c/model-x",
     "model:provider-a/nothing",

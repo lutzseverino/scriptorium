@@ -11435,15 +11435,13 @@ test("triage receives host model facts through the shared launch boundary, inclu
 test("a stand-in is recorded and explained at launch and retained across restart", async (t) => {
   const run = host(t, {
     repositories: {
-      "acme/widgets": [
-        { number: 4, labels: ["state:ready", "model:gpt-5.5@low"] },
-      ],
+      "acme/widgets": [{ number: 4, labels: ["state:ready"] }],
     },
     remotes: { "acme/widgets": remote(t, kindsFiles) },
     configuration: {
       models: {
         effort: "medium",
-        default: "gpt-5.5",
+        default: "gpt-5.5@low",
         retry: "gpt-5.5",
         metadata: {
           "gpt-5.5": { narrowerThan: ["claude-code/claude-opus-5-5"] },
