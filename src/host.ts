@@ -2266,17 +2266,21 @@ export function createHost(
         // A pull request that closed or merged fails the merge itself.
         const run = find(decision);
         const ended = endedFacts(decision, pass);
+        const phase =
+          ended?.pullRequest === "closed" || ended?.pullRequest === "merged"
+            ? "merge"
+            : run
+              ? phaseOf(run)
+              : "implement";
         await tell(
           pass,
           issue,
           {
-            phase:
-              ended?.pullRequest === "closed" || ended?.pullRequest === "merged"
-                ? "merge"
-                : run
-                  ? phaseOf(run)
-                  : "implement",
+            phase,
             facts: {
+              // The failed run's recorded model, as its valid result reports
+              // it, even when its launch write never reached the comment.
+              ...(run && phaseOf(run) === phase && runFacts(run)),
               state: "failed",
               reason: decision.failure,
               unpushable: decision.unpushedChanges,

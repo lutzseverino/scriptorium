@@ -150,13 +150,24 @@ function commentModelDecision({
   };
 }
 
+// The decision's one-line summary; `brief` keeps only the primary, the
+// actual model or wait and the authority, for a crowded run comment.
 function describeModelDecision(
   decision: CommentModelDecision,
   waitReason?: string,
+  brief = false,
 ): string {
   const { primary, actual, authorization, primaryDenial, declined, diversity } =
     decision;
   const count = decision.declinedCount ?? declined.length;
+  if (brief)
+    return [
+      `Primary ${modelIdentity(primary)}`,
+      actual ? `runs ${modelIdentity(actual)}` : "waits",
+      modelAuthority[authorization],
+    ]
+      .filter(Boolean)
+      .join(" · ");
   return [
     `Primary ${modelIdentity(primary)} (${primarySources[primary.source]})`,
     actual ? `runs ${modelIdentity(actual)}` : "waits",
@@ -184,7 +195,9 @@ function modelCandidateExamples(decision: CommentModelDecision): string[] {
         `Declined ${modelIdentity(model)} (${modelAuthority[authorization]}: ${denial.reason})`,
       )!,
     ),
-    ...(omitted > 0 ? [`${omitted} more candidates declined`] : []),
+    ...(omitted > 0
+      ? [`${omitted} more candidate${omitted === 1 ? "" : "s"} declined`]
+      : []),
   ];
 }
 
@@ -198,6 +211,7 @@ export function modelAdmissionHold(
     key,
     reason: safeLine(describeModelDecision(comment, reason))!,
     details: modelCandidateExamples(comment),
+    brief: safeLine(reason)!,
   };
 }
 
@@ -1288,6 +1302,39 @@ export function issueComments(
     };
     const updated = timeOfDay(now());
     const fits = () => [...body(updated)].length <= issueCommentLimit;
+    // The durable run record keeps the full decision. A crowded pass keeps
+    // its results and the richest model text that fits: the full decision,
+    // its summary, its brief summary, then none, as without a decision.
+    const recorded = {
+      holdDetails: state.holdDetails,
+      phases: Object.entries(state.phases).map(
+        ([phase, { modelDecision, modelSummary }]) =>
+          [phase as Phase, modelDecision, modelSummary] as const,
+      ),
+    };
+    const modelForms = [0, 1, 2, 3] as const;
+    const modelForm = (form: (typeof modelForms)[number]) => {
+      state.holdDetails = form ? undefined : recorded.holdDetails;
+      for (const [phase, decision, summary] of recorded.phases) {
+        const facts = state.phases[phase]!;
+        facts.modelDecision = form ? undefined : decision;
+        facts.modelSummary =
+          form === 3
+            ? undefined
+            : form === 0 || !decision
+              ? summary
+              : safeLine(
+                  describeModelDecision(decision, undefined, form === 2),
+                );
+      }
+    };
+    const fitsWithModel = (last: number) => {
+      for (const form of modelForms.filter((form) => form <= last)) {
+        modelForm(form);
+        if (fits()) return true;
+      }
+      return false;
+    };
     const retained =
       entries &&
       terminal &&
@@ -1309,7 +1356,10 @@ export function issueComments(
             "Consolidated result requires a legacy publication path",
           );
         bodies.set(entry.run, update.result!.body);
-        const selected = placement.selected ?? (fits() ? "inline" : "linked");
+        // Model text never forces a link: the result stays inline whenever
+        // it fits beside the brief model summary.
+        const selected =
+          placement.selected ?? (fitsWithModel(2) ? "inline" : "linked");
         placement.save(selected);
         if (selected === "linked") {
           bodies.delete(entry.run);
@@ -1318,22 +1368,10 @@ export function issueComments(
         }
       }
     }
-    if (entries && !fits()) {
-      // The durable run record keeps the full decision. In a crowded pass,
-      // keep the model explanation and the original inline result bodies.
-      delete state.holdDetails;
-      for (const facts of Object.values(state.phases))
-        if (facts.modelDecision) {
-          facts.modelSummary = safeLine(
-            describeModelDecision(facts.modelDecision),
-          );
-          delete facts.modelDecision;
-        }
-      if (!fits())
-        throw new RunCommentCapacityHold(
-          "The complete run comment exceeds 65,536 characters; recover capacity and retry the retained publication",
-        );
-    }
+    if (entries && !fitsWithModel(modelForms.length - 1))
+      throw new RunCommentCapacityHold(
+        "The complete run comment exceeds 65,536 characters; recover capacity and retry the retained publication",
+      );
     const kept = pass?.state.updated && body(pass.state.updated);
     const run = await upsert(
       tracker,
@@ -1483,20 +1521,18 @@ export function issueComments(
       try {
         await writeHolds(holds);
       } catch (error) {
-        // Reuse the standalone hold notice when the pass has room for its
-        // existing results and ordinary holds but cannot carry a model wait.
-        const modelWait = (hold: Hold) =>
-          hold.key === holdKeys.admission || hold.details !== undefined;
-        if (!(error instanceof RunCommentCapacityHold)) throw error;
-        const wait = holds.filter(modelWait);
-        if (!wait.length) throw error;
-        await writeHolds(holds.filter((hold) => !modelWait(hold)));
-        return reconcileHoldNotices(
-          tracker,
-          issue,
-          wait,
-          consolidates,
-          comments,
+        // An in-pass model wait stays in the run comment. When the pass has
+        // no room for its explanation, it carries the wait's own reason.
+        if (
+          !(error instanceof RunCommentCapacityHold) ||
+          !holds.some((hold) => hold.brief !== undefined)
+        )
+          throw error;
+        await writeHolds(
+          holds.map(({ key, reason, brief }) => ({
+            key,
+            reason: brief ?? reason,
+          })),
         );
       }
       await reconcileHoldNotices(

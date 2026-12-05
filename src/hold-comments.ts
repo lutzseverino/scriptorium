@@ -12,7 +12,14 @@ export const holdKeys = {
   parentReadiness: "parent-readiness",
 } as const;
 export type HoldKey = (typeof holdKeys)[keyof typeof holdKeys];
-export type Hold = { key: HoldKey; reason: string; details?: string[] };
+// A model wait's `brief` is its reason without the model explanation, which a
+// crowded run comment carries instead of the full reason.
+export type Hold = {
+  key: HoldKey;
+  reason: string;
+  details?: string[];
+  brief?: string;
+};
 
 // A hold comment's marker line, keyed by its reason, and the wording of its
 // next line while the reason holds and once it is resolved.

@@ -1637,109 +1637,138 @@ async function nearlyFullPass(space: number) {
   return publish(65_536 - size - space);
 }
 
-test("a model wait remains visible when earlier inline evidence nearly fills the pass", async () => {
-  const { fixture, bodies } = await nearlyFullPass(350);
-  const writer = consolidatedWriter(fixture);
-  const report = fixture.comments[0]!;
-  const reason =
-    "Primary codex/gpt-5.5@high (host default) · waits · codex already runs its cap of 1 agent · 1 declined candidate";
-  const holds = [
-    {
-      key: "model-admission" as const,
-      reason,
-      details: [
-        "Declined codex/gpt-alternate@high (host alternatives: codex already runs its cap of 1 agent)",
-      ],
-    },
-  ];
-  await writer.reconcileHolds(1, holds);
-  const notice = fixture.comments.find(
-    (comment) => comment.id !== report.id && comment.body.includes(reason),
-  );
-  assert.ok(notice, "the current model wait uses the reusable notice");
-  assert.ok(fixture.comments.every(({ body }) => [...body].length <= 65_536));
-  assert.ok(bodies.every((body) => fixture.comments[0]!.body.includes(body)));
-  const restarted = consolidatedWriter(fixture);
-  await restarted.reconcileHolds(1, holds);
-  assert.equal(fixture.comments.length, 2);
-  assert.match(notice.body, /Declined codex\/gpt-alternate@high/);
-  await restarted.reconcileHolds(1, []);
-  assert.equal(fixture.comments[0]!.id, report.id);
-  assert.match(notice.body, /Resolved/);
-  assert.ok(bodies.every((body) => fixture.comments[0]!.body.includes(body)));
-  assert.ok(
-    fixture.comments.every(
-      ({ body }) => !body.split("<details>")[0]!.includes(reason),
-    ),
-  );
-});
-
-test("a fallback launch and linked terminal result fit with earlier inline evidence", async () => {
-  const { fixture, bodies } = await nearlyFullPass(1_000);
-  const writer = consolidatedWriter(fixture);
-  const modelDecision: NonNullable<RunUpdate["facts"]["modelDecision"]> = {
-    stage: "review",
-    primary: {
-      provider: "codex",
-      model: "gpt-5.5",
-      effort: "high",
-      source: "host-default",
-    },
-    actual: {
-      provider: "claude-code",
-      model: "claude-opus-5-5",
-      effort: "medium",
-    },
-    reason: "provider-denied",
-    authorization: "host-alternatives",
-    primaryDenial: {
-      kind: "provider-capacity",
-      reason: "codex already runs its cap of 1 agent",
-    },
-    declined: [1, 2, 3].map((index) => ({
-      model: {
-        provider: "codex",
-        model: `gpt-candidate-${index}`,
-        effort: "high",
+for (const space of [350, 1_000])
+  test(`a model wait stays in a pass with ${space} characters left beside earlier inline evidence`, async () => {
+    const { fixture, bodies } = await nearlyFullPass(space);
+    const writer = consolidatedWriter(fixture);
+    const report = fixture.comments[0]!;
+    const brief = "codex already runs its cap of 1 agent";
+    const reason = `Primary codex/gpt-5.5@high (host default) · waits · ${brief} · 1 declined candidate`;
+    const holds = [
+      {
+        key: "model-admission" as const,
+        reason,
+        brief,
+        details: [
+          `Declined codex/gpt-alternate@high (host alternatives: ${brief})`,
+        ],
       },
+    ];
+    const visible = () => fixture.comments[0]!.body.split("<details>")[0]!;
+    await writer.reconcileHolds(1, holds);
+    assert.equal(fixture.comments.length, 1, "no separate in-pass notice");
+    assert.equal(fixture.comments[0]!.id, report.id);
+    assert.ok([...fixture.comments[0]!.body].length <= 65_536);
+    assert.ok(bodies.every((body) => fixture.comments[0]!.body.includes(body)));
+    assert.ok(visible().includes(space === 350 ? `- ${brief}` : `- ${reason}`));
+    const restarted = consolidatedWriter(fixture);
+    await restarted.reconcileHolds(1, holds);
+    assert.equal(fixture.comments.length, 1);
+    await restarted.reconcileHolds(1, []);
+    assert.equal(fixture.comments.length, 1);
+    assert.ok(!visible().includes(brief));
+    assert.ok(bodies.every((body) => fixture.comments[0]!.body.includes(body)));
+  });
+
+for (const space of [350, 650, 1_000])
+  test(`a fallback launch and terminal result keep their placement with ${space} characters left beside earlier inline evidence`, async () => {
+    const modelDecision: NonNullable<RunUpdate["facts"]["modelDecision"]> = {
+      stage: "review",
+      primary: {
+        provider: "codex",
+        model: "gpt-5.5",
+        effort: "high",
+        source: "host-default",
+      },
+      actual: {
+        provider: "claude-code",
+        model: "claude-opus-5-5",
+        effort: "medium",
+      },
+      reason: "provider-denied",
       authorization: "host-alternatives",
-      denial: {
+      primaryDenial: {
         kind: "provider-capacity",
         reason: "codex already runs its cap of 1 agent",
       },
-    })),
-  };
-  const explanation =
-    /Review model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives.*3 declined candidates/;
-  const review = {
-    ...modelDecision.actual,
-    attempt: 1,
-    round: 1,
-    modelDecision,
-  };
-  await writer.write(1, {
-    phase: "review",
-    facts: { ...review, state: "running" },
+      declined: [1, 2, 3].map((index) => ({
+        model: {
+          provider: "codex",
+          model: `gpt-candidate-${index}`,
+          effort: "high",
+        },
+        authorization: "host-alternatives",
+        denial: {
+          kind: "provider-capacity",
+          reason: "codex already runs its cap of 1 agent",
+        },
+      })),
+    };
+    // The same launch and result without a model decision is the control.
+    async function deliver(decision?: typeof modelDecision) {
+      const { fixture, bodies } = await nearlyFullPass(space);
+      const review = {
+        ...modelDecision.actual,
+        attempt: 1,
+        round: 1,
+        ...(decision && { modelDecision: decision }),
+      };
+      await consolidatedWriter(fixture).write(1, {
+        phase: "review",
+        facts: { ...review, state: "running" },
+      });
+      const launch = fixture.comments[0]!.body;
+      const placements: string[] = [];
+      const published = await consolidatedWriter(fixture)
+        .write(1, {
+          phase: "review",
+          facts: { ...review, state: "done" },
+          result: {
+            body: `Reviewed\n\n${"c".repeat(300)}`,
+            terminal: { run: "review", outcome: "done" },
+          },
+          placement: {
+            save: (placement) => placements.push(placement),
+            legacy: async () => "https://platform.test/c/review",
+          },
+        })
+        .then(
+          () => true,
+          (error) => {
+            assert.ok(error instanceof CommentPublicationHold);
+            return false;
+          },
+        );
+      const report = fixture.comments[0]!.body;
+      return { bodies, launch, report, placements, published };
+    }
+    const control = await deliver();
+    const reported = await deliver(modelDecision);
+    assert.equal(reported.published, control.published);
+    assert.deepEqual(reported.placements, control.placements);
+    for (const body of [reported.launch, reported.report]) {
+      assert.ok([...body].length <= 65_536);
+      assert.ok(reported.bodies.every((evidence) => body.includes(evidence)));
+    }
+    const brief =
+      /\*\*Review model:\*\* Primary codex\/gpt-5\.5@high · runs claude-code\/claude-opus-5-5@medium · host alternatives\n/;
+    const summary =
+      /\*\*Review model:\*\* Primary codex\/gpt-5\.5@high \(host default\) · runs claude-code\/claude-opus-5-5@medium · host alternatives · .* · 3 declined candidates\n/;
+    // With no room even for the brief summary, the launch publishes as its
+    // control does; its footer still names the model that runs.
+    if (space === 350)
+      assert.match(reported.launch, /`claude-code\/claude-opus-5-5@medium`/);
+    else assert.match(reported.launch, summary);
+    if (!reported.published) return;
+    assert.ok(
+      reported.report.includes(
+        reported.placements[0] === "inline"
+          ? "c".repeat(300)
+          : "https://platform.test/c/review",
+      ),
+    );
+    if (space === 1_000) assert.match(reported.report, brief);
   });
-  assert.match(fixture.comments[0]!.body, explanation);
-  await consolidatedWriter(fixture).write(1, {
-    phase: "review",
-    facts: { ...review, state: "done" },
-    result: {
-      body: `Reviewed\n\n${"c".repeat(300)}`,
-      terminal: { run: "review", outcome: "done" },
-    },
-    placement: {
-      save: (placement) => assert.equal(placement, "linked"),
-      legacy: async () => "https://platform.test/c/review",
-    },
-  });
-  const report = fixture.comments[0]!.body;
-  assert.ok([...report].length <= 65_536);
-  assert.ok(bodies.every((body) => report.includes(body)));
-  assert.match(report, explanation);
-  assert.match(report, /https:\/\/platform\.test\/c\/review/);
-});
 
 for (const excess of [0, 1]) {
   test(`result at the complete comment capacity plus ${excess} character(s) uses the expected placement`, async () => {

@@ -11530,6 +11530,57 @@ for (const consolidated of [false, true])
     );
   });
 
+for (const consolidated of [false, true])
+  test(`a ${consolidated ? "consolidated" : "legacy"} failure report restores the model decision after its launch report fails`, async (t) => {
+    let launchFailed = false;
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, labels: ["state:triage"] }],
+      },
+      remotes: { "acme/widgets": remote(t, kindsFiles) },
+      configuration: {
+        actionRequestJournalConsumed: consolidated,
+        models: {
+          effort: "high",
+          default: "gpt-5.5",
+          retry: "gpt-5.5",
+          alternatives: { triage: ["claude-opus-5-5@medium"] },
+        },
+      },
+      usage: { codex: 92 },
+      wrapConnection(connection) {
+        return {
+          ...connection,
+          issueTracker: {
+            ...connection.issueTracker,
+            async createComment(issue, body) {
+              if (!launchFailed && body.startsWith("### 🔄 Triaging")) {
+                launchFailed = true;
+                throw new Error("launch report unavailable");
+              }
+              return connection.issueTracker.createComment(issue, body);
+            },
+          },
+        };
+      },
+    });
+    const issue = run.github.find("acme/widgets", 4);
+    await run.tick();
+    assert.ok(launchFailed);
+    assert.deepEqual(runComments(issue), []);
+    assert.equal(run.launched.length, 1);
+    assert.equal(invocation(run.launched[0]!.options.prompt), "/triage #4");
+    run.launched[0]!.finish(undefined, undefined, null);
+    await run.drain();
+    await run.restart().tick();
+    assert.ok(issue.labels.includes("factory:failed"));
+    assert.match(runComment(issue), /^### ❌ Failed/);
+    assert.match(
+      runComment(issue),
+      /Triage model:.*gpt-5\.5@high.*runs claude-code\/claude-opus-5-5@medium.*host alternatives/,
+    );
+  });
+
 test("shared implement capacity explains a wait without candidate denials", async (t) => {
   const run = host(t, {
     repositories: {

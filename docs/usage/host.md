@@ -545,7 +545,11 @@ The run record's `modelDecision` and the run comment describe the primary,
 its source, the model that ran, the authority for the choice, and provider or
 diversity reasons where applicable. The host status file records the same
 decision data for waits. An exhausted chain also appears in the active pass's
-hold details or the legacy hold notice.
+hold details or the legacy hold notice. When a consolidated run comment nears
+its size limit, it keeps its earlier results and their placement, and shortens
+the model explanation instead: first to a one-line summary, then to the
+primary, the model that ran and its authority, and finally to the plain wait
+reason or nothing. The run record still holds the full decision.
 
 ### Repository model policy
 
