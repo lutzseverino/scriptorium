@@ -1007,6 +1007,17 @@ export function createHost(
         ...(pass.gated !== undefined && { gated: pass.gated }),
         claims: [],
       };
+      // Implement-only repositories still continue owned PRs, but their PRs
+      // are absent from the review inventory used by admission.
+      if (!reviews && labels.skip !== undefined) {
+        try {
+          repository.skippedPullRequests =
+            await platform.readSkippedPullRequests();
+        } catch (error) {
+          repository.skippedPullRequests = null;
+          report(`${name} skipped pull request read failed: ${error}`);
+        }
+      }
       for (const run of runs.filter(
         (run) => run.repository === name && run.exited,
       )) {

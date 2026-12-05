@@ -591,6 +591,17 @@ export function repositoryPlatform(
       );
     },
 
+    // The open PRs carrying the configured skip label.
+    async readSkippedPullRequests(): Promise<number[]> {
+      if (labels.skip === undefined) return [];
+      return readLabelled(
+        "FactorySkippedPullRequests",
+        "pullRequests",
+        labels.skip,
+        "Skipped pull requests",
+      );
+    },
+
     // The open issues and PRs carrying the factory hold label. Issues and
     // PRs share one number space.
     async readHold(): Promise<number[]> {

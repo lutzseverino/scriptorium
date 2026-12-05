@@ -200,6 +200,9 @@ export type Repository = {
   issues: Issue[];
   claims: Claim[];
   ownedPullRequests?: number[];
+  // Open PRs carrying skip when PRs are absent from issues. Null means the
+  // label read failed.
+  skippedPullRequests?: number[] | null;
   // Open labelled PR numbers; null means the configured hold read failed.
   releaseHold?: number[] | null;
   // Open issue and PR numbers carrying `labels.hold`; null means the
@@ -1135,16 +1138,17 @@ function continuationExclusions(
   // The target PR can opt out independently of the issue that owns the claim.
   // The source issue still supplies the continuation's other label roles.
   const skip = labels.skip;
+  const otherTarget = targetNumber !== issue.number ? targetNumber : undefined;
   const issueLabels =
     skip !== undefined &&
-    targetNumber !== undefined &&
-    targetNumber !== issue.number &&
-    repository.issues.some(
-      (item) =>
-        item.number === targetNumber &&
-        item.pullRequest &&
-        item.labels.includes(skip),
-    )
+    otherTarget !== undefined &&
+    (repository.skippedPullRequests?.includes(otherTarget) ??
+      repository.issues.some(
+        (item) =>
+          item.number === otherTarget &&
+          item.pullRequest &&
+          item.labels.includes(skip),
+      ))
       ? [...issue.labels, skip]
       : issue.labels;
   const pause =
@@ -1235,6 +1239,8 @@ function continuationExclusions(
         return skipped(next, "a factory run for it is still on the host");
     }
   }
+  if (otherTarget !== undefined && repository.skippedPullRequests === null)
+    return skipped(next, "the target PR's skip label could not be read");
   return null;
 }
 
