@@ -348,16 +348,34 @@ export async function preparedReplacementNotice(
           comments,
           bodyEditTime: issue.bodyEditTime,
           latestDeletion,
-          labelChanges,
+          // Canon can remove a superseded grant while writing this notice.
+          labelChanges: labelChanges.filter(
+            (change) =>
+              !(
+                change.label === configuration.labels.ready &&
+                change.action === "removed" &&
+                sameLogin(
+                  change.actor?.login,
+                  configuration.contractResult.author,
+                )
+              ),
+          ),
         },
         configuration.labels,
         posted.comment,
         source.id,
         evaluatedAt,
+        { includeEvaluationSecond: true },
       )
     )
       return null;
   }
+  // Both protocol checks rely on the same discussion used to find the notice.
+  if (
+    "editedEvidence" in prior &&
+    !same(comments, await connection.issueTracker.comments(number))
+  )
+    return null;
   return notice;
 }
 
@@ -842,10 +860,16 @@ function legacyNoticeCurrent(
   notice: Comment,
   sourceId: string | undefined,
   at: number,
+  { includeEvaluationSecond = false } = {},
 ): boolean {
   if (facts.bodyEditTime === undefined || facts.latestDeletion === undefined)
     return false;
-  const newer = (time: string | null) => time !== null && Date.parse(time) > at;
+  const newer = (time: string | null) => {
+    if (time === null) return false;
+    const changedAt = Date.parse(time);
+    // Platform timestamps in the same second cannot prove event order.
+    return changedAt > at || (includeEvaluationSecond && changedAt === at);
+  };
   const factoryLabels = new Set(
     configured(labels, (role) => !role.readiness).map((label) =>
       label.toLowerCase(),

@@ -174,6 +174,7 @@ export async function publishContract(
               editedEvidence: (selected) =>
                 preparedEvidenceEdit(
                   connection,
+                  number,
                   state,
                   commentsBeforePublication,
                   selected,
@@ -957,6 +958,7 @@ function hasSection(markdown: string, name: string): boolean {
 // Identify the edited evidence without adopting it into the checkpoint.
 async function preparedEvidenceEdit(
   connection: ConnectionWithLinkAdditions,
+  number: number,
   state: Publication,
   comments: Comment[],
   selected: Comment,
@@ -974,9 +976,11 @@ async function preparedEvidenceEdit(
       (c) => c.id === saved.id && c.nodeId === saved.nodeId && byAuthor(c),
     );
   } else if (state.evidenceIntent) {
-    const { after, body } = state.evidenceIntent;
+    const { after, body, deletion } = state.evidenceIntent;
     const candidates = comments.filter((c) => c.id > after && byAuthor(c));
     if (!candidates.some((c) => c.id !== selected.id)) return null;
+    if (deletion !== (await commentDeletionIdentity(connection, number)))
+      return null;
     const originals = await originalCommentBodies(connection, candidates);
     const matches = candidates.filter((c) => originals.get(c.nodeId!) === body);
     if (matches.length === 1) evidence = matches[0];
