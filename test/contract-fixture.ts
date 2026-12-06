@@ -405,9 +405,16 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
         return structuredClone([...comments, ...(f ? [f] : [])]);
       },
       async labels() {
-        return [
-          ...new Set([...issue.labels, ...changes.map((c) => c.label)]),
-        ].map((name) => ({ name, color: "000000", description: "" }));
+        const labels = new Map(
+          ((await fallback.issueTracker.labels?.()) ?? []).map((label) => [
+            label.name,
+            label,
+          ]),
+        );
+        for (const name of [...issue.labels, ...changes.map((c) => c.label)])
+          if (!labels.has(name))
+            labels.set(name, { name, color: "000000", description: "" });
+        return [...labels.values()];
       },
       async labelChanges() {
         return structuredClone(changes);

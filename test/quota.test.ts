@@ -245,7 +245,19 @@ test("host pass counts each page and records only response quota facts", async (
             },
           },
         );
-      case "/unreachable":
+      case "/repos/acme/widgets/contents/.github/issue-contracts.json":
+        return Response.json(
+          { message: "synthetic-body-secret" },
+          { status: 404 },
+        );
+      case "/repos/acme/widgets/labels":
+        return Response.json(
+          { name: "synthetic-body-secret" },
+          { status: 201 },
+        );
+      case "/repos/acme/widgets/issues/4/comments":
+        return Response.json([]);
+      case "/repos/acme/widgets/issues/4/labels/synthetic-path-secret":
         throw new Error("synthetic-transport-secret");
       default:
         return request.searchParams.has("page")
@@ -271,9 +283,25 @@ test("host pass counts each page and records only response quota facts", async (
         access.requestPages({ path: "/repos/acme/widgets/issues" }),
         { reason: "unavailable", status: 500 },
       );
-      await assert.rejects(access.request({ path: "/unreachable" }), {
-        reason: "unavailable",
+      await assert.rejects(
+        access.request({
+          method: "DELETE",
+          path: "/repos/acme/widgets/issues/4/labels/synthetic-path-secret?token=synthetic-query-secret",
+        }),
+        { reason: "unavailable" },
+      );
+      await assert.rejects(
+        access.request({
+          path: "/repos/acme/widgets/contents/.github/issue-contracts.json?ref=synthetic-query-secret",
+        }),
+        { reason: "notFound" },
+      );
+      await access.request({
+        method: "POST",
+        path: "/repos/acme/widgets/labels",
+        body: { name: "synthetic-body-secret" },
       });
+      await access.request({ path: "/repos/acme/widgets/issues/4/comments" });
       return access.request({
         path: "/graphql",
         method: "POST",
@@ -290,7 +318,7 @@ test("host pass counts each page and records only response quota facts", async (
   );
   assert.deepEqual(observed, baseline);
   assert.deepEqual(requests, expectedRequests);
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 7);
   await observation.pass("poll", [repository], async () => {});
   const entries = logs.map((line) =>
     JSON.parse(line.slice("GitHub quota ".length)),
@@ -305,12 +333,24 @@ test("host pass counts each page and records only response quota facts", async (
       incomplete,
     ]),
     [
-      [4, 3, true],
+      [7, 6, true],
       [0, 0, false],
     ],
   );
   const exchanges = entries.filter((entry) => entry.event === "exchange");
-  assert.equal(exchanges.length, 4);
+  assert.equal(exchanges.length, 7);
+  assert.deepEqual(
+    exchanges.map(({ endpoint }) => endpoint),
+    [
+      "GET /repos/:owner/:repo/issues",
+      "GET /repos/:owner/:repo/issues",
+      "DELETE /repos/:owner/:repo/issues/:number/labels/:label",
+      "GET /repos/:owner/:repo/contents/.github/issue-contracts.json",
+      "POST /repos/:owner/:repo/labels",
+      "GET /repos/:owner/:repo/issues/:number/comments",
+      "POST /graphql",
+    ],
+  );
   assert.ok(
     exchanges.every(
       (entry) =>
@@ -356,11 +396,35 @@ test("host pass counts each page and records only response quota facts", async (
         "unavailable",
         "unavailable",
       ],
+      [
+        404,
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+      ],
+      [
+        201,
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+      ],
+      [
+        200,
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+        "unavailable",
+      ],
       [200, "graphql", 42, "unavailable", "unavailable", 0],
     ],
   );
   assert.doesNotMatch(
     logs.join("\n"),
-    /synthetic-(auth|body|transport)-secret/,
+    /synthetic-(auth|body|transport|path|query)-secret/,
   );
 });

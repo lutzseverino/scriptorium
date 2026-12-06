@@ -455,6 +455,25 @@ test("prepared publication remains immutable alongside report progress, and a cu
   assert.equal(s.fixture.writes.includes("body"), false);
 });
 
+test("a cached pass mode does not hide a mode change before the body write", async () => {
+  const s = setup();
+  const platform = s.platform();
+  const original = s.fixture.issue.body;
+  await platform.readIssues(s.clock.now, new Set([4]));
+  const addLabels = s.connection.issueTracker.addLabels;
+  s.connection.issueTracker.addLabels = async (...args) => {
+    await addLabels(...args);
+    s.fixture.controls.mode = "prepared";
+  };
+  await assert.rejects(
+    platform.postResult(4, post(), s.resume()),
+    /Contract mode changed before body write/,
+  );
+  assert.equal(s.fixture.issue.body, original);
+  assert.equal(s.fixture.issue.labels.includes("state:ready"), false);
+  assert.ok(!s.fixture.writes.includes("body"));
+});
+
 test("stop and failed results never replace body contracts", async () => {
   const s = setup(),
     body = s.fixture.issue.body;

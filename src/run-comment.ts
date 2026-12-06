@@ -642,7 +642,12 @@ export type StopProjection = {
   action?: Action;
 };
 
-type ProjectStop = (resume: InputResume | undefined) => Promise<StopProjection>;
+type ProjectStop = (
+  resume: InputResume | undefined,
+  observed?: true,
+) => Promise<StopProjection>;
+
+export type CommentObservation = { comments: Comment[]; evidence: Set<string> };
 
 export type ResultPlacement = "inline" | "linked";
 
@@ -921,7 +926,11 @@ export function isFactoryComment(comment: Comment): boolean {
 export function issueComments(
   tracker: IssueTracker,
   configuration: PlatformConventions,
-  evidenceIds?: (issue: number, comments: Comment[]) => Promise<Set<string>>,
+  evidenceIds?: (
+    issue: number,
+    comments: Comment[],
+    fresh?: true,
+  ) => Promise<Set<string>>,
   now: () => Date = () => new Date(),
   repositoryOwner?: () => Promise<string | undefined>,
   publication?: CommentPublication,
@@ -955,10 +964,7 @@ export function issueComments(
   }
   // Quota pauses can write the current run notice without another platform
   // read. These facts came from this writer's last successful observation.
-  const remembered = new Map<
-    number,
-    { comments: Comment[]; evidence: Set<string> }
-  >();
+  const remembered = new Map<number, CommentObservation>();
   // Implement and merge always show, review once it is on, and triage once
   // it ran in the pass. Outside a phase, the facts are the written phase's.
   function render(
@@ -1039,7 +1045,7 @@ export function issueComments(
     const evidence =
       cached?.evidence ??
       (evidenceIds
-        ? await evidenceIds(issue, comments)
+        ? await evidenceIds(issue, comments, true)
         : contractEvidenceIds(comments, configuration.contractResult));
     const latest = latestPass(
       comments.filter((comment) => !evidence.has(String(comment.id))),
@@ -1451,20 +1457,32 @@ export function issueComments(
     recordRequest();
   }
 
-  return {
+  const writer = {
     consolidates,
     write,
     async reconcileHolds(
       issue: number,
       holds: Hold[],
       projectStop?: ProjectStop,
+      observation?: CommentObservation,
+      fresh?: true,
     ): Promise<void> {
+      const observed = observation && true;
       if (!consolidates && !projectStop)
-        return reconcileHoldNotices(tracker, issue, holds);
-      const comments = await tracker.comments(issue);
-      const evidence = evidenceIds
-        ? await evidenceIds(issue, comments)
-        : contractEvidenceIds(comments, configuration.contractResult);
+        return reconcileHoldNotices(
+          tracker,
+          issue,
+          holds,
+          false,
+          observation?.comments,
+          observed,
+        );
+      const comments = observation?.comments ?? (await tracker.comments(issue));
+      const evidence =
+        observation?.evidence ??
+        (evidenceIds
+          ? await evidenceIds(issue, comments, fresh)
+          : contractEvidenceIds(comments, configuration.contractResult));
       const pass = latestPass(
         comments.filter((comment) => !evidence.has(String(comment.id))),
       );
@@ -1475,6 +1493,7 @@ export function issueComments(
           holds,
           consolidates,
           comments,
+          observed,
         );
       const phase =
         pass.state.phase ??
@@ -1484,24 +1503,36 @@ export function issueComments(
       const projected =
         projectStop &&
         pass.state.resume &&
-        (await projectStop(pass.state.resume));
+        (await projectStop(pass.state.resume, observed));
       const changed =
         projected &&
         (projected.facts.state !== facts.state ||
           projected.facts.waits !== facts.waits ||
           (!projected.facts.waits && projected.facts.reason !== facts.reason));
-      const writeHolds = async (projectedHolds: Hold[]) => {
+      const needsWrite = (projectedHolds: Hold[]) => {
         const reasons = projectedHolds.map((hold) => hold.reason);
         const details = projectedHolds.flatMap((hold) => hold.details ?? []);
-        if (
-          !changed &&
-          (!consolidates ||
-            (JSON.stringify(reasons) ===
-              JSON.stringify(pass.state.holds ?? []) &&
-              JSON.stringify(details) ===
+        return (
+          changed ||
+          (consolidates &&
+            (JSON.stringify(reasons) !==
+              JSON.stringify(pass.state.holds ?? []) ||
+              JSON.stringify(details) !==
                 JSON.stringify(pass.state.holdDetails ?? [])))
-        )
-          return;
+        );
+      };
+      // Inventory is sufficient to detect a no-op. Confirm the comment's
+      // current role and the stop before editing a report.
+      if (needsWrite(holds) && !fresh && (observation || evidenceIds))
+        return writer.reconcileHolds(
+          issue,
+          holds,
+          projectStop,
+          undefined,
+          true,
+        );
+      const writeHolds = async (projectedHolds: Hold[]) => {
+        if (!needsWrite(projectedHolds)) return;
         remembered.set(issue, { comments, evidence });
         await write(
           issue,
@@ -1541,6 +1572,7 @@ export function issueComments(
         consolidates ? [] : holds,
         consolidates,
         comments,
+        observed,
       );
     },
 
@@ -1553,4 +1585,5 @@ export function issueComments(
       );
     },
   };
+  return writer;
 }

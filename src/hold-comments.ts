@@ -68,6 +68,7 @@ export async function reconcileHolds(
   holds: Hold[],
   compact = false,
   comments?: Comment[],
+  confirm?: true,
 ): Promise<void> {
   const observed = comments ?? (await tracker.comments(issue));
   const preClaim = "pre-claim";
@@ -86,27 +87,23 @@ export async function reconcileHolds(
         ]
       : holds.map((hold) => [hold.key, hold]),
   );
+  const updates: { comment?: Comment; body: string }[] = [];
   for (const comment of observed) {
     if (comment.author?.bot !== true || !isHoldComment(comment.body)) continue;
     const match = markerLine.exec(comment.body);
     if (!match || match[1] === publication) continue;
     const key = match[1];
     const hold = pending.get(key);
-    await upsert(
-      tracker,
-      issue,
-      comment,
-      holdComment(key, hold?.reason, hold?.details),
-    );
+    const body = holdComment(key, hold?.reason, hold?.details);
+    if (comment.body !== body) updates.push({ comment, body });
     pending.delete(key);
   }
   for (const [key, hold] of pending)
-    await upsert(
-      tracker,
-      issue,
-      undefined,
-      holdComment(key, hold.reason, hold.details),
-    );
+    updates.push({ body: holdComment(key, hold.reason, hold.details) });
+  if (confirm && updates.length)
+    return reconcileHolds(tracker, issue, holds, compact);
+  for (const { comment, body } of updates)
+    await upsert(tracker, issue, comment, body);
 }
 
 // A marker-keyed comment's write: the comment its marker found, edited only
