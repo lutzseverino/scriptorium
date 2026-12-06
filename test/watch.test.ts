@@ -994,6 +994,74 @@ test("status and status --json print the same bytes with or without the view's a
   }
 });
 
+test("an 80 by 24 terminal keeps provider holds and recent activity with eight waits across two repositories", async (t) => {
+  const setup = await world(t, {
+    ...busy,
+    ownerWaits: Object.fromEntries(
+      [widgets, gadgets].map((repository, group) => [
+        repository,
+        {
+          label: "state:owner",
+          issues: Array.from({ length: 4 }, (_, index) => {
+            const number = 20 + group * 4 + index;
+            return {
+              number,
+              title: `Decide question ${number}`,
+              url: `https://github.com/${repository}/issues/${number}`,
+            };
+          }),
+        },
+      ]),
+    ),
+  });
+  const text = await screen(setup, 80, 24);
+  assert.ok(text.split("\n").length <= 24, text);
+  assertFits(text, 80);
+  const providers = text.slice(
+    text.indexOf("PROVIDERS"),
+    text.indexOf("RECENT ACTIVITY"),
+  );
+  assert.match(providers, /codex +● 1\/1 full .*93% used/);
+  assert.match(providers, /owner hold.*13:20Z.*93%/);
+  assert.match(providers, /usage hold.*93%.*until 17:00Z/);
+  const activity = text.slice(
+    text.indexOf("RECENT ACTIVITY"),
+    text.indexOf("PROBLEMS"),
+  );
+  assert.match(
+    activity,
+    /acme\/widgets +#4 implement 13:48Z +#3 review 14:18Z +#3 review 14:19Z/,
+  );
+  assert.match(activity, /^RECENT ACTIVITY +claimed +published +settled/m);
+  assert.match(activity, /acme\/gadgets +none +none +none/);
+  assert.doesNotMatch(text, /more lines?/);
+  assert.match(text, /^PROBLEMS {2}11 /m);
+  for (const [repository, first] of [
+    [widgets, 20],
+    [gadgets, 24],
+  ] as const) {
+    for (let issue = first; issue < first + 4; issue++)
+      assert.ok(
+        text.includes(`https://github.com/${repository}/issues/${issue}`),
+        text,
+      );
+  }
+  const { output } = await run(setup, {
+    isTTY: true,
+    rows: 24,
+    columns: 80,
+    refreshes: 1,
+    env: { NO_COLOR: "1" },
+  });
+  assert.equal(
+    output[0],
+    text
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .join("\n"),
+  );
+});
+
 test("an 80 by 24 terminal keeps every section and every owner wait of a repository with eight", async (t) => {
   const waits = Array.from({ length: 8 }, (_, index) => ({
     number: 20 + index,
@@ -1014,14 +1082,17 @@ test("an 80 by 24 terminal keeps every section and every owner wait of a reposit
   );
   assert.match(text, /acme\/widgets +■■ 2 ready now · oldest #12/);
   assert.match(text, /codex +● 1\/1 full .* 93% used/);
-  assert.match(text, /claimed #4 implement 42m ago/);
   assert.match(sectionOf(text, "PROBLEMS")[0]!, /^PROBLEMS {2}11 /);
+  for (const { url } of waits) assert.ok(text.includes(url), text);
+  assert.doesNotMatch(text, /\/labels\/state%3Aowner/);
   assert.match(
     text,
-    /\? acme\/widgets#20 #21 #22 #23 #24 #25 #26 #27 wait on the owner\n +https:\/\/github.com\/acme\/widgets\/labels\/state%3Aowner\n/,
+    /acme\/widgets +#4 implement 13:48Z +#3 review 14:18Z +#3 review 14:19Z/,
   );
-  assert.match(text, /✕ acme\/gadgets pass failing .*\n +acme\/gadgets#10/);
+  assert.match(text, /✕ acme\/gadgets pass failing/);
+  assert.match(text, /acme\/gadgets#10 launch failed/);
   assert.match(text, /\? codex waits on the owner's resume/);
+  assert.match(text, /owner hold since 13:20Z/);
   // A terminal with room lists each wait with its title and link.
   const roomy = await screen(setup, 80, 60);
   for (const { number, title, url } of waits)

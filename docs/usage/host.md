@@ -2941,13 +2941,15 @@ beside its repository without its time bar, the implement cap moves into the
 ready queue's title line, a full provider says `full` instead of a line of its
 own and leaves the threshold numbers to its bar's marks, a repository's recent
 activity runs together without clock times, still naming each issue and run
-kind, and an owner wait keeps its title beside the issue. Next, a repository
-with several owner waits lists their issue numbers on one line with one link to
-its owner label. If that is still too tall, every section keeps its title,
+kind, and an owner wait keeps its title beside the issue. When more rows are
+needed and the width allows, provider holds share a line, each repository's
+activity fits on one row with clock times, and owner waits appear in a column
+of individual issue URLs beside the other problems. If the frame is still too
+tall, every section keeps its title,
 Problems keeps every line it can, the other sections share the remaining rows,
-and a cut section ends by saying how many lines a taller terminal would show. Recorded text, such as issue titles and pass
-failures, shows its control characters as visible symbols, so it cannot
-change the terminal.
+and a cut section ends by saying how many lines a taller terminal would show.
+Recorded text, such as issue titles and pass failures, shows its control
+characters as visible symbols, so it cannot change the terminal.
 
 A missing, unreadable or legacy status file shows the affected facts as
 unavailable with the reader's problem, never as an idle factory, and the view

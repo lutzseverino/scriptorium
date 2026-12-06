@@ -206,8 +206,8 @@ export type FrameOptions = {
   pollSeconds: number;
 };
 
-// Options as each section reads them: compact sections trade detail lines
-// for height, and tight ones also group a repository's owner waits.
+// Tight sections arrange provider holds, recent activity and owner waits
+// side by side where the width allows.
 type Layout = FrameOptions & { compact: boolean; tight: boolean };
 
 type RepositoryRows = { repository: string; rows: Line[] }[];
@@ -506,7 +506,7 @@ function providerLines(
   provider: BudgetProvider,
   nameWidth: number,
   slotWidth: number,
-  { now, compact }: Layout,
+  { now, width, compact, tight }: Layout,
 ): Line[] {
   const { cap, running } = provider;
   const full = running !== null && running >= cap;
@@ -588,23 +588,47 @@ function providerLines(
       span(" ".repeat(nameWidth + 4)),
       span(`thresholds ${thresholds.join(" · ")}`, "dim"),
     ]);
-  if (provider.ownerHold)
-    detail(
-      "✕",
-      "red",
-      `owner hold since ${clock(provider.ownerHold.since, now)}${provider.ownerHold.used === null ? "" : ` at ${provider.ownerHold.used}%`}`,
-      "needs an owner resume",
-    );
-  if (provider.usageHold)
-    detail(
-      "■",
-      "yellow",
-      `usage hold at ${Math.round(provider.usageHold.used)}% since ${clock(provider.usageHold.since, now)}`,
-      `holds new claims until ${clock(provider.usageHold.until, now)}`,
-    );
-  else if (
-    provider.reason === "pause-threshold" ||
-    provider.reason === "drain-threshold"
+  const { ownerHold, usageHold } = provider;
+  const ownerSince = ownerHold
+    ? `${clock(ownerHold.since, now)}${ownerHold.used === null ? "" : ` at ${ownerHold.used}%`}`
+    : "";
+  const usagePercent = usageHold ? `${Math.round(usageHold.used)}%` : "";
+  const usageStarted = usageHold ? clock(usageHold.since, now) : "";
+  const usageUntil = usageHold ? clock(usageHold.until, now) : "";
+  const pairedHolds =
+    tight && ownerHold && usageHold
+      ? [
+          span("    "),
+          span(`✕ owner hold ${ownerSince} (resume)`, "red"),
+          span(" · ", "dim"),
+          span(
+            `■ usage hold ${usagePercent} ${usageStarted} until ${usageUntil}`,
+            "yellow",
+          ),
+        ]
+      : null;
+  if (pairedHolds && lineCells(pairedHolds) <= width) {
+    lines.push(pairedHolds);
+  } else {
+    if (ownerHold)
+      detail(
+        "✕",
+        "red",
+        `owner hold since ${ownerSince}`,
+        "needs an owner resume",
+      );
+    if (usageHold)
+      detail(
+        "■",
+        "yellow",
+        `usage hold at ${usagePercent} since ${usageStarted}`,
+        `holds new claims until ${usageUntil}`,
+      );
+  }
+  if (
+    !usageHold &&
+    (provider.reason === "pause-threshold" ||
+      provider.reason === "drain-threshold")
   )
     detail(
       "■",
@@ -635,7 +659,7 @@ function providerLines(
 
 function activity(observed: Observed, options: Layout): Line[] {
   const { budget, view } = observed;
-  const { now, width, compact } = options;
+  const { now, width, compact, tight } = options;
   // A compact frame runs a repository's three marks together, without
   // their clock times, onto as few lines as the width allows.
   const names = view.repositories.map(({ repository }) => repository);
@@ -681,7 +705,7 @@ function activity(observed: Observed, options: Layout): Line[] {
             span(clock(fact.value.at, now)),
             span(` · ${since(fact.value.at, now)} ago`, "dim"),
           ];
-  const lines = view.repositories.map(({ repository, lastClaim }) => {
+  const entries = view.repositories.map(({ repository, lastClaim }) => {
     const pass = budget.health.repositories.find(
       (entry) => entry.repository === repository,
     )?.pass;
@@ -709,17 +733,86 @@ function activity(observed: Observed, options: Layout): Line[] {
           : health,
       ],
     ];
-    return {
-      repository,
-      rows: compact
-        ? flowed(marks.map(([verb, fact]) => short(verb, fact)))
-        : marks.map(([verb, fact]) => mark(verb, fact)),
-    };
+    return { repository, marks };
   });
+  if (tight && entries.length) {
+    const title = "RECENT ACTIVITY";
+    const fields = entries[0]!.marks.map(([verb]) => verb);
+    const rows = entries.map(({ repository, marks }) => [
+      span(`  ${repository}`, "bold"),
+      ...marks.map(([, fact]) =>
+        fact.state === "unavailable"
+          ? span("unavailable", "yellow")
+          : fact.value === null
+            ? span("none", "dim")
+            : span(
+                `#${fact.value.issue} ${fact.value.runKind} ${clock(fact.value.at, now)}`,
+              ),
+      ),
+    ]);
+    const columns = [
+      Math.max(cells(title), nameWidth(names) + 2),
+      ...fields.map((field, index) =>
+        Math.max(
+          cells(field),
+          ...rows.map((row) => cells(row[index + 1]!.text)),
+        ),
+      ),
+    ];
+    if (columns.reduce((total, column) => total + column, 6) <= width) {
+      const aligned = (row: Span[]): Line =>
+        row.flatMap((part, index) =>
+          index === row.length - 1
+            ? [part]
+            : [part, span(" ".repeat(columns[index]! - cells(part.text) + 2))],
+        );
+      const head = aligned([
+        span(title, "bold"),
+        ...fields.map((field) => span(field, "dim")),
+      ]);
+      return [head, ...rows.map(aligned)];
+    }
+  }
   return [
     section("RECENT ACTIVITY", "", width),
-    ...byRepository(lines, width, nameWidth(names)),
+    ...byRepository(
+      entries.map(({ repository, marks }) => ({
+        repository,
+        rows: compact
+          ? flowed(marks.map(([verb, fact]) => short(verb, fact)))
+          : marks.map(([verb, fact]) => mark(verb, fact)),
+      })),
+      width,
+      nameWidth(names),
+    ),
   ];
+}
+
+// Let the other problems wrap beside a column of complete issue links.
+function wrapProblem(line: Line, width: number): Line[] {
+  const rows: Line[] = [];
+  let current: Line = [];
+  let space: Span[] = [];
+  for (const { text, styles } of line) {
+    for (const part of text.match(/\s+|\S+/g) ?? []) {
+      const piece = { text: part, styles };
+      if (/^\s/u.test(part)) {
+        space.push(piece);
+        continue;
+      }
+      if (
+        current.length &&
+        lineCells(current) + lineCells(space) + cells(part) > width
+      ) {
+        rows.push(current);
+        current = [span("  ")];
+        space = [];
+      }
+      current.push(...space, piece);
+      space = [];
+    }
+  }
+  return [...rows, current];
 }
 
 function problems(observed: Observed, options: Layout): Line[] {
@@ -776,29 +869,23 @@ function problems(observed: Observed, options: Layout): Line[] {
       span(` ${run.runKind} overdue by ${since(run.limitAt, now)}`, "red"),
       span(` · limit ${clock(run.limitAt, now)} · ${run.phase}`, "dim"),
     );
+  const links = tight
+    ? budget.health.repositories.flatMap(({ repository, ownerWaits }) =>
+        (ownerWaits?.issues ?? []).map(({ number, url }) => [
+          ...(url.endsWith(`/${repository}/issues/${number}`) ||
+          url.endsWith(`/${repository}/pull/${number}`)
+            ? []
+            : [span(`${repository}#${number} `, "bold")]),
+          span(url, "cyan"),
+        ]),
+      )
+    : [];
+  const problemWidth = width - Math.max(0, ...links.map(lineCells)) - 2;
+  const sideBySide = links.length > 1 && problemWidth >= 24;
   for (const { repository, ownerWaits } of budget.health.repositories) {
     const issues = ownerWaits?.issues ?? [];
-    // A tight frame lists a repository's several waits on one line, linked
-    // through their label.
-    const labelled = issues[0]?.url.match(/^(.*)\/issues\/\d+$/)?.[1];
-    if (tight && issues.length > 1 && labelled) {
-      count += issues.length - 1;
-      problem(
-        "?",
-        "yellow",
-        span(
-          `${repository}${issues.map(({ number }) => `#${number}`).join(" ")}`,
-          "bold",
-        ),
-        span(" wait on the owner", "yellow"),
-      );
-      lines.push([
-        span("      "),
-        span(
-          `${labelled}/labels/${encodeURIComponent(ownerWaits!.label)}`,
-          "cyan",
-        ),
-      ]);
+    if (sideBySide) {
+      count += issues.length;
       continue;
     }
     for (const issue of issues) {
@@ -919,6 +1006,35 @@ function problems(observed: Observed, options: Layout): Line[] {
         .join(" · "),
       "dim",
     );
+  }
+  if (sideBySide) {
+    const heading = section("PROBLEMS", String(count), problemWidth);
+    const wrapped = lines.flatMap((line) => wrapProblem(line, problemWidth));
+    if (wrapped.every((line) => lineCells(line) <= problemWidth)) {
+      return [
+        [...heading, span("  "), span("OWNER WAITS", "bold")],
+        ...Array.from(
+          { length: Math.max(wrapped.length, links.length) },
+          (_, index) => {
+            const line = wrapped[index] ?? [];
+            const link = links[index];
+            return link
+              ? [
+                  ...line,
+                  span(" ".repeat(problemWidth - lineCells(line) + 2)),
+                  ...link,
+                ]
+              : line;
+          },
+        ),
+      ];
+    }
+    return [
+      section("PROBLEMS", String(count), width),
+      ...lines,
+      [span("  OWNER WAITS", "bold")],
+      ...links.map((link) => [span("  "), ...link]),
+    ];
   }
   return [
     section("PROBLEMS", String(count), width),
