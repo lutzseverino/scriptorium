@@ -9862,6 +9862,62 @@ for (const read of [
     });
 }
 
+test("an unreadable GitHub contract file pauses platform reads without exposing its contents", async (t) => {
+  const repository = "acme/widgets";
+  const path = `/repos/${repository}/contents/.github/issue-contracts.json`;
+  const run = host(t, {
+    repositories: { [repository]: [{ number: 4 }] },
+    remotes: { [repository]: remote(t, factoryFiles) },
+    wrapConnection(connection, options) {
+      const real = connect(`https://github.com/${repository}`, options);
+      return {
+        ...connection,
+        access: {
+          ...connection.access,
+          request: (request) =>
+            request.path.startsWith(`${path}?`)
+              ? real.access.request(request)
+              : connection.access.request(request),
+        },
+      };
+    },
+  });
+  let contents = "Draft";
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    assert.equal(url.pathname, path);
+    return Response.json({
+      type: "file",
+      encoding: "base64",
+      sha: "b".repeat(40),
+      content: Buffer.from(contents).toString("base64"),
+      size: Buffer.byteLength(contents),
+    });
+  });
+
+  await run.tick();
+  const reason =
+    "its platform reads failed: SyntaxError: Invalid JSON in contract storage";
+  const { state, cause, reason: savedReason } = run.status().repositories[0];
+  assert.deepEqual(
+    {
+      journal: run.reports.find((line) => line.includes("is paused:")),
+      pause: { state, cause, reason: savedReason },
+    },
+    {
+      journal: `${repository} is paused: ${reason}`,
+      pause: { state: "paused", cause: "host", reason },
+    },
+  );
+  assert.ok(!run.reports.join("\n").includes(contents));
+  assert.ok(!JSON.stringify(run.status()).includes(contents));
+  assert.equal(run.launched.length, 0);
+
+  contents = JSON.stringify({ mode: "prepared" });
+  await run.tick();
+  assert.equal(run.status().repositories[0].state, "running");
+  assert.equal(run.launched.length, 1);
+});
+
 for (const scenario of [
   "unchanged",
   "pushed",
