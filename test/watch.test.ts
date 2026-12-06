@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
+import { once } from "node:events";
 import fs, {
   constants,
   readFileSync,
@@ -16,6 +17,7 @@ import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { providerStatus } from "../src/events.ts";
 import type { Run } from "../src/factory.ts";
 import { readHostConfiguration } from "../src/host-configuration.ts";
@@ -45,7 +47,8 @@ const clean: PassHealth = {
 };
 
 type World = {
-  repositories?: [string, string];
+  repositories?: [string, ...string[]];
+  thresholds?: { drainThreshold: number; pauseThreshold: number };
   runs?: Partial<Run>[];
   pass?: Partial<Record<string, PassHealth>>;
   ownerWaits?: Partial<Record<string, OwnerWaits | null>>;
@@ -76,6 +79,7 @@ async function world(t: TestContext, options: World = {}) {
     JSON.stringify({
       ...config,
       repositories,
+      usage: { ...config.usage, ...options.thresholds },
       stateDirectory: state,
       implement: { total: 3, perRepository: 2 },
     }),
@@ -576,6 +580,54 @@ test("outside a terminal each refresh appends one complete plain frame", async (
   assert.ok(!dumb.output.join("").includes(esc));
 });
 
+test(
+  "SIGINT drains a backpressured plain frame before watch exits",
+  { timeout: 10_000 },
+  async (t) => {
+    const issues = Array.from({ length: 6_000 }, (_, index) => {
+      const number = index + 1;
+      return {
+        number,
+        title: `Choose the export format for issue ${number}`,
+        url: `https://github.com/${widgets}/issues/${number}`,
+      };
+    });
+    const setup = await world(t, {
+      ownerWaits: { [widgets]: { label: "state:owner", issues } },
+    });
+    const child = childProcess.spawn(
+      process.execPath,
+      [join(import.meta.dirname, "../src/main.ts"), "watch", setup.path],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    t.after(() => child.kill("SIGKILL"));
+    const exited = once(child, "exit");
+    const closed = once(child, "close");
+    let errors = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      errors += chunk;
+    });
+    const started = await Promise.race([
+      once(child.stdout, "readable").then(() => true),
+      exited.then(() => false),
+    ]);
+    assert.ok(started, errors);
+    assert.equal(child.kill("SIGINT"), true);
+    // Give the interrupt a chance to end the process while the pipe stays full.
+    await Promise.race([exited, sleep(100)]);
+    let output = "";
+    child.stdout.setEncoding("utf8");
+    for await (const chunk of child.stdout) output += chunk;
+    assert.deepEqual(await closed, [0, null], errors);
+    assert.equal(output.match(/ waits on the owner/g)?.length, issues.length);
+    assert.ok(output.includes(issues.at(-1)!.url));
+    assert.match(
+      output.slice(-100),
+      /\n\nread-only · rendered .* · Ctrl-C quits\n\n$/,
+    );
+  },
+);
+
 test("in a terminal each refresh redraws in place and an interrupt restores the screen", async (t) => {
   const setup = await world(t, busy);
   const { code, output } = await run(setup, { isTTY: true });
@@ -1068,81 +1120,165 @@ test("an 80 by 24 terminal keeps provider holds and recent activity with eight w
 test("an 80 by 24 terminal keeps runs, queue, provider holds and activity with real repository names", async (t) => {
   const scriptorium = "lutzseverino/scriptorium";
   const homelab = "lutzseverino/homelab";
-  const waits = [scriptorium, homelab].map((repository, group) => ({
-    repository,
-    issues: Array.from({ length: 4 }, (_, index) => {
-      const number = 20 + group * 4 + index;
-      return {
-        number,
-        title: `Decide question ${number}`,
-        url: `https://github.com/${repository}/issues/${number}`,
-      };
-    }),
-  }));
+  for (const waitsPerRepository of [1, 4])
+    await t.test(`${waitsPerRepository} waits per repository`, async (t) => {
+      const waits = [scriptorium, homelab].map((repository, group) => ({
+        repository,
+        issues: Array.from({ length: waitsPerRepository }, (_, index) => {
+          const number = 20 + group * 4 + index;
+          return {
+            number,
+            title: `Decide question ${number}`,
+            url: `https://github.com/${repository}/issues/${number}`,
+          };
+        }),
+      }));
+      const setup = await world(t, {
+        ...busy,
+        repositories: [scriptorium, homelab],
+        runs: busy.runs!.map((run) =>
+          run.repository === gadgets ? { ...run, repository: homelab } : run,
+        ),
+        pass: {
+          [scriptorium]: busy.pass![widgets]!,
+          [homelab]: {
+            ...busy.pass![gadgets]!,
+            failure:
+              waitsPerRepository === 4
+                ? `${homelab}#10 launch failed, so ${homelab} waits for the next pass: sandbox exited`
+                : busy.pass![gadgets]!.failure,
+          },
+        },
+        readyQueue: { [scriptorium]: busy.readyQueue![widgets]! },
+        lastClaim: { [scriptorium]: busy.lastClaim![widgets]! },
+        ownerWaits: Object.fromEntries(
+          waits.map(({ repository, issues }) => [
+            repository,
+            { label: "state:owner", issues },
+          ]),
+        ),
+      });
+      const text = await screen(setup, 80, 24);
+      assert.ok(text.split("\n").length <= 24, text);
+      assertFits(text, 80);
+      assert.doesNotMatch(text, /more lines?/);
+      assert.match(
+        text,
+        /▲ review +#7 .*OVERDUE\n.*● implement #4 .*\n.*#9 +codex/,
+      );
+      assert.match(
+        text,
+        /lutzseverino\/scriptorium +■■ 2 ready now · oldest #12/,
+      );
+      const providers = text.slice(
+        text.indexOf("PROVIDERS"),
+        text.indexOf("RECENT ACTIVITY"),
+      );
+      assert.match(providers, /codex +● 1\/1 full .*93% used/);
+      assert.match(providers, /owner hold.*13:20Z.*93%/);
+      assert.match(providers, /usage hold.*93%.*until 17:00Z/);
+      const activity = text.slice(
+        text.indexOf("RECENT ACTIVITY"),
+        text.indexOf("PROBLEMS"),
+      );
+      assert.match(activity, /^RECENT ACTIVITY +claimed +published +settled/m);
+      assert.match(
+        activity,
+        /lutzseverino\/scriptorium +#4 implement 13:48Z +#3 review 14:18Z +#3 review 14:19Z/,
+      );
+      assert.match(activity, /lutzseverino\/homelab +none +none +none/);
+      assert.match(
+        text,
+        new RegExp(`^PROBLEMS {2}${3 + waitsPerRepository * 2} `, "m"),
+      );
+      assert.match(text, /launch failed/);
+      if (waitsPerRepository === 4) assert.match(text, /sandbox exited/);
+      for (const { issues } of waits)
+        for (const { url } of issues) assert.ok(text.includes(url), text);
+      const { output } = await run(setup, {
+        isTTY: true,
+        rows: 24,
+        columns: 80,
+        refreshes: 1,
+        env: { NO_COLOR: "1" },
+      });
+      assert.ok(!output[0]!.includes(esc));
+      assert.equal(
+        output[0],
+        text
+          .split("\n")
+          .map((line) => line.trimEnd())
+          .join("\n"),
+      );
+    });
+});
+
+test("a missing observation keeps refreshing at 80 by 24 with a long repository name", async (t) => {
+  const setup = await world(t, {
+    repositories: [
+      "acme/repository-with-a-legitimate-long-name",
+      widgets,
+      gadgets,
+    ],
+  });
+  rmSync(join(setup.state, "status.json"));
+  const result = await run(setup, {
+    isTTY: true,
+    columns: 80,
+    rows: 24,
+    refreshes: 2,
+    env: { NO_COLOR: "1" },
+  });
+  assert.equal(result.code, 0, result.errors.join("\n"));
+  assert.deepEqual(result.sleeps, [300_000, 300_000]);
+  for (const text of result.output.slice(0, 2)) {
+    assertFits(text, 80);
+    assert.match(text, /status unavailable: missing record/);
+    const activity = sectionOf(text, "RECENT ACTIVITY").join("\n");
+    assert.match(
+      activity,
+      /acme\/repository-with-a-legitimate-long-name\n +claimed unavailable · published unavailable · settled unavailable/,
+    );
+  }
+});
+
+test("80-column run rows retain the complete provider and model with real repository names", async (t) => {
   const setup = await world(t, {
     ...busy,
-    repositories: [scriptorium, homelab],
-    runs: busy.runs!.map((run) =>
-      run.repository === gadgets ? { ...run, repository: homelab } : run,
-    ),
-    pass: {
-      [scriptorium]: busy.pass![widgets]!,
-      [homelab]: { ...busy.pass![gadgets]!, failure: "launch failed" },
-    },
-    readyQueue: { [scriptorium]: busy.readyQueue![widgets]! },
-    lastClaim: { [scriptorium]: busy.lastClaim![widgets]! },
-    ownerWaits: Object.fromEntries(
-      waits.map(({ repository, issues }) => [
-        repository,
-        { label: "state:owner", issues },
-      ]),
+    repositories: ["lutzseverino/scriptorium", "lutzseverino/homelab"],
+    runs: busy.runs!.map(({ repository, ...run }) =>
+      repository === gadgets
+        ? { ...run, repository: "lutzseverino/homelab" }
+        : run,
     ),
   });
+  for (const height of [24, 60]) {
+    const text = await screen(setup, 80, height);
+    assertFits(text, 80);
+    assert.match(
+      text,
+      /review +#7 +claude-code\/claude-opus-5-5(?:@high)? +.*OVERDUE/,
+    );
+    assert.match(
+      text,
+      /implement +#4 +claude-code\/claude-opus-5-5(?:@high)? +.*42m of 4h/,
+    );
+  }
+});
+
+test("a compact usage bar identifies both thresholds when they share a cell", async (t) => {
+  const setup = await world(t, {
+    ...busy,
+    thresholds: { drainThreshold: 80, pauseThreshold: 82 },
+  });
   const text = await screen(setup, 80, 24);
-  assert.ok(text.split("\n").length <= 24, text);
   assertFits(text, 80);
-  assert.doesNotMatch(text, /more lines?/);
-  assert.match(
-    text,
-    /▲ review +#7 .*OVERDUE\n.*● implement #4 .*\n.*#9 +codex/,
-  );
-  assert.match(text, /lutzseverino\/scriptorium +■■ 2 ready now · oldest #12/);
   const providers = text.slice(
     text.indexOf("PROVIDERS"),
     text.indexOf("RECENT ACTIVITY"),
   );
-  assert.match(providers, /codex +● 1\/1 full .*93% used/);
-  assert.match(providers, /owner hold.*13:20Z.*93%/);
-  assert.match(providers, /usage hold.*93%.*until 17:00Z/);
-  const activity = text.slice(
-    text.indexOf("RECENT ACTIVITY"),
-    text.indexOf("PROBLEMS"),
-  );
-  assert.match(activity, /^RECENT ACTIVITY +claimed +published +settled/m);
-  assert.match(
-    activity,
-    /lutzseverino\/scriptorium +#4 implement 13:48Z +#3 review 14:18Z +#3 review 14:19Z/,
-  );
-  assert.match(activity, /lutzseverino\/homelab +none +none +none/);
-  assert.match(text, /^PROBLEMS {2}11 /m);
-  assert.match(text, /launch failed/);
-  for (const { issues } of waits)
-    for (const { url } of issues) assert.ok(text.includes(url), text);
-  const { output } = await run(setup, {
-    isTTY: true,
-    rows: 24,
-    columns: 80,
-    refreshes: 1,
-    env: { NO_COLOR: "1" },
-  });
-  assert.ok(!output[0]!.includes(esc));
-  assert.equal(
-    output[0],
-    text
-      .split("\n")
-      .map((line) => line.trimEnd())
-      .join("\n"),
-  );
+  assert.match(providers, /codex .*▕[^▏]*╫[^▏]*▏ 93% used/);
+  assert.match(providers, /thresholds drain 80% · pause 82%/);
 });
 
 test("an 80 by 24 terminal keeps every section and every owner wait of a repository with eight", async (t) => {

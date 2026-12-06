@@ -169,6 +169,9 @@ function duration(milliseconds: number): string {
 const since = (at: string, now: Date) =>
   duration(now.getTime() - Date.parse(at));
 
+const markCell = (fraction: number, size: number) =>
+  Math.min(size - 1, Math.floor(fraction * size));
+
 // A bar of `size` cells filled to `fraction`, with the cells at `marks`
 // replaced by a threshold marker in its own style.
 function bar(
@@ -180,12 +183,11 @@ function bar(
   const filled = Math.round(Math.min(1, Math.max(0, fraction)) * size);
   const spans: Span[] = [span("▕", "dim")];
   for (let cell = 0; cell < size; cell++) {
-    const mark = marks.find(
-      ({ at }) => Math.min(size - 1, Math.floor(at * size)) === cell,
-    );
+    const atCell = marks.filter(({ at }) => markCell(at, size) === cell);
+    const mark = atCell.at(-1);
     spans.push(
       mark
-        ? span("┃", mark.style, "bold")
+        ? span(atCell.length > 1 ? "╫" : "┃", mark.style, "bold")
         : cell < filled
           ? span("█", fill)
           : span("░", "dim"),
@@ -246,13 +248,14 @@ function byRepository(
   width: number,
   nameWidth: number,
   stacked = false,
+  gap = 2,
 ): Line[] {
   const inline = !stacked && besideName(nameWidth, width);
   return entries.flatMap(({ repository, rows }) =>
     inline
       ? rows.map((row, index) => [
           span(
-            `  ${column(index === 0 ? repository : "", nameWidth)}  `,
+            `  ${column(index === 0 ? repository : "", nameWidth)}${" ".repeat(gap)}`,
             ...(index === 0 ? (["bold"] as Style[]) : []),
           ),
           ...row,
@@ -291,7 +294,10 @@ function running(
   // when the name leaves the row room.
   const labelWidth = nameWidth(names);
   const inline = options.compact && besideName(labelWidth, width);
-  const rowWidth = inline ? width - labelWidth - 4 : width - stackedIndent;
+  const runNameGap = 1;
+  const rowWidth = inline
+    ? width - labelWidth - 2 - runNameGap
+    : width - stackedIndent;
   const lines = names.map((repository) => {
     const own = runs.value
       .filter((run) => run.repository === repository)
@@ -303,14 +309,16 @@ function running(
     return {
       repository,
       rows: own.length
-        ? own.map((run) => runRow(run, now, rowWidth, timingWidth, !inline))
+        ? own.flatMap((run) =>
+            runRows(run, now, rowWidth, timingWidth, !inline),
+          )
         : [[span("idle", "dim")]],
     };
   });
   const active = runs.value.filter(({ phase }) => phase !== "exited").length;
   return [
     section("RUNNING", String(active), width),
-    ...byRepository(lines, width, labelWidth, !inline),
+    ...byRepository(lines, width, labelWidth, !inline, runNameGap),
   ];
 }
 
@@ -341,35 +349,58 @@ function runState(run: ViewRun, now: Date) {
   };
 }
 
-// One run's row. Every row of a frame shares its column widths, so the time
-// bars line up and the model takes the room the other columns leave.
-function runRow(
+// Align the columns when they fit. In a narrower row, make room for the
+// provider and model by giving up padding, the bar and then effort.
+function runRows(
   run: ViewRun,
   now: Date,
   width: number,
   timingWidth: number,
   withBar: boolean,
-): Line {
+): Line[] {
   const { glyph, style, timing, fraction, fill } = runState(run, now);
   const model =
     run.model.state === "known"
-      ? `${run.model.value.provider}/${run.model.value.model}@${run.model.value.effort}`
+      ? `${run.model.value.provider}/${run.model.value.model}`
       : "model unavailable";
-  const room = Math.max(
-    6,
-    Math.min(44, width - (2 + 10 + 6 + 1 + (withBar ? 11 : 0) + timingWidth)),
+  const route =
+    run.model.state === "known" ? `${model}@${run.model.value.effort}` : model;
+  const modelStyle: Style[] = run.model.state === "known" ? [] : ["yellow"];
+  const issue = `#${run.issue}`;
+  const marker = span(`${glyph} `, style, "bold");
+  const kindWidth = Math.max(10, cells(run.runKind) + 1);
+  const issueWidth = Math.max(6, cells(issue) + 1);
+  const room = Math.min(
+    44,
+    width - (2 + kindWidth + issueWidth + 1 + (withBar ? 11 : 0) + timingWidth),
   );
+  if (cells(route) <= room)
+    return [
+      [
+        marker,
+        span(pad(run.runKind, kindWidth)),
+        span(pad(issue, issueWidth), "bold"),
+        span(column(route, room), ...modelStyle),
+        span(" "),
+        ...(withBar ? [...bar(fraction, 8, fill), span(" ")] : []),
+        ...timing,
+      ],
+    ];
+  const prefix = [marker, span(`${run.runKind} `), span(issue, "bold")];
+  const modelRoom = width - lineCells(prefix) - lineCells(timing) - 2;
+  if (cells(model) > modelRoom)
+    return [
+      [...prefix, span(" "), ...timing],
+      [span("  "), span(route, ...modelStyle)],
+    ];
   return [
-    span(`${glyph} `, style, "bold"),
-    span(pad(run.runKind, 10)),
-    span(pad(`#${run.issue}`, 6), "bold"),
-    span(
-      column(model, room),
-      ...((run.model.state === "known" ? [] : ["yellow"]) as Style[]),
-    ),
-    span(" "),
-    ...(withBar ? [...bar(fraction, 8, fill), span(" ")] : []),
-    ...timing,
+    [
+      ...prefix,
+      span(" "),
+      span(cells(route) <= modelRoom ? route : model, ...modelStyle),
+      span(" "),
+      ...timing,
+    ],
   ];
 }
 
@@ -539,6 +570,13 @@ function providerLines(
   const { drainThreshold, pauseThreshold, effectiveDrainThreshold } =
     provider.thresholds;
   const drain = effectiveDrainThreshold ?? drainThreshold;
+  const usageBarSize = 20;
+  const overlap =
+    provider.usage.state === "known" &&
+    drain !== null &&
+    pauseThreshold !== null &&
+    markCell(drain / 100, usageBarSize) ===
+      markCell(pauseThreshold / 100, usageBarSize);
   const thresholds = [
     drain !== null && `drain ${drain}%`,
     pauseThreshold !== null && `pause ${pauseThreshold}%`,
@@ -554,7 +592,7 @@ function providerLines(
                 ? "yellow"
                 : "green";
           return [
-            ...bar(used / 100, 20, fill, [
+            ...bar(used / 100, usageBarSize, fill, [
               ...(drain !== null
                 ? [{ at: drain / 100, style: "yellow" as Style }]
                 : []),
@@ -582,8 +620,8 @@ function providerLines(
       span(text, style),
       ...(note ? [span(` · ${note}`, "dim")] : []),
     ]);
-  // The bar marks the thresholds; a compact frame leaves out their numbers.
-  if (thresholds.length && !compact)
+  // In a compact bar, a shared mark needs both numeric labels.
+  if (thresholds.length && (!compact || overlap))
     lines.push([
       span(" ".repeat(nameWidth + 4)),
       span(`thresholds ${thresholds.join(" · ")}`, "dim"),
@@ -751,7 +789,7 @@ function activity(observed: Observed, options: Layout): Line[] {
       ),
     ]);
     const columns = [
-      Math.max(cells(title), nameWidth(names) + 2),
+      Math.max(cells(title), ...rows.map((row) => cells(row[0]!.text))),
       ...fields.map((field, index) =>
         Math.max(
           cells(field),
@@ -879,7 +917,17 @@ function problems(observed: Observed, options: Layout): Line[] {
           "red",
         ),
       );
-      if (pass.failure) detail(pass.failure, "dim");
+      if (pass.failure) {
+        // The narrow column already names the repository. Keep the issue,
+        // failed action and cause from the host's decision failure message.
+        const waiting = ` failed, so ${repository} waits for the next pass: `;
+        const reasonAt = pass.failure.indexOf(waiting);
+        const failure =
+          narrow && reasonAt !== -1 && pass.failure.startsWith(`${repository}#`)
+            ? `${pass.failure.slice(repository.length, reasonAt)} failed: ${pass.failure.slice(reasonAt + waiting.length)}`
+            : pass.failure;
+        detail(failure, "dim");
+      }
     }
   // Overdue as of this frame, as running work shows it: the observation's
   // own list ages between reads. Unavailable runs are a problem below.
@@ -900,15 +948,14 @@ function problems(observed: Observed, options: Layout): Line[] {
             span(`${run.repository}#${run.issue}`, "bold"),
             span(` ${run.runKind} overdue by ${age}`, "red"),
           ]),
-      span(
-        `${narrow ? " " : " · "}limit ${clock(run.limitAt, now)} · ${run.phase}`,
-        "dim",
-      ),
+      ...(!narrow
+        ? [span(` · limit ${clock(run.limitAt, now)} · ${run.phase}`, "dim")]
+        : []),
     );
   }
   for (const { repository, ownerWaits } of budget.health.repositories) {
     const issues = ownerWaits?.issues ?? [];
-    if (sideBySide) {
+    if (tight) {
       count += issues.length;
       continue;
     }
@@ -932,10 +979,14 @@ function problems(observed: Observed, options: Layout): Line[] {
         "yellow",
         span(provider.provider, "bold"),
         span(narrow ? " owner hold" : " waits on the owner's resume", "yellow"),
-        span(
-          `${narrow ? " since" : " · owner hold since"} ${clock(provider.ownerHold.since, now)}`,
-          "dim",
-        ),
+        ...(!narrow
+          ? [
+              span(
+                ` · owner hold since ${clock(provider.ownerHold.since, now)}`,
+                "dim",
+              ),
+            ]
+          : []),
       );
   const { credentials } = budget;
   if (credentials.health !== "healthy") {
@@ -1031,10 +1082,23 @@ function problems(observed: Observed, options: Layout): Line[] {
       "dim",
     );
   }
+  const stacked = [
+    section("PROBLEMS", String(count), width),
+    ...lines,
+    ...(links.length
+      ? [
+          [span("  OWNER WAITS", "bold")],
+          ...links.map((link) => [span("  "), ...link]),
+        ]
+      : []),
+  ];
   if (sideBySide) {
     const heading = section("PROBLEMS", String(count), problemWidth);
     const wrapped = lines.flatMap((line) => wrapProblem(line, problemWidth));
-    if (wrapped.every((line) => lineCells(line) <= problemWidth)) {
+    if (
+      Math.max(wrapped.length, links.length) + 1 <= stacked.length &&
+      wrapped.every((line) => lineCells(line) <= problemWidth)
+    ) {
       return [
         [...heading, span("  "), span("OWNER WAITS", "bold")],
         ...Array.from(
@@ -1053,19 +1117,10 @@ function problems(observed: Observed, options: Layout): Line[] {
         ),
       ];
     }
-    return [
-      section("PROBLEMS", String(count), width),
-      ...lines,
-      [span("  OWNER WAITS", "bold")],
-      ...links.map((link) => [span("  "), ...link]),
-    ];
   }
-  return [
-    section("PROBLEMS", String(count), width),
-    ...(lines.length
-      ? lines
-      : [[span("  ✓ ", "green", "bold"), span("none", "green")]]),
-  ];
+  if (!count)
+    stacked.push([span("  ✓ ", "green", "bold"), span("none", "green")]);
+  return stacked;
 }
 
 // The sections' rows within `rows`: each keeps its title and a first line,

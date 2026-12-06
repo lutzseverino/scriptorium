@@ -36,14 +36,22 @@ if (command === "watch") {
     process.once(signal, () => interrupt.abort());
   // A closed output ends the view; nothing is left to restore.
   let failed: Error | null = null;
-  process.stdout.on("error", (error) => {
+  const outputFailed = (error: Error) => {
     failed ??= error;
     interrupt.abort();
-  });
+  };
+  process.stdout.on("error", outputFailed);
+  let lastWrite: Promise<void> | undefined;
   const code = await watch(process.argv.slice(3), {
     now: () => new Date(),
     write: (text) => {
-      if (!failed) process.stdout.write(text);
+      if (!failed)
+        lastWrite = new Promise((resolve) => {
+          process.stdout.write(text, (error) => {
+            if (error) outputFailed(error);
+            resolve();
+          });
+        });
     },
     error: (line) => console.error(line),
     sleep: (milliseconds, signal) =>
@@ -60,6 +68,9 @@ if (command === "watch") {
     },
     env: process.env,
   });
+  // The last write completes after earlier writes, including a piped frame
+  // already in flight when the interrupt arrived.
+  await lastWrite;
   if (failed)
     console.error(`Could not write the view: ${(failed as Error).message}`);
   process.exit(failed ? 1 : code);
