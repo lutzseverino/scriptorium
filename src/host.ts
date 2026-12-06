@@ -801,7 +801,12 @@ export function createHost(
         pass.factoryHold = await platform.readHold();
       } catch (error) {
         pass.factoryHold = null;
-        report(`${name} factory hold read failed: ${error}`);
+        // Postern's error message can include the response body.
+        const detail =
+          error instanceof PlatformError
+            ? `${error.reason}${error.status === undefined ? "" : ` (HTTP ${error.status})`}`
+            : "unavailable";
+        report(`${name} factory hold read failed: ${detail}`);
       }
     }
     // A review stopped at a gate resumes once no gate label remains.

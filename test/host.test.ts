@@ -9521,6 +9521,95 @@ test("a failed factory hold read holds the repository until the next successful 
   assert.match(holdComments(issue.comments)[0], /Resolved/);
 });
 
+for (const { reason, remaining, detail } of [
+  {
+    reason: "forbidden",
+    remaining: "42",
+    detail: "Resource not accessible by integration",
+  },
+  { reason: "rateLimited", remaining: "0", detail: "API rate limit exceeded" },
+] as const)
+  test(`a ${reason} factory hold read omits response-body text from the host log`, async (t) => {
+    const repository = "acme/widgets";
+    const bodyMarker = "synthetic-factory-hold-body-token";
+    const message = `${detail}: ${bodyMarker}`;
+    const requests: string[] = [];
+    let failure: unknown;
+    const run = host(t, {
+      repositories: { [repository]: [{ number: 4 }] },
+      remotes: { [repository]: remote(t, factoryHoldFiles) },
+      wrapConnection(connection, options) {
+        const real = connect(`https://github.com/${repository}`, options);
+        return {
+          ...connection,
+          access: {
+            ...connection.access,
+            async request(request) {
+              const query = (request.body as { query?: string } | undefined)
+                ?.query;
+              if (request.path === "/rate_limit")
+                return real.access.request(request);
+              if (!query?.startsWith("query FactoryHoldIssues("))
+                return connection.access.request(request);
+              try {
+                return await real.access.request(request);
+              } catch (error) {
+                failure = error;
+                throw error;
+              }
+            },
+          },
+        };
+      },
+    });
+    t.mock.method(globalThis, "fetch", async (url: URL) => {
+      requests.push(url.pathname);
+      if (url.pathname === "/rate_limit")
+        return Response.json({ resources: { core: { remaining: 42 } } });
+      assert.equal(url.pathname, "/graphql");
+      return Response.json(
+        { message },
+        {
+          status: 403,
+          headers: {
+            "x-ratelimit-resource": "graphql",
+            "x-ratelimit-remaining": remaining,
+            "x-ratelimit-reset": "1791547320",
+            "x-github-request-id": "failing-id",
+          },
+        },
+      );
+    });
+
+    await run.tick();
+    assert.ok(failure instanceof PlatformError);
+    assert.equal(failure.reason, reason);
+    assert.equal(failure.platformMessage, message);
+    assert.ok(failure.message.endsWith(message));
+    assert.equal(run.launched.length, 0);
+    if (reason === "rateLimited") {
+      assert.match(
+        run.reports.join("\n"),
+        /quota held until 2026-10-09T12:02:00.000Z: GitHub rate limit resource=graphql .*requestId=failing-id/,
+      );
+      await run.tick();
+      assert.deepEqual(requests, ["/graphql", "/rate_limit"]);
+    } else {
+      assert.deepEqual(requests, ["/graphql"]);
+      assert.doesNotMatch(run.reports.join("\n"), /quota held until/);
+    }
+
+    const log = run.reports.join("\n");
+    assert.ok(
+      !log.includes(bodyMarker) && !log.includes(detail),
+      "the entire host log omits the response message",
+    );
+    assert.match(
+      log,
+      new RegExp(`factory hold read failed: ${reason} \\(HTTP 403\\)`),
+    );
+  });
+
 test("without a factory hold label the factory reads no hold", async (t) => {
   const name = "acme/widgets";
   const run = host(t, {

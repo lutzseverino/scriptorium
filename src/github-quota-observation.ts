@@ -95,6 +95,7 @@ function observeBody(
   });
 }
 
+// Seam (deferred): Scriptorium owns host GitHub quota observation; consumers: host (1); propose extraction separately at a third consumer or cross-repository reuse.
 export function createGitHubQuotaObservation(report: (line: string) => void) {
   const passes = new AsyncLocalStorage<Pass>();
   const active = new Set<Pass>();
