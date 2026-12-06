@@ -1996,6 +1996,40 @@ This is the repository quota counterpart of the provider
 [usage hold](#usage-thresholds), as [ADR 0013](../adr/0013-detect-github-quota-exhaustion-in-the-host.md)
 amends ADR 0003; usage holds remain provider-only.
 
+### GitHub quota accounting
+
+The host log's `GitHub quota` lines account for GitHub HTTP calls made through
+Postern with the host repository token. This covers REST and GraphQL, every
+page of a paginated read, runner polling through Postern, and the existing
+quota probes. Each polling pass and run-exit observation has its own `pass`
+ID. For each repository the `pass-end` line reports `attempted` fetches and
+`observed` HTTP responses, including error statuses. An observed count of zero
+means the hook saw no HTTP responses for that repository in that pass. A
+transport failure has no observed response. A pass that failed, was
+interrupted, or contains an unfinished exchange is incomplete. A
+`pass-start` with no matching `pass-end` also means the record is incomplete.
+
+Each `exchange` line records available quota resource, remaining balance,
+server reset, request ID, and the exact `graphqlCost` only if the existing
+GraphQL response supplies `data.rateLimit.cost`. Missing facts are
+`unavailable`. Remaining balances reflect the shared quota and can change
+between two host requests as other consumers use it.
+[GitHub GraphQL rate-limit reference](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)
+
+In the existing `quota held until` line, `resource`, `reset`, and `requestId`
+refer to the response that triggered the hold. A later probe can supply the
+hold deadline under the existing fallback rules. Its headers do not fill in
+missing facts about the triggering response.
+
+Installation is `unavailable` on the host's token-only path, including after
+refresh. The `postern-fetch-only` coverage field means host totals are partial:
+Git subprocess traffic, runner entry-point traffic, provider traffic, and
+requests made with separate user or attachment-upload credentials are outside
+this observation. Redirects followed within fetch also make coverage
+incomplete. Sandbox accounting is tracked in
+[Scriptorium #376](https://github.com/lutzseverino/scriptorium/issues/376) and
+updater accounting in [homelab #506](https://github.com/lutzseverino/homelab/issues/506).
+
 ### Usage reads
 
 Each pass reads each configured provider's usage unless its read deadline

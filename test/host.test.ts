@@ -20,6 +20,7 @@ import { test, type TestContext } from "node:test";
 import type { RunOptions, RunResult } from "@ai-hero/sandcastle";
 import type { DockerOptions } from "@ai-hero/sandcastle/sandboxes/docker";
 import {
+  connect,
   PlatformError,
   type Account,
   type Comment,
@@ -1263,6 +1264,7 @@ function host(
   }: {
     wrapConnection?: (
       connection: ConnectionWithLinkAdditions,
+      options: ConnectOptions,
     ) => ConnectionWithLinkAdditions;
     repositories: Record<string, IssueSpec[]>;
     remotes: Record<string, string>;
@@ -1380,7 +1382,7 @@ function host(
           "No platform adapter serves the remote on host git.example.test.",
         );
       const connection = github.connect(name, options);
-      return wrapConnection ? wrapConnection(connection) : connection;
+      return wrapConnection ? wrapConnection(connection, options) : connection;
     },
     git: async (_token, cwd, args) => {
       gitCalls.push({ cwd, args });
@@ -5533,6 +5535,119 @@ test("a cross-repository parent holds pickup with a comment and status reason un
   assert.match(
     child.comments.join("\n"),
     /Resolved: this reason no longer holds the issue/,
+  );
+});
+
+test("host passes use the Postern fetch hook across token refresh and interruption", async (t) => {
+  const repository = "acme/widgets";
+  const firstToken = "synthetic-first-host-token";
+  const nextToken = "synthetic-refreshed-host-token";
+  const credentials: (string | null)[] = [];
+  const inFlight = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let interrupt = false;
+  let observeNext = true;
+  const run = host(t, {
+    repositories: { [repository]: [] },
+    remotes: { [repository]: remote(t, factoryFiles) },
+    tokens: { [repository]: firstToken },
+    wrapConnection(connection, options) {
+      const real = connect(`https://github.com/${repository}`, options);
+      return {
+        ...connection,
+        issueTracker: {
+          ...connection.issueTracker,
+          async issues(...args) {
+            if (observeNext) {
+              observeNext = false;
+              await real.access.requestPages({
+                path: `/repos/${repository}/issues`,
+              });
+            }
+            return connection.issueTracker.issues(...args);
+          },
+        },
+      };
+    },
+  });
+  t.mock.method(globalThis, "fetch", async (input: URL, init: RequestInit) => {
+    assert.equal(input.pathname, `/repos/${repository}/issues`);
+    credentials.push(new Headers(init.headers).get("authorization"));
+    if (interrupt) {
+      inFlight.resolve();
+      await resume.promise;
+    }
+    return Response.json([], {
+      headers: input.searchParams.has("page")
+        ? {}
+        : {
+            link: `<https://api.github.com${input.pathname}?page=2>; rel="next"`,
+            "x-ratelimit-resource": "core",
+            "x-ratelimit-remaining": "42",
+          },
+    });
+  });
+  await run.tick();
+  run.tokens[repository] = nextToken;
+  run.clock.now = new Date(run.clock.now.getTime() + 61 * 60_000);
+  observeNext = true;
+  await run.tick();
+  assert.deepEqual(
+    credentials,
+    [firstToken, firstToken, nextToken, nextToken].map(
+      (token) => `Bearer ${token}`,
+    ),
+  );
+  function entries() {
+    return run.reports
+      .filter((line) => line.startsWith("GitHub quota {"))
+      .map((line) => JSON.parse(line.slice("GitHub quota ".length)));
+  }
+  const completed = entries().filter((entry) => entry.event === "pass-end");
+  assert.equal(completed.length, 2);
+  assert.notEqual(completed[0].pass, completed[1].pass);
+  for (const { pass, attempted, observed, outcome } of completed) {
+    assert.equal(outcome, "completed");
+    assert.equal(attempted, 2);
+    assert.equal(observed, 2);
+    const exchanges = entries().filter(
+      (entry) => entry.event === "exchange" && entry.pass === pass,
+    );
+    assert.equal(exchanges.length, 2);
+    assert.ok(
+      exchanges.every(
+        (entry) =>
+          entry.role === "host" &&
+          entry.installation === "unavailable" &&
+          entry.repository === repository,
+      ),
+    );
+  }
+  assert.doesNotMatch(
+    run.reports.join("\n"),
+    /synthetic-(first|refreshed)-host-token/,
+  );
+
+  interrupt = true;
+  observeNext = true;
+  const tick = run.tick();
+  await inFlight.promise;
+  try {
+    run.interrupt();
+    const ended = entries()
+      .filter((entry) => entry.event === "pass-end")
+      .at(-1);
+    assert.equal(ended.outcome, "interrupted");
+    assert.equal(ended.incomplete, true);
+    assert.equal(ended.attempted, 1);
+    assert.equal(ended.observed, 0);
+  } finally {
+    resume.resolve();
+    await tick;
+  }
+  assert.equal(
+    entries().filter((entry) => entry.event === "pass-end").length,
+    3,
   );
 });
 
@@ -16214,7 +16329,7 @@ test("only a repository naming this host as its runner gets deliveries, under th
     configuration: {
       runner: { repositories: ["acme/widgets"], tokenCommand: ["unused"] },
     },
-    wrapConnection: runnerReads,
+    wrapConnection: (connection) => runnerReads(connection),
   });
   await run.tick();
   await run.drain();

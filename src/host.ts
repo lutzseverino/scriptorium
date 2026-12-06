@@ -145,6 +145,7 @@ import {
 import { credentialHealth, readCredentialObservations } from "./credentials.ts";
 import { createUsage } from "./usage.ts";
 import { createQuota, permissionRefusal, QuotaHeld } from "./quota.ts";
+import { createGitHubQuotaObservation } from "./github-quota-observation.ts";
 import {
   CommentPublicationHold,
   modelAdmissionHold,
@@ -435,11 +436,13 @@ export function createHost(
     },
   });
   const recent = new Map<string, Pass>();
+  const githubQuota = createGitHubQuotaObservation(report);
   const quota = createQuota({
     repositories: configuration.repositories,
     now: ports.now,
     report,
     path: join(configuration.stateDirectory, "quota.json"),
+    observation: githubQuota,
     connect(name) {
       const served = connect(name);
       return "connection" in served ? served.connection : null;
@@ -1347,6 +1350,7 @@ export function createHost(
       connection = ports.connect(ports.remoteUrl(name), {
         // Each request takes the token as it stands.
         credential: () => tokens.get(name),
+        fetch: githubQuota.fetch(name),
         relationshipSections,
       });
     } catch (error) {
@@ -1679,6 +1683,7 @@ export function createHost(
   // remove the sandboxes without waiting for the runs.
   function interrupt() {
     interrupting = true;
+    githubQuota.interrupt();
     for (const run of runs.filter((run) => !run.exited)) {
       run.exited = true;
       run.exitedAt = ports.now();
@@ -1961,95 +1966,103 @@ export function createHost(
       .catch((error) =>
         report(`run for ${repository}#${issue} ended with an error: ${error}`),
       )
-      .then(async () => {
-        // An interrupted run's successor owns the durable record now. The
-        // successor inspects its preserved branch before relaunching.
-        if (run.exited) {
-          await follower.close().catch(() => {});
-          return;
-        }
-        // Establish all repositories' holds before any later admission.
-        await quota.probe();
-        try {
-          const recovery = await readRecovery(git, checkout, runBranch(issue));
-          if (recovery) run.continuation.recovery = recovery;
-          else delete run.continuation.recovery;
-        } catch (error) {
-          report(
-            `recovery inspection for ${repository}#${issue} failed; retain the clone and inspect its run branch before retry: ${error}`,
-          );
-        }
-        if (!run.launchResult?.completionSignal) {
-          report(
-            `${repository}#${issue} exited without completion signal; GitHub still decides delivery. Recovery state: ${JSON.stringify(run.continuation.recovery ?? { branch: runBranch(issue) })}; launch metadata: ${JSON.stringify(run.launchResult ?? null)}. Retain this clone and revalidate recovered work before publication.`,
-          );
-        }
-        // A run the stop signal recorded has its record and directory settled.
-        if (run.exited) {
-          await follower.close().catch(() => {});
-          return;
-        }
-        run.exited = true;
-        run.exitedAt = ports.now();
-        try {
-          await follower.close();
-        } catch (error) {
-          report(`run for ${repository}#${issue} lost its log's end: ${error}`);
-        }
-        // The raw log goes with the sandbox, so its end is read first. A stop
-        // at the pause threshold decides how the run ended, whatever the log
-        // says.
-        if (run.pausing) run.ended = { paused: run.pausing };
-        else {
-          const readResult = readRunResult(
-            join(sandbox, "result", resultFile),
-            run.configuration,
-            kind,
-          );
-          let originalReason: string | undefined;
-          if ("invalid" in readResult) run.result = readResult;
-          else {
-            // Keep the raw reason out of run records and every public reader.
-            const { originalReason: original, ...result } = readResult;
-            originalReason = original;
-            run.result = result;
+      .then(() =>
+        githubQuota.pass("run-exit", configuration.repositories, async () => {
+          // An interrupted run's successor owns the durable record now. The
+          // successor inspects its preserved branch before relaunching.
+          if (run.exited) {
+            await follower.close().catch(() => {});
+            return;
           }
-          report(
-            `${repository}#${issue} ${"invalid" in run.result ? `ended without a valid run result: ${run.result.invalid}` : `ended with its run result, ${run.result.outcome}${run.result.reason ? `: ${run.result.reason}` : ""}`}${originalReason !== undefined ? `; original reason: ${JSON.stringify(originalReason)}` : ""}`,
-          );
+          // Establish all repositories' holds before any later admission.
+          await quota.probe();
           try {
-            const limit = registry.providers
-              .get(run.provider)!
-              .usageLimit(await readLogEnd(raw));
-            if (limit) {
-              const reset = limit.reset && redactor.redact(limit.reset);
-              run.ended = {
-                paused: {
-                  cause: "usage limit",
-                  reset,
-                  at: run.exitedAt.toISOString(),
-                  until: pauseDeadline(reset, run.exitedAt).toISOString(),
-                },
-              };
-            }
+            const recovery = await readRecovery(
+              git,
+              checkout,
+              runBranch(issue),
+            );
+            if (recovery) run.continuation.recovery = recovery;
+            else delete run.continuation.recovery;
           } catch (error) {
             report(
-              `run for ${repository}#${issue} could not read its raw log's end: ${error}`,
+              `recovery inspection for ${repository}#${issue} failed; retain the clone and inspect its run branch before retry: ${error}`,
             );
           }
-        }
-        pauseForQuota(run);
-        await announceQuotaPause(run);
-        try {
-          // A token outlives no run.
-          await rm(sandbox, { recursive: true, force: true });
-          record(run);
-        } catch (error) {
-          report(
-            `run for ${repository}#${issue} did not finish its records: ${error}`,
-          );
-        }
-      })
+          if (!run.launchResult?.completionSignal) {
+            report(
+              `${repository}#${issue} exited without completion signal; GitHub still decides delivery. Recovery state: ${JSON.stringify(run.continuation.recovery ?? { branch: runBranch(issue) })}; launch metadata: ${JSON.stringify(run.launchResult ?? null)}. Retain this clone and revalidate recovered work before publication.`,
+            );
+          }
+          // A run the stop signal recorded has its record and directory settled.
+          if (run.exited) {
+            await follower.close().catch(() => {});
+            return;
+          }
+          run.exited = true;
+          run.exitedAt = ports.now();
+          try {
+            await follower.close();
+          } catch (error) {
+            report(
+              `run for ${repository}#${issue} lost its log's end: ${error}`,
+            );
+          }
+          // The raw log goes with the sandbox, so its end is read first. A stop
+          // at the pause threshold decides how the run ended, whatever the log
+          // says.
+          if (run.pausing) run.ended = { paused: run.pausing };
+          else {
+            const readResult = readRunResult(
+              join(sandbox, "result", resultFile),
+              run.configuration,
+              kind,
+            );
+            let originalReason: string | undefined;
+            if ("invalid" in readResult) run.result = readResult;
+            else {
+              // Keep the raw reason out of run records and every public reader.
+              const { originalReason: original, ...result } = readResult;
+              originalReason = original;
+              run.result = result;
+            }
+            report(
+              `${repository}#${issue} ${"invalid" in run.result ? `ended without a valid run result: ${run.result.invalid}` : `ended with its run result, ${run.result.outcome}${run.result.reason ? `: ${run.result.reason}` : ""}`}${originalReason !== undefined ? `; original reason: ${JSON.stringify(originalReason)}` : ""}`,
+            );
+            try {
+              const limit = registry.providers
+                .get(run.provider)!
+                .usageLimit(await readLogEnd(raw));
+              if (limit) {
+                const reset = limit.reset && redactor.redact(limit.reset);
+                run.ended = {
+                  paused: {
+                    cause: "usage limit",
+                    reset,
+                    at: run.exitedAt.toISOString(),
+                    until: pauseDeadline(reset, run.exitedAt).toISOString(),
+                  },
+                };
+              }
+            } catch (error) {
+              report(
+                `run for ${repository}#${issue} could not read its raw log's end: ${error}`,
+              );
+            }
+          }
+          pauseForQuota(run);
+          await announceQuotaPause(run);
+          try {
+            // A token outlives no run.
+            await rm(sandbox, { recursive: true, force: true });
+            record(run);
+          } catch (error) {
+            report(
+              `run for ${repository}#${issue} did not finish its records: ${error}`,
+            );
+          }
+        }),
+      )
       .finally(() => {
         cloneUsers.delete(run);
         if (run.removeClone) discardRunClone(run);
@@ -2432,6 +2445,10 @@ export function createHost(
 
   async function tick(): Promise<Decision[]> {
     if (interrupting) return [];
+    return githubQuota.pass("poll", configuration.repositories, poll);
+  }
+
+  async function poll(): Promise<Decision[]> {
     // Finish any earlier append and policy write before loading policy or
     // making a new observation. Persistence failure prevents this pass.
     events.recover();
