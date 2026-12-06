@@ -200,9 +200,8 @@ function bar(
 export type FrameOptions = {
   now: Date;
   width: number;
-  // The rows the frame should fit, when known. A taller frame first drops
-  // its blank lines and footer, then compacts its sections, then cuts the
-  // least urgent sections' tails, so every section and problem stays visible.
+  // The rows the frame should fit, when known. A short frame reserves a
+  // title and count for each section before allocating detail rows.
   height?: number;
   colour: boolean;
   pollSeconds: number;
@@ -210,7 +209,11 @@ export type FrameOptions = {
 
 // Tight sections arrange provider holds, recent activity and owner waits
 // side by side where the width allows.
-type Layout = FrameOptions & { compact: boolean; tight: boolean };
+type Layout = FrameOptions & {
+  compact: boolean;
+  tight: boolean;
+  singleLine: boolean;
+};
 
 type RepositoryRows = { repository: string; rows: Line[] }[];
 
@@ -226,6 +229,10 @@ function section(
     ...(count ? [span(`  ${count}`, "bold", "cyan")] : []),
     ...notes,
   ];
+  return withRule(head, width);
+}
+
+function withRule(head: Line, width: number): Line {
   return [
     ...head,
     span(` ${"─".repeat(Math.max(0, width - lineCells(head) - 1))}`, "dim"),
@@ -274,7 +281,7 @@ function running(
 ): Line[] {
   if (runs.state === "unavailable")
     return [
-      section("RUNNING", "", options.width),
+      section("RUNNING", options.singleLine ? "?" : "", options.width),
       unavailableLine(runs.problem),
     ];
   const { now, width } = options;
@@ -310,7 +317,14 @@ function running(
       repository,
       rows: own.length
         ? own.flatMap((run) =>
-            runRows(run, now, rowWidth, timingWidth, !inline),
+            runRows(
+              run,
+              now,
+              rowWidth,
+              timingWidth,
+              !inline,
+              options.singleLine,
+            ),
           )
         : [[span("idle", "dim")]],
     };
@@ -357,6 +371,7 @@ function runRows(
   width: number,
   timingWidth: number,
   withBar: boolean,
+  singleLine: boolean,
 ): Line[] {
   const { glyph, style, timing, fraction, fill } = runState(run, now);
   const model =
@@ -388,11 +403,23 @@ function runRows(
     ];
   const prefix = [marker, span(`${run.runKind} `), span(issue, "bold")];
   const modelRoom = width - lineCells(prefix) - lineCells(timing) - 2;
-  if (cells(model) > modelRoom)
+  if (cells(model) > modelRoom) {
+    if (singleLine) {
+      return [
+        [
+          ...prefix,
+          span(" "),
+          ...timing,
+          span(" "),
+          span(model, ...modelStyle),
+        ],
+      ];
+    }
     return [
       [...prefix, span(" "), ...timing],
       [span("  "), span(route, ...modelStyle)],
     ];
+  }
   return [
     [
       ...prefix,
@@ -484,7 +511,7 @@ function queue(observed: Observed, options: Layout): Line[] {
   return [
     section(
       "READY QUEUE",
-      total,
+      total || (options.singleLine ? "?" : ""),
       width,
       compact && limits.length ? cap("  implement cap ") : [],
     ),
@@ -518,7 +545,7 @@ function providers(budget: LaunchBudget, options: Layout): Line[] {
     ),
   );
   return [
-    section("PROVIDERS", "", width),
+    section("PROVIDERS", options.singleLine ? String(names.length) : "", width),
     ...budget.providers.flatMap((provider) =>
       providerLines(provider, nameWidth(names), slotWidth, options),
     ),
@@ -697,7 +724,7 @@ function providerLines(
 
 function activity(observed: Observed, options: Layout): Line[] {
   const { budget, view } = observed;
-  const { now, width, compact, tight } = options;
+  const { now, width, compact, tight, singleLine } = options;
   // A compact frame runs a repository's three marks together, without
   // their clock times, onto as few lines as the width allows.
   const names = view.repositories.map(({ repository }) => repository);
@@ -773,7 +800,16 @@ function activity(observed: Observed, options: Layout): Line[] {
     ];
     return { repository, marks };
   });
-  if (tight && entries.length) {
+  const marks = entries.flatMap(({ marks }) => marks.map(([, fact]) => fact));
+  const recorded = marks.filter((fact) => fact.state === "known");
+  const count = recorded.filter(({ value }) => value !== null).length;
+  const activityCount =
+    recorded.length === marks.length
+      ? String(count)
+      : count
+        ? `${count}+`
+        : "?";
+  if (tight && !singleLine && entries.length) {
     const title = "RECENT ACTIVITY";
     const fields = entries[0]!.marks.map(([verb]) => verb);
     const rows = entries.map(({ repository, marks }) => [
@@ -817,13 +853,14 @@ function activity(observed: Observed, options: Layout): Line[] {
     }
   }
   return [
-    section("RECENT ACTIVITY", "", width),
+    section("RECENT ACTIVITY", singleLine ? activityCount : "", width),
     ...byRepository(
       entries.map(({ repository, marks }) => ({
         repository,
-        rows: compact
-          ? flowed(marks.map(([verb, fact]) => short(verb, fact)))
-          : marks.map(([verb, fact]) => mark(verb, fact)),
+        rows:
+          compact && !singleLine
+            ? flowed(marks.map(([verb, fact]) => short(verb, fact)))
+            : marks.map(([verb, fact]) => mark(verb, fact)),
       })),
       width,
       nameWidth(names),
@@ -860,18 +897,19 @@ function wrapProblem(line: Line, width: number): Line[] {
 
 function problems(observed: Observed, options: Layout): Line[] {
   const { budget, view } = observed;
-  const { now, width, compact, tight } = options;
-  const links = tight
-    ? budget.health.repositories.flatMap(({ repository, ownerWaits }) =>
-        (ownerWaits?.issues ?? []).map(({ number, url }) => [
-          ...(url.endsWith(`/${repository}/issues/${number}`) ||
-          url.endsWith(`/${repository}/pull/${number}`)
-            ? []
-            : [span(`${repository}#${number} `, "bold")]),
-          span(url, "cyan"),
-        ]),
-      )
-    : [];
+  const { now, width, compact, tight, singleLine } = options;
+  const links =
+    tight && !singleLine
+      ? budget.health.repositories.flatMap(({ repository, ownerWaits }) =>
+          (ownerWaits?.issues ?? []).map(({ number, url }) => [
+            ...(url.endsWith(`/${repository}/issues/${number}`) ||
+            url.endsWith(`/${repository}/pull/${number}`)
+              ? []
+              : [span(`${repository}#${number} `, "bold")]),
+            span(url, "cyan"),
+          ]),
+        )
+      : [];
   const problemWidth = width - Math.max(0, ...links.map(lineCells)) - 2;
   const sideBySide = links.length > 1 && problemWidth >= 24;
   // Long links can leave room for a repository name but little else.
@@ -885,6 +923,10 @@ function problems(observed: Observed, options: Layout): Line[] {
   // Detail under a problem, wrapped to the width, at most three lines, or
   // one in a compact frame.
   const detail = (text: string, ...applied: Style[]) => {
+    if (compact) {
+      lines.push([span("      "), span(text, ...applied)]);
+      return;
+    }
     const room = width - 6;
     const wrapped: string[] = [];
     let current = "";
@@ -895,10 +937,9 @@ function problems(observed: Observed, options: Layout): Line[] {
       } else current = current ? `${current} ${word}` : word;
     }
     if (current) wrapped.push(current);
-    const most = compact ? 1 : 3;
-    const shown = wrapped.slice(0, most);
-    if (wrapped.length > most)
-      shown[most - 1] = `${shown[most - 1]} ${wrapped.slice(most).join(" ")}`;
+    const shown = wrapped.slice(0, 3);
+    if (wrapped.length > 3)
+      shown[2] = `${shown[2]} ${wrapped.slice(3).join(" ")}`;
     for (const line of shown)
       lines.push([span("      "), span(line, ...applied)]);
   };
@@ -918,12 +959,14 @@ function problems(observed: Observed, options: Layout): Line[] {
         ),
       );
       if (pass.failure) {
-        // The narrow column already names the repository. Keep the issue,
-        // failed action and cause from the host's decision failure message.
+        // The heading already names the repository. In a compact frame keep
+        // the issue, failed action and cause from the host's failure message.
         const waiting = ` failed, so ${repository} waits for the next pass: `;
         const reasonAt = pass.failure.indexOf(waiting);
         const failure =
-          narrow && reasonAt !== -1 && pass.failure.startsWith(`${repository}#`)
+          compact &&
+          reasonAt !== -1 &&
+          pass.failure.startsWith(`${repository}#`)
             ? `${pass.failure.slice(repository.length, reasonAt)} failed: ${pass.failure.slice(reasonAt + waiting.length)}`
             : pass.failure;
         detail(failure, "dim");
@@ -955,11 +998,21 @@ function problems(observed: Observed, options: Layout): Line[] {
   }
   for (const { repository, ownerWaits } of budget.health.repositories) {
     const issues = ownerWaits?.issues ?? [];
-    if (tight) {
+    if (tight && !singleLine) {
       count += issues.length;
       continue;
     }
     for (const issue of issues) {
+      if (singleLine) {
+        problem(
+          "?",
+          "yellow",
+          span("owner wait ", "yellow"),
+          span(issue.url, "cyan"),
+          span(` · ${issue.title}`, "dim"),
+        );
+        continue;
+      }
       problem(
         "?",
         "yellow",
@@ -1092,6 +1145,8 @@ function problems(observed: Observed, options: Layout): Line[] {
         ]
       : []),
   ];
+  if (!count)
+    stacked.push([span("  ✓ ", "green", "bold"), span("none", "green")]);
   if (sideBySide) {
     const heading = section("PROBLEMS", String(count), problemWidth);
     const wrapped = lines.flatMap((line) => wrapProblem(line, problemWidth));
@@ -1118,49 +1173,40 @@ function problems(observed: Observed, options: Layout): Line[] {
       ];
     }
   }
-  if (!count)
-    stacked.push([span("  ✓ ", "green", "bold"), span("none", "green")]);
   return stacked;
 }
 
-// The sections' rows within `rows`: each keeps its title and a first line,
-// problems keep every line they can, and the rest goes to the other sections
-// a line at a time in order of urgency. A cut section ends by saying how much
-// it hides. Null when not even the titles and first lines fit.
-const urgency = ["RUNNING", "READY QUEUE", "PROVIDERS", "RECENT ACTIVITY"];
-function within(sections: Line[][], rows: number): Line[][] | null {
-  const sizes = sections.map((lines) => Math.min(lines.length, 2));
-  let left = rows - sizes.reduce((sum, size) => sum + size, 0);
+// Reserve all section headings and give the rest to live details in the
+// owner's priority order. The display order still groups work and its queue.
+function within(
+  sections: Line[][],
+  rows: number,
+  width: number,
+): Line[][] | null {
+  let left = rows - sections.length;
   if (left < 0) return null;
-  const titled = (title: string) =>
-    sections.findIndex((lines) => lines[0]?.[0]?.text === title);
-  const grow = (index: number, most: number) => {
-    const more = Math.min(left, most, sections[index]!.length - sizes[index]!);
-    sizes[index]! += more;
-    left -= more;
-    return more;
-  };
-  const problems = titled("PROBLEMS");
-  if (problems !== -1) grow(problems, Infinity);
-  const others = urgency.map(titled).filter((index) => index !== -1);
-  for (let grown = true; left > 0 && grown;) {
-    grown = false;
-    for (const index of others) if (grow(index, 1)) grown = true;
-  }
-  return sections.map((lines, index) => {
-    const size = sizes[index]!;
-    if (size >= lines.length) return lines;
-    const hidden = lines.length - size + 1;
-    return [
-      ...lines.slice(0, size - 1),
-      [
-        span(
-          `  … ${hidden} more ${hidden === 1 ? "line" : "lines"} in a taller terminal`,
-          "dim",
-        ),
-      ],
+  const priority = [0, 2, 1, 3, 4]; // runs, providers, queue, activity, problems
+  const fitted = sections.slice();
+  for (const index of priority) {
+    const [heading, ...details] = sections[index]!;
+    const keep = Math.min(left, details.length);
+    left -= keep;
+    const hidden = details.length - keep;
+    fitted[index] = [
+      hidden
+        ? withRule(
+            [
+              ...heading!.slice(0, 2),
+              span(` (+${hidden} more)`, "dim"),
+              ...heading!.slice(2, -1),
+            ],
+            width,
+          )
+        : heading!,
+      ...details.slice(0, keep),
     ];
-  });
+  }
+  return fitted;
 }
 
 // The observation's frame: a header with its time and age, then running
@@ -1202,8 +1248,12 @@ export function renderFrame(observed: Observed, options: FrameOptions): string {
     span(`rendered ${now.toISOString().slice(11, 19)}Z`, "dim"),
     span(" · Ctrl-C quits", "dim"),
   ];
-  const sections = (compact: boolean, tight: boolean): Line[][] => {
-    const layout: Layout = { ...options, width, compact, tight };
+  const sections = (
+    compact: boolean,
+    tight: boolean,
+    singleLine = false,
+  ): Line[][] => {
+    const layout: Layout = { ...options, width, compact, tight, singleLine };
     return [
       running(
         view.runs,
@@ -1226,6 +1276,14 @@ export function renderFrame(observed: Observed, options: FrameOptions): string {
   const tight = once(() => sections(true, true));
   // From the roomiest layout to the tightest, the first that fits.
   const spaced = (parts: Line[][]) => parts.flatMap((lines) => [[], ...lines]);
+  const counted = () => {
+    const cut = within(
+      sections(true, true, true),
+      (height ?? 0) - header.length,
+      width,
+    );
+    return cut && [...header, ...cut.flat()];
+  };
   const layouts: (() => Line[] | null)[] = [
     () => [...header, ...spaced(full()), [], footer],
     () => [...header, ...full().flat(), footer],
@@ -1235,11 +1293,10 @@ export function renderFrame(observed: Observed, options: FrameOptions): string {
     () => [...header, ...compact().flat()],
     () => [...header, ...spaced(tight())],
     () => [...header, ...tight().flat()],
-    () => {
-      const cut = within(tight(), (height ?? 0) - header.length);
-      return cut && [...header, ...cut.flat()];
-    },
+    counted,
   ];
+  if (height !== undefined && height <= 24 && height >= header.length + 5)
+    layouts.unshift(counted);
   let lines: Line[] = [];
   for (const layout of layouts) {
     const next = layout();

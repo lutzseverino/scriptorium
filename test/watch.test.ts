@@ -686,7 +686,7 @@ test("with NO_COLOR an 80 by 24 terminal shows the same facts as in colour", asy
   );
   assert.match(
     output[0]!,
-    /codex +● 1\/1 full +▕█+┃┃▏ 93% used.*\n.*✕ owner hold since 13:20Z at 93%.*\n.*■ usage hold at 93%/,
+    /codex +● 1\/1 full +▕█+┃┃▏ 93% used.*\n.*✕ owner hold 13:20Z at 93%.*■ usage hold 93%/,
   );
 });
 
@@ -720,7 +720,7 @@ const titles = [
   "PROBLEMS",
 ];
 
-test("an 80 by 24 terminal shows every section, problem and owner wait of the busy frame", async (t) => {
+test("an 80 by 24 terminal shows every section and its count in the busy frame", async (t) => {
   const setup = await world(t, busy);
   const text = await screen(setup, 80, 24);
   const lines = text.split("\n");
@@ -731,20 +731,16 @@ test("an 80 by 24 terminal shows every section, problem and owner wait of the bu
       lines.some((line) => line.startsWith(title)),
       `${title} in\n${text}`,
     );
-  assert.doesNotMatch(text, /more lines?/);
   assert.match(
     text,
     /▲ review +#7 +claude-code\/claude-opus-5-5@high .*OVERDUE/,
   );
   assert.match(text, /acme\/widgets +■■ 2 ready now · oldest #12/);
   assert.match(text, /claude-code +●● 2\/2 full/);
+  assert.match(text, /✕ owner hold 13:20Z at 93% \(resume\)/);
   assert.match(
     text,
-    /✕ owner hold since 13:20Z at 93% · needs an owner resume/,
-  );
-  assert.match(
-    text,
-    /acme\/widgets +claimed #4 implement 42m ago · published #3 review 12m ago\n +settled #3 review 11m ago\n +acme\/gadgets +claimed none · published none · settled none/,
+    /acme\/widgets +claimed +#4 +implement +13:48Z[^\n]*\n +published +#3 +review +14:18Z[^\n]*\n +settled +#3 +review +14:19Z/,
   );
   assert.match(
     text,
@@ -756,16 +752,15 @@ test("an 80 by 24 terminal shows every section, problem and owner wait of the bu
   );
   assert.match(
     text,
-    /\? acme\/widgets#6 waits on the owner · Choose the export format\n +https:\/\/github.com\/acme\/widgets\/issues\/6/,
+    /\? owner wait https:\/\/github.com\/acme\/widgets\/issues\/6 · Choose the export for…/,
   );
-  assert.match(text, /\? codex waits on the owner's resume/);
   // A roomy terminal keeps the full layout.
   const roomy = await screen(setup, 80, 60);
   assert.match(roomy, /thresholds drain 90% · pause 95%/);
   assert.match(roomy, /Ctrl-C quits/);
 });
 
-test("a shorter terminal keeps every section's title and every problem, and says what it cut", async (t) => {
+test("a shorter terminal keeps every section's title and signals omitted problem details", async (t) => {
   const setup = await world(t, busy);
   const observed = await observe(setup.configuration, { now: () => now });
   const text = renderFrame(observed, {
@@ -779,16 +774,16 @@ test("a shorter terminal keeps every section's title and every problem, and says
   assert.equal(lines.length, 18);
   for (const title of titles)
     assert.ok(lines.some((line) => line.startsWith(title)));
-  assert.equal(sectionOf(text, "PROBLEMS").length, 7);
-  assert.match(text, /https:\/\/github.com\/acme\/widgets\/issues\/6/);
-  assert.match(text, /… \d+ more lines in a taller terminal/);
+  assert.match(text, /^PROBLEMS {2}4 \(\+5 more\)/m);
+  assert.match(text, /codex +● 1\/1 full .*93% used/);
+  assert.match(text, /acme\/widgets +claimed +#4 +implement +13:48Z/);
 });
 
 test("a terminal too small even for that keeps the frame's top and says what it cut", async (t) => {
-  const lines = (await screen(await world(t, busy), 80, 10)).split("\n");
-  assert.equal(lines.length, 10);
+  const lines = (await screen(await world(t, busy), 80, 5)).split("\n");
+  assert.equal(lines.length, 5);
   assert.match(lines[0]!, /SCRIPTORIUM/);
-  assert.match(lines[9]!, /^… \d+ more lines; enlarge the terminal/);
+  assert.match(lines[4]!, /^… \d+ more lines; enlarge the terminal/);
 });
 
 test("recorded text shows as printable characters, never as terminal control", async (t) => {
@@ -1085,22 +1080,15 @@ test("an 80 by 24 terminal keeps provider holds and recent activity with eight w
   );
   assert.match(
     activity,
-    /acme\/widgets +#4 implement 13:48Z +#3 review 14:18Z +#3 review 14:19Z/,
+    /acme\/widgets +claimed +#4 +implement +13:48Z[^\n]*\n +published +#3 +review +14:18Z[^\n]*\n +settled +#3 +review +14:19Z/,
   );
-  assert.match(activity, /^RECENT ACTIVITY +claimed +published +settled/m);
-  assert.match(activity, /acme\/gadgets +none +none +none/);
-  assert.doesNotMatch(text, /more lines?/);
-  assert.match(text, /^PROBLEMS {2}11 /m);
-  for (const [repository, first] of [
-    [widgets, 20],
-    [gadgets, 24],
-  ] as const) {
-    for (let issue = first; issue < first + 4; issue++)
-      assert.ok(
-        text.includes(`https://github.com/${repository}/issues/${issue}`),
-        text,
-      );
-  }
+  assert.match(activity, /^RECENT ACTIVITY {2}3 /m);
+  assert.match(
+    activity,
+    /acme\/gadgets +claimed +none\n +published +none\n +settled +none/,
+  );
+  assert.match(text, /^PROBLEMS {2}11 \(\+8 more\)/m);
+  assert.match(text, /https:\/\/github.com\/acme\/widgets\/issues\/20/);
   const { output } = await run(setup, {
     isTTY: true,
     rows: 24,
@@ -1161,7 +1149,6 @@ test("an 80 by 24 terminal keeps runs, queue, provider holds and activity with r
       const text = await screen(setup, 80, 24);
       assert.ok(text.split("\n").length <= 24, text);
       assertFits(text, 80);
-      assert.doesNotMatch(text, /more lines?/);
       assert.match(
         text,
         /▲ review +#7 .*OVERDUE\n.*● implement #4 .*\n.*#9 +codex/,
@@ -1181,20 +1168,22 @@ test("an 80 by 24 terminal keeps runs, queue, provider holds and activity with r
         text.indexOf("RECENT ACTIVITY"),
         text.indexOf("PROBLEMS"),
       );
-      assert.match(activity, /^RECENT ACTIVITY +claimed +published +settled/m);
+      assert.match(activity, /^RECENT ACTIVITY {2}3 /m);
       assert.match(
         activity,
-        /lutzseverino\/scriptorium +#4 implement 13:48Z +#3 review 14:18Z +#3 review 14:19Z/,
+        /lutzseverino\/scriptorium +claimed +#4 +implement +13:48Z[^\n]*\n +published +#3 +review +14:18Z[^\n]*\n +settled +#3 +review +14:19Z/,
       );
-      assert.match(activity, /lutzseverino\/homelab +none +none +none/);
+      assert.match(
+        activity,
+        /lutzseverino\/homelab +claimed +none\n +published +none\n +settled +none/,
+      );
       assert.match(
         text,
         new RegExp(`^PROBLEMS {2}${3 + waitsPerRepository * 2} `, "m"),
       );
       assert.match(text, /launch failed/);
       if (waitsPerRepository === 4) assert.match(text, /sandbox exited/);
-      for (const { issues } of waits)
-        for (const { url } of issues) assert.ok(text.includes(url), text);
+      assert.match(text, new RegExp(`\\(\\+${waitsPerRepository * 2} more\\)`));
       const { output } = await run(setup, {
         isTTY: true,
         rows: 24,
@@ -1211,6 +1200,247 @@ test("an 80 by 24 terminal keeps runs, queue, provider holds and activity with r
           .join("\n"),
       );
     });
+});
+
+// A short frame spends one row on each heading before any detail, and
+// reports how many detail rows each section omitted.
+function assertCountedSections(
+  text: string,
+  expected: [count: number, visible: number, omitted: number][],
+) {
+  const lines = text.split("\n");
+  assert.ok(lines.length <= 24, text);
+  assertFits(text, 80);
+  const starts = titles.map((title) =>
+    lines.findIndex((line) => line.startsWith(title)),
+  );
+  for (const [index, [count, visible, omitted]] of expected.entries()) {
+    const start = starts[index]!;
+    assert.ok(start >= 0, text);
+    const heading = lines[start]!.split(" ─")[0];
+    assert.match(heading!, new RegExp(`^${titles[index]} {2}${count}(?: |$)`));
+    assert.equal(
+      Number(heading!.match(/\(\+(\d+) more\)/)?.[1] ?? 0),
+      omitted,
+      text,
+    );
+    assert.equal(
+      (starts[index + 1] ?? lines.length) - start - 1,
+      visible,
+      text,
+    );
+  }
+}
+
+test("the 80-column matrix keeps counts and prioritizes unwrapped live details at 24 rows", async (t) => {
+  const scriptorium = "lutzseverino/scriptorium";
+  const homelab = "lutzseverino/homelab";
+  const repositories = [scriptorium, homelab] as const;
+  const counts = [0, 1, 2, 3, 4];
+  const causes = [
+    "sandbox exited",
+    "The factory's account could not be read",
+    "forbidden (HTTP 403)",
+  ];
+  for (const failed of repositories)
+    for (const cause of causes)
+      for (const first of counts)
+        for (const second of counts)
+          await t.test(
+            `${failed}, ${cause}, waits ${first}+${second}`,
+            async (t) => {
+              const ownerWaits = Object.fromEntries(
+                repositories.map((repository, group) => [
+                  repository,
+                  {
+                    label: "state:owner",
+                    issues: Array.from(
+                      { length: group === 0 ? first : second },
+                      (_, index) => {
+                        const number = 20 + group * 4 + index;
+                        return {
+                          number,
+                          title: `Decide question ${number} about the pending export format`,
+                          url: `https://github.com/${repository}/issues/${number}`,
+                        };
+                      },
+                    ),
+                  },
+                ]),
+              );
+              const pass = {
+                [scriptorium]: { ...busy.pass![widgets]! },
+                [homelab]: { ...clean },
+              };
+              Object.assign(pass[failed]!, {
+                failingSince: ago(35),
+                failure: `${failed}#10 claim failed, so ${failed} waits for the next pass: ${cause}`,
+              });
+              const setup = await world(t, {
+                ...busy,
+                repositories: [...repositories],
+                runs: busy.runs!.map((run) =>
+                  run.repository === gadgets
+                    ? { ...run, repository: homelab }
+                    : run,
+                ),
+                pass,
+                readyQueue: { [scriptorium]: busy.readyQueue![widgets]! },
+                lastClaim: { [scriptorium]: busy.lastClaim![widgets]! },
+                ownerWaits,
+              });
+              for (const height of [24, 60]) {
+                const text = await screen(setup, 80, height);
+                assert.ok(text.split("\n").length <= height, text);
+                assertFits(text, 80);
+                if (height === 24)
+                  assertCountedSections(text, [
+                    [3, 3, 0],
+                    [2, 2, 0],
+                    [2, 3, 0],
+                    [3, 6, 0],
+                    [3 + first + second, 4, first + second],
+                  ]);
+                const rows = (title: string, before: string) =>
+                  text.slice(text.indexOf(title), text.indexOf(before));
+
+                const running = rows("RUNNING", "READY QUEUE");
+                assert.match(
+                  running,
+                  /implement +#4 +claude-code\/claude-opus-5-5(?:@high)? .*42m/,
+                );
+                assert.match(
+                  running,
+                  /review +#7 +claude-code\/claude-opus-5-5(?:@high)? .*OVERDUE/,
+                );
+                assert.match(
+                  running,
+                  /implement +#9 +codex\/gpt-5\.5@xhigh .*1h35m/,
+                );
+
+                const queue = rows("READY QUEUE", "PROVIDERS");
+                assert.match(
+                  queue,
+                  /lutzseverino\/scriptorium +■■ 2 ready now · oldest #12 waiting 3h12m/,
+                );
+                assert.match(queue, /lutzseverino\/homelab .*0 ready now/);
+
+                const providers = rows("PROVIDERS", "RECENT ACTIVITY");
+                assert.match(providers, /claude-code +●● 2\/2/);
+                assert.match(providers, /codex +● 1\/1 .*93% used/);
+                assert.match(providers, /owner hold.*13:20Z.*93%/);
+                assert.match(providers, /usage hold.*93%.*until 17:00Z/);
+
+                const activity = rows("RECENT ACTIVITY", "PROBLEMS").replace(
+                  /\s+/g,
+                  " ",
+                );
+                assert.match(activity, /lutzseverino\/scriptorium/);
+                assert.match(activity, /#4 implement (?:13:48Z|42m ago)/);
+                assert.match(activity, /#3 review (?:14:18Z|12m ago)/);
+                assert.match(activity, /#3 review (?:14:19Z|11m ago)/);
+                assert.match(activity, /lutzseverino\/homelab/);
+                assert.equal(activity.match(/\bnone\b/g)?.length, 3);
+
+                const problems = text.slice(text.indexOf("PROBLEMS"));
+                assert.match(
+                  problems,
+                  new RegExp(`^PROBLEMS {2}${3 + first + second} `),
+                );
+                const descriptions = problems
+                  .replace(/https:\/\/github\.com\/\S+/g, "")
+                  .replace(/\s+/g, " ");
+                assert.match(
+                  descriptions,
+                  new RegExp(`✕ ${failed} (?:pass )?failing`),
+                );
+                assert.match(descriptions, /#10 claim failed/);
+                assert.ok(descriptions.includes(cause), problems);
+                const waits = Object.values(ownerWaits).flatMap(
+                  ({ issues }) => issues,
+                );
+                if (height === 60) {
+                  for (const { url } of waits)
+                    assert.ok(problems.includes(url), problems);
+                } else if (waits.length) {
+                  const wait = problems
+                    .split("\n")
+                    .find((line) => line.includes(waits[0]!.url));
+                  assert.match(wait ?? "", /owner wait .* · Decide .*…$/);
+                  for (const { url } of waits.slice(1))
+                    assert.ok(!problems.includes(url), problems);
+                }
+              }
+            },
+          );
+});
+
+test("at 80 by 24 restricted rows go to runs, providers, queue, activity and problems in that order", async (t) => {
+  for (const [count, expected] of [
+    [
+      21,
+      [
+        [21, 18, 3],
+        [2, 0, 2],
+        [2, 0, 3],
+        [3, 0, 6],
+        [4, 0, 5],
+      ],
+    ],
+    [
+      17,
+      [
+        [17, 17, 0],
+        [2, 0, 2],
+        [2, 1, 2],
+        [3, 0, 6],
+        [4, 0, 5],
+      ],
+    ],
+    [
+      14,
+      [
+        [14, 14, 0],
+        [2, 1, 1],
+        [2, 3, 0],
+        [3, 0, 6],
+        [4, 0, 5],
+      ],
+    ],
+    [
+      11,
+      [
+        [11, 11, 0],
+        [2, 2, 0],
+        [2, 3, 0],
+        [3, 2, 4],
+        [4, 0, 5],
+      ],
+    ],
+    [
+      5,
+      [
+        [5, 5, 0],
+        [2, 2, 0],
+        [2, 3, 0],
+        [3, 6, 0],
+        [4, 2, 3],
+      ],
+    ],
+  ] satisfies [number, [number, number, number][]][]) {
+    const setup = await world(t, {
+      ...busy,
+      runs: [
+        ...busy.runs!,
+        ...Array.from({ length: count - busy.runs!.length }, (_, index) => ({
+          issue: 100 + index,
+          startedAt: ago(1),
+        })),
+      ],
+    });
+    const text = await screen(setup, 80, 24);
+    assertCountedSections(text, expected);
+  }
 });
 
 test("a missing observation keeps refreshing at 80 by 24 with a long repository name", async (t) => {
@@ -1237,7 +1467,7 @@ test("a missing observation keeps refreshing at 80 by 24 with a long repository 
     const activity = sectionOf(text, "RECENT ACTIVITY").join("\n");
     assert.match(
       activity,
-      /acme\/repository-with-a-legitimate-long-name\n +claimed unavailable · published unavailable · settled unavailable/,
+      /acme\/repository-with-a-legitimate-long-name\n +claimed +unavailable[^\n]*\n +published +unavailable[^\n]*\n +settled +unavailable/,
     );
   }
 });
@@ -1281,7 +1511,7 @@ test("a compact usage bar identifies both thresholds when they share a cell", as
   assert.match(providers, /thresholds drain 80% · pause 82%/);
 });
 
-test("an 80 by 24 terminal keeps every section and every owner wait of a repository with eight", async (t) => {
+test("a terminal with eight owner waits shows the problem count and restores details with more height", async (t) => {
   const waits = Array.from({ length: 8 }, (_, index) => ({
     number: 20 + index,
     title: `Decide question ${index}`,
@@ -1294,7 +1524,6 @@ test("an 80 by 24 terminal keeps every section and every owner wait of a reposit
   const text = await screen(setup, 80, 24);
   assert.ok(text.split("\n").length <= 24, text);
   assertFits(text, 80);
-  assert.doesNotMatch(text, /more lines?/);
   assert.match(
     text,
     /▲ review +#7 .*OVERDUE\n.*● implement #4 .*\n.*#9 +codex/,
@@ -1302,16 +1531,16 @@ test("an 80 by 24 terminal keeps every section and every owner wait of a reposit
   assert.match(text, /acme\/widgets +■■ 2 ready now · oldest #12/);
   assert.match(text, /codex +● 1\/1 full .* 93% used/);
   assert.match(sectionOf(text, "PROBLEMS")[0]!, /^PROBLEMS {2}11 /);
-  for (const { url } of waits) assert.ok(text.includes(url), text);
+  assert.match(text, /\(\+8 more\)/);
+  assert.ok(text.includes(waits[0]!.url), text);
   assert.doesNotMatch(text, /\/labels\/state%3Aowner/);
   assert.match(
     text,
-    /acme\/widgets +#4 implement 13:48Z +#3 review 14:18Z +#3 review 14:19Z/,
+    /acme\/widgets +claimed +#4 +implement +13:48Z[^\n]*\n +published +#3 +review +14:18Z[^\n]*\n +settled +#3 +review +14:19Z/,
   );
   assert.match(text, /✕ acme\/gadgets pass failing/);
   assert.match(text, /acme\/gadgets#10 launch failed/);
-  assert.match(text, /\? codex waits on the owner's resume/);
-  assert.match(text, /owner hold since 13:20Z/);
+  assert.match(text, /owner hold 13:20Z/);
   // A terminal with room lists each wait with its title and link.
   const roomy = await screen(setup, 80, 60);
   for (const { number, title, url } of waits)
@@ -1382,5 +1611,5 @@ test("a frame that fits its full layout builds no compact one", async (t) => {
     return count;
   };
   assert.equal(reads(200), reads());
-  assert.ok(reads() < reads(24), `${reads()} reads, ${reads(24)} compacted`);
+  assert.ok(reads() < reads(25), `${reads()} reads, ${reads(25)} compacted`);
 });

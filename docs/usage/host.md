@@ -2987,19 +2987,12 @@ comes before the next frame, so a plain frame has the same rows, and shows the
 same facts, as a redrawn one. Lines fit the terminal's width, or 80 columns
 outside a terminal, counting wide characters such as emoji as two columns.
 
-A frame fits the terminal's height too. When the full frame is taller, it
-first drops its blank lines and footer, then compacts its sections: a run sits
-beside its repository without its time bar, the implement cap moves into the
-ready queue's title line, a full provider says `full` instead of a line of its
-own and leaves the threshold numbers to its bar's marks, a repository's recent
-activity runs together without clock times, still naming each issue and run
-kind, and an owner wait keeps its title beside the issue. When more rows are
-needed and the width allows, provider holds share a line, each repository's
-activity fits on one row with clock times, and owner waits appear in a column
-of individual issue URLs beside the other problems. If the frame is still too
-tall, every section keeps its title,
-Problems keeps every line it can, the other sections share the remaining rows,
-and a cut section ends by saying how many lines a taller terminal would show.
+At 24 rows or fewer, the frame reserves a heading and count for each section.
+It fills the available detail rows with runs, provider usage and holds, the
+ready queue, recent activity and then problems. A heading shows how many
+detail rows were omitted. Long lines end in an ellipsis and stay on one row.
+Taller frames use the fuller layout when it fits, with aligned bars, timestamps
+and full problem details. They drop blank lines and compact sections as needed.
 Recorded text, such as issue titles and pass failures, shows its control
 characters as visible symbols, so it cannot change the terminal.
 

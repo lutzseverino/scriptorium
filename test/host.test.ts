@@ -17756,7 +17756,6 @@ test("a pass records the live view's ready queue, latest claim and run models fr
         { number: 2, blockedBy: [{ number: 9, state: "OPEN" }] },
         { number: 3, labels: ["ready-for-agent", "factory:skip"] },
         { number: 4 },
-        { number: 5, labels: ["ready-for-agent", "model:gpt-5.5"] },
       ],
     },
     remotes: {
@@ -17769,7 +17768,16 @@ test("a pass records the live view's ready queue, latest claim and run models fr
       }),
     },
     caps: { "claude-code": 1, codex: 1 },
-    configuration: { implement: { total: 1 } },
+    configuration: {
+      implement: { total: 2, perRepository: 2 },
+      models: {
+        effort: "high",
+        default: "claude-sonnet-5-5",
+        retry: "gpt-5.5",
+        alternatives: { initial: ["gpt-5.5"] },
+      },
+    },
+    usage: { codex: 92 },
   });
   await run.tick();
   const status = run.status();
@@ -17777,13 +17785,31 @@ test("a pass records the live view's ready queue, latest claim and run models fr
   const heldReason = (issue: number) =>
     widgets.held.find((entry: { issue: number }) => entry.issue === issue)
       ?.reason;
-  // #1 runs. #2 is blocked and #3 carries the skip label. #4's only route is
-  // at claude-code's cap of 1, and #5 waits on the shared implement cap. None
-  // of them could be picked up now, so the queue is empty.
+  // #1 runs. #2 is blocked and #3 carries the skip label. There is still an
+  // implement slot for #4, but its primary is capped and its fallback is
+  // above the drain threshold.
   assert.match(heldReason(2)!, /blocked by #9/);
   assert.match(heldReason(3)!, /factory:skip/);
   assert.equal(heldReason(4), "claude-code already runs its cap of 1 agent");
-  assert.match(heldReason(5)!, /implement cap of 1/);
+  const routeHold: ModelAdmission | undefined = status.modelAdmissions.find(
+    (entry: ModelAdmission) => entry.repository === name && entry.issue === 4,
+  );
+  assert.equal(routeHold?.kind, "skip");
+  assert.equal(routeHold.modelDecision?.reason, "provider-denied");
+  assert.equal(
+    routeHold.modelDecision.primaryDenial?.kind,
+    "provider-capacity",
+  );
+  assert.equal(routeHold.modelDecision.actual, null);
+  assert.deepEqual(
+    routeHold.modelDecision.declined.map(({ model, denial }) => [
+      model.provider,
+      denial.kind,
+    ]),
+    [["codex", "usage-threshold"]],
+  );
+  assert.equal(status.capacity.host.implement.free, 1);
+  assert.equal(status.capacity.repositories[0].implement.free, 1);
   assert.deepEqual(widgets.readyQueue, []);
   assert.deepEqual(widgets.lastClaim, {
     at: "2026-10-09T12:00:00.000Z",
