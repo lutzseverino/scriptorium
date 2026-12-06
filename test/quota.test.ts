@@ -181,6 +181,44 @@ for (const [resource, status] of [
   });
 }
 
+test("a refused quota probe logs the reason and status without its response message", async (t) => {
+  const repository = "acme/widgets";
+  const directory = mkdtempSync(join(tmpdir(), "scriptorium-quota-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const logs: string[] = [];
+  const report = (line: string) => logs.push(line);
+  const observation = createGitHubQuotaObservation(report);
+  const connection = connect(`https://github.com/${repository}`, {
+    credential: () => "test-token",
+    fetch: observation.fetch(repository, async (input) => {
+      assert.equal(new URL(String(input)).pathname, "/rate_limit");
+      return Response.json(
+        {
+          message:
+            "Resource not accessible by integration: synthetic-probe-body-token",
+        },
+        { status: 403 },
+      );
+    }),
+  });
+  const quota = createQuota({
+    repositories: [repository],
+    connect: () => connection,
+    now: () => new Date("2026-12-05T17:00:00Z"),
+    path: join(directory, "quota.json"),
+    observation,
+    report,
+  });
+  await observation.pass("poll", [repository], () => quota.probe());
+  assert.equal(quota.hold(repository), null);
+  assert.ok(
+    logs.includes(
+      `${repository} quota could not be read: forbidden (HTTP 403)`,
+    ),
+  );
+  assert.doesNotMatch(logs.join("\n"), /synthetic-probe-body-token/);
+});
+
 test("host pass counts each page and records only response quota facts", async () => {
   const repository = "acme/widgets";
   const logs: string[] = [];

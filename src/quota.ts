@@ -13,6 +13,7 @@ import {
   type ConnectionWithLinkAdditions,
 } from "@lutzseverino/postern";
 import type { GitHubQuotaObservation } from "./github-quota-observation.ts";
+import { platformFailureDetail } from "./platform.ts";
 
 type Hold = { since: string; until: string };
 type Ports = {
@@ -98,9 +99,9 @@ export function createQuota(ports: Ports) {
             trigger ??= error;
             until ??= instant(error.retryAt);
           } else {
-            const reason =
-              error instanceof PlatformError ? error.reason : "unavailable";
-            ports.report(`${name} quota could not be read: ${reason}`);
+            ports.report(
+              `${name} quota could not be read: ${platformFailureDetail(error, "unavailable")}`,
+            );
           }
         }
         if (exhausted) {

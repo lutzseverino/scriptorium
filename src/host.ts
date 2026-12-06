@@ -88,6 +88,7 @@ import {
   observeHolds,
 } from "./repository-holds.ts";
 import {
+  platformFailureDetail,
   relationshipSections,
   repositoryPlatform,
   runBranch,
@@ -2756,14 +2757,6 @@ export function createHost(
   }
 
   return { tick, interrupt, drain, refreshTokens, report };
-}
-
-// Postern can include a response body in its error message. Format the
-// diagnostic at the host boundary, after quota and refusal handling see it.
-function platformFailureDetail(error: unknown, fallback?: string): string {
-  if (!(error instanceof PlatformError)) return fallback ?? String(error);
-  if (error.status === undefined) return error.reason;
-  return `${error.reason} (HTTP ${error.status})`;
 }
 
 // Whether a failure describes the repository's shared quota or credential

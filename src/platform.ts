@@ -66,6 +66,17 @@ export const relationshipSections = {
   blockedBy: "Blocked by",
 } as const;
 
+// Postern can include a response body in its error message. Format the
+// diagnostic at the host boundary, after quota and refusal handling see it.
+export function platformFailureDetail(
+  error: unknown,
+  fallback?: string,
+): string {
+  if (!(error instanceof PlatformError)) return fallback ?? String(error);
+  if (error.status === undefined) return error.reason;
+  return `${error.reason} (HTTP ${error.status})`;
+}
+
 // The branch an issue's runs use.
 export function runBranch(issue: number): string {
   return `factory/issue-${issue}`;
