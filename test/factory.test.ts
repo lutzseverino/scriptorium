@@ -2032,17 +2032,12 @@ const pausing = { paused: limit };
 const pausedRun = { paused: limit };
 const pausedLabels = ["ready-for-agent", "factory:paused"];
 
-test("adding the skip label leaves running work, outcomes, retries and resumes unchanged", () => {
+test("adding skip alone leaves an active writer and its open PR outcome alone", () => {
   for (const ended of [
     null,
-    none,
     { timedOut: false, pullRequest: "open" } as const,
-    { interrupted: true } as const,
-    pausing,
-    pausedRun,
   ]) {
-    const labels = ended === pausedRun ? pausedLabels : claimed;
-    const current = repository(widgets, [issue(4, [...labels])]);
+    const current = repository(widgets, [issue(4, [...claimed])]);
     current.configuration.labels.skip = "manual-delivery";
     const input = {
       repositories: [current],
@@ -2052,13 +2047,53 @@ test("adding the skip label leaves running work, outcomes, retries and resumes u
     const before = decide(input);
     current.issues[0].labels.push("manual-delivery");
     const after = decide(input);
-    // A running issue's pickup skip can change wording; its run decisions
-    // must stay the same, including eventual retry and relaunch decisions.
+    assert.deepEqual(
+      after.filter(({ kind }) => kind !== "skip"),
+      ended ? [{ kind: "keep", ...at(4) }] : [],
+    );
     assert.deepEqual(
       after.filter(({ kind }) => kind !== "skip"),
       before.filter(({ kind }) => kind !== "skip"),
-      JSON.stringify(ended),
     );
+  }
+});
+
+test("adding skip excludes retries and resumes of exited runs", () => {
+  for (const [ending, labels] of [
+    [none, claimed],
+    [{ interrupted: true } as const, claimed],
+    [pausedRun, pausedLabels],
+  ] as const) {
+    const issueLabels = [...labels];
+    const current = repository(widgets, [issue(4, issueLabels)]);
+    current.configuration.labels.skip = "manual-delivery";
+    const input = {
+      repositories: [current],
+      runs: [run(4, { ended: ending })],
+      usage: { "claude-code": 10 },
+    };
+    const [launch] = launches(decide(input));
+    if (ending === none) assert.equal(launch?.continuation.attempt, 2);
+    else assert.equal(launch?.continuation.relaunch, true);
+
+    issueLabels.push("manual-delivery");
+    const decisions = decide(input);
+    if (ending === none) {
+      assert.deepEqual(decisions, [
+        {
+          kind: "fail",
+          ...at(4),
+          failure:
+            "the run ended without an open pull request, and its retry did not launch: labelled `manual-delivery`; delivered outside the factory",
+          log: log(4),
+        },
+      ]);
+    } else {
+      assert.deepEqual(decisions, [{ kind: "release", ...at(4) }]);
+    }
+
+    current.issues[0].labels = ["ready-for-agent", "manual-delivery"];
+    assert.deepEqual(launches(decide({ ...input, runs: [] })), []);
   }
 });
 

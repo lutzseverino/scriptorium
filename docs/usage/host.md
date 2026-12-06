@@ -243,17 +243,35 @@ does not authorize publication or a live host edit.
    version bump or synchronized repository adoption is required. After the
    release is published, schema metadata can move to its
    [tag-pinned schema](https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v5.0.0/schemas/factory-configuration.schema.json).
-4. From the v5 checkout, run
+4. Before promotion, check each retained run clone against its expected
+   factory branch and confirm that `HEAD` resolves to a commit. V5 holds
+   relaunches for a different branch, detached HEAD or unresolved HEAD.
+   Preserve staged, unstaged and untracked work before repairing a checkout.
+   Review issues and PRs carrying the configured
+   [skip label](factory-configuration.md#label-roles), including closed, unmerged
+   PRs on branches that may be reused. A skipped issue can release a paused
+   or interrupted claim. A skipped PR on the factory branch or the retained
+   checkout branch can hold triage, writer and review launches. A skipped PR
+   can also hold a writer or reviewer that targets it. An already running
+   writer continues.
+5. Check consumers of the [GitHub quota diagnostics](#github-quota-accounting).
+   The existing quota-hold line now appends `resource`, `reset` and
+   `requestId`. Transport failure diagnostics report a reason and the HTTP
+   status when available. Update consumers that rely on the old line endings
+   or raw diagnostic text before promotion.
+6. From the v5 checkout, run
    `node src/main.ts status /path/to/candidate-host.json --json` to validate
    the candidate configuration and inspect gates before the separately
    authorized host promotion. [Model advice](#model-advice) contains decisions
    from the last admission pass; provider-only observations are partial and
    never permit a hand launch to substitute a pinned model.
-5. Promote the authorized release and configuration together under the host's
-   normal stop/restart procedure. Preserve the state directory: interrupted,
-   paused and merge relaunches retain their recorded model and effort, and
-   historical outage stand-ins remain readable. Confirm new run decisions
-   explain primary authority, actual choice or wait, declined candidates and
+7. Preserve a pre-promotion copy of the state directory and v4 configuration
+   for recovery. Rollback using state written by a live v5 host remains
+   unverified. Promote the authorized release and configuration together
+   under the host's normal stop/restart procedure. Interrupted, paused and
+   merge relaunches retain their recorded model and effort, and historical
+   outage stand-ins remain readable. Confirm new run decisions explain
+   primary authority, actual choice or wait, declined candidates and
    requested diversity. Provider capacity, usage and owner holds still apply;
    a provider switch cannot clear shared capacity, repository or quota holds.
 
@@ -1995,6 +2013,40 @@ reset appear on the existing run comment, with no owner action requested.
 This is the repository quota counterpart of the provider
 [usage hold](#usage-thresholds), as [ADR 0013](../adr/0013-detect-github-quota-exhaustion-in-the-host.md)
 amends ADR 0003; usage holds remain provider-only.
+
+### GitHub quota accounting
+
+The host log's `GitHub quota` lines account for GitHub HTTP calls made through
+Postern with the host repository token. This covers REST and GraphQL, every
+page of a paginated read, runner polling through Postern, and the existing
+quota probes. Each polling pass and run-exit observation has its own `pass`
+ID. For each repository the `pass-end` line reports `attempted` fetches and
+`observed` HTTP responses, including error statuses. An observed count of zero
+means the hook saw no HTTP responses for that repository in that pass. A
+transport failure has no observed response. A pass that failed, was
+interrupted, or contains an unfinished exchange is incomplete. A
+`pass-start` with no matching `pass-end` also means the record is incomplete.
+
+Each `exchange` line records available quota resource, remaining balance,
+server reset, request ID, and the exact `graphqlCost` only if the existing
+GraphQL response supplies `data.rateLimit.cost`. Missing facts are
+`unavailable`. Remaining balances reflect the shared quota and can change
+between two host requests as other consumers use it.
+[GitHub GraphQL rate-limit reference](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)
+
+In the existing `quota held until` line, `resource`, `reset`, and `requestId`
+refer to the response that triggered the hold. A later probe can supply the
+hold deadline under the existing fallback rules. Its headers do not fill in
+missing facts about the triggering response.
+
+Installation is `unavailable` on the host's token-only path, including after
+refresh. The `postern-fetch-only` coverage field means host totals are partial:
+Git subprocess traffic, runner entry-point traffic, provider traffic, and
+requests made with separate user or attachment-upload credentials are outside
+this observation. Redirects followed within fetch also make coverage
+incomplete. Sandbox accounting is tracked in
+[Scriptorium #376](https://github.com/lutzseverino/scriptorium/issues/376) and
+updater accounting in [homelab #506](https://github.com/lutzseverino/homelab/issues/506).
 
 ### Usage reads
 

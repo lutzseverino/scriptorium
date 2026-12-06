@@ -20,6 +20,7 @@ import { test, type TestContext } from "node:test";
 import type { RunOptions, RunResult } from "@ai-hero/sandcastle";
 import type { DockerOptions } from "@ai-hero/sandcastle/sandboxes/docker";
 import {
+  connect,
   PlatformError,
   type Account,
   type Comment,
@@ -762,7 +763,7 @@ function fakePlatform(
           assert.equal(options.path, "/graphql");
           const body = options.body as {
             query: string;
-            variables: { number: number };
+            variables: { number: number; label?: string };
           };
           if (body.query.includes("FactoryRepositoryOwner")) {
             await request("repositoryOwner");
@@ -791,6 +792,51 @@ function fakePlatform(
               status: 200,
               headers: {},
               data: { data: { viewer: { login: viewer?.login } } },
+            };
+          }
+          if (body.query.includes("FactorySkippedPullRequests")) {
+            await request("skippedPullRequests");
+            const nodes = state[repository]
+              .filter(
+                (issue) =>
+                  issue.isPullRequest &&
+                  issue.labels.includes(body.variables.label!),
+              )
+              .flatMap(({ number }) => {
+                const pr = state[repository]
+                  .flatMap((issue) => [
+                    ...issue.branchPullRequests,
+                    ...issue.pullRequests,
+                  ])
+                  .find(
+                    (pr): pr is PullRequest =>
+                      typeof pr !== "string" && pr.number === number,
+                  );
+                assert.ok(pr, `PR #${number} exists`);
+                return pr.state === "merged"
+                  ? []
+                  : [
+                      {
+                        number,
+                        headRefName: pr.headBranch,
+                        isCrossRepository: pr.crossRepository,
+                      },
+                    ];
+              });
+            return {
+              status: 200,
+              headers: {},
+              data: {
+                data: {
+                  repository: {
+                    pullRequests: {
+                      totalCount: nodes.length,
+                      nodes,
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                    },
+                  },
+                },
+              },
             };
           }
           if (body.query.includes("FactoryReleaseHold")) {
@@ -1263,6 +1309,7 @@ function host(
   }: {
     wrapConnection?: (
       connection: ConnectionWithLinkAdditions,
+      options: ConnectOptions,
     ) => ConnectionWithLinkAdditions;
     repositories: Record<string, IssueSpec[]>;
     remotes: Record<string, string>;
@@ -1380,7 +1427,7 @@ function host(
           "No platform adapter serves the remote on host git.example.test.",
         );
       const connection = github.connect(name, options);
-      return wrapConnection ? wrapConnection(connection) : connection;
+      return wrapConnection ? wrapConnection(connection, options) : connection;
     },
     git: async (_token, cwd, args) => {
       gitCalls.push({ cwd, args });
@@ -3531,7 +3578,7 @@ test("a failed write stops only its repository's decisions for the pass", async 
   ]);
   assert.ok(
     run.reports.includes(
-      "acme/widgets#4 claim failed, so acme/widgets waits for the next pass: PlatformError: the platform refused the edit",
+      "acme/widgets#4 claim failed, so acme/widgets waits for the next pass: forbidden",
     ),
     run.reports.join("\n"),
   );
@@ -5559,6 +5606,119 @@ test("a cross-repository parent holds pickup with a comment and status reason un
   assert.match(
     child.comments.join("\n"),
     /Resolved: this reason no longer holds the issue/,
+  );
+});
+
+test("host passes use the Postern fetch hook across token refresh and interruption", async (t) => {
+  const repository = "acme/widgets";
+  const firstToken = "synthetic-first-host-token";
+  const nextToken = "synthetic-refreshed-host-token";
+  const credentials: (string | null)[] = [];
+  const inFlight = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let interrupt = false;
+  let observeNext = true;
+  const run = host(t, {
+    repositories: { [repository]: [] },
+    remotes: { [repository]: remote(t, factoryFiles) },
+    tokens: { [repository]: firstToken },
+    wrapConnection(connection, options) {
+      const real = connect(`https://github.com/${repository}`, options);
+      return {
+        ...connection,
+        issueTracker: {
+          ...connection.issueTracker,
+          async issues(...args) {
+            if (observeNext) {
+              observeNext = false;
+              await real.access.requestPages({
+                path: `/repos/${repository}/issues`,
+              });
+            }
+            return connection.issueTracker.issues(...args);
+          },
+        },
+      };
+    },
+  });
+  t.mock.method(globalThis, "fetch", async (input: URL, init: RequestInit) => {
+    assert.equal(input.pathname, `/repos/${repository}/issues`);
+    credentials.push(new Headers(init.headers).get("authorization"));
+    if (interrupt) {
+      inFlight.resolve();
+      await resume.promise;
+    }
+    return Response.json([], {
+      headers: input.searchParams.has("page")
+        ? {}
+        : {
+            link: `<https://api.github.com${input.pathname}?page=2>; rel="next"`,
+            "x-ratelimit-resource": "core",
+            "x-ratelimit-remaining": "42",
+          },
+    });
+  });
+  await run.tick();
+  run.tokens[repository] = nextToken;
+  run.clock.now = new Date(run.clock.now.getTime() + 61 * 60_000);
+  observeNext = true;
+  await run.tick();
+  assert.deepEqual(
+    credentials,
+    [firstToken, firstToken, nextToken, nextToken].map(
+      (token) => `Bearer ${token}`,
+    ),
+  );
+  function entries() {
+    return run.reports
+      .filter((line) => line.startsWith("GitHub quota {"))
+      .map((line) => JSON.parse(line.slice("GitHub quota ".length)));
+  }
+  const completed = entries().filter((entry) => entry.event === "pass-end");
+  assert.equal(completed.length, 2);
+  assert.notEqual(completed[0].pass, completed[1].pass);
+  for (const { pass, attempted, observed, outcome } of completed) {
+    assert.equal(outcome, "completed");
+    assert.equal(attempted, 2);
+    assert.equal(observed, 2);
+    const exchanges = entries().filter(
+      (entry) => entry.event === "exchange" && entry.pass === pass,
+    );
+    assert.equal(exchanges.length, 2);
+    assert.ok(
+      exchanges.every(
+        (entry) =>
+          entry.role === "host" &&
+          entry.installation === "unavailable" &&
+          entry.repository === repository,
+      ),
+    );
+  }
+  assert.doesNotMatch(
+    run.reports.join("\n"),
+    /synthetic-(first|refreshed)-host-token/,
+  );
+
+  interrupt = true;
+  observeNext = true;
+  const tick = run.tick();
+  await inFlight.promise;
+  try {
+    run.interrupt();
+    const ended = entries()
+      .filter((entry) => entry.event === "pass-end")
+      .at(-1);
+    assert.equal(ended.outcome, "interrupted");
+    assert.equal(ended.incomplete, true);
+    assert.equal(ended.attempted, 1);
+    assert.equal(ended.observed, 0);
+  } finally {
+    resume.resolve();
+    await tick;
+  }
+  assert.equal(
+    entries().filter((entry) => entry.event === "pass-end").length,
+    3,
   );
 });
 
@@ -7636,16 +7796,18 @@ test("a failed closed-issue label removal is rediscovered after restart without 
   const failure = "acme/widgets#4 factory:needs-input";
   run.github.failedRemovals.set(
     failure,
-    new PlatformError("unavailable", "temporary label write failure"),
+    new PlatformError("unavailable", "temporary label write failure", {
+      status: 503,
+    }),
   );
   await run.tick();
   assert.deepEqual(run.github.find("acme/widgets", 4).labels, [
     "factory:needs-input",
     "factory:failed",
   ]);
-  assert.ok(
-    run.reports.some((line) => line.includes("temporary label write failure")),
-  );
+  const log = run.reports.join("\n");
+  assert.match(log, /its platform reads failed: unavailable \(HTTP 503\)/);
+  assert.doesNotMatch(log, /temporary label write failure/);
   run.github.failedRemovals.delete(failure);
   const restarted = run.restart();
   await restarted.tick();
@@ -8342,6 +8504,102 @@ for (const orphan of [false, true])
       "skipping did not consume the PR head",
     );
   });
+
+for (const config of [
+  conventions,
+  {
+    version: 3,
+    labels: {
+      ready: conventions.labels.ready,
+      running: conventions.labels.running,
+      failed: conventions.labels.failed,
+      paused: conventions.labels.paused,
+    },
+    modelLabelPrefix: conventions.modelLabelPrefix,
+    contractResult,
+    runKinds: {
+      implement: { skill: conventions.skill, arguments: conventions.arguments },
+    },
+  },
+])
+  for (const orphaned of [true, false])
+    test(`an implement-only repository honors skip on its merge target, version ${config.version}, orphaned: ${orphaned}`, async (t) => {
+      const skip = "manual-delivery";
+      const bare = remote(t, {
+        ...factoryFiles,
+        ".scriptorium/config.json": JSON.stringify({
+          ...config,
+          labels: { ...config.labels, skip },
+        }),
+      });
+      const repository = "acme/widgets";
+      const run = host(t, {
+        repositories: {
+          [repository]: [
+            {
+              number: 4,
+              labels: orphaned ? ["factory:running"] : [config.labels.ready],
+            },
+            { number: 40, isPullRequest: true, labels: [] },
+          ],
+        },
+        remotes: { [repository]: bare },
+      });
+
+      if (!orphaned) await run.tick();
+      const count = run.launched.length;
+      const pr = publishedPR(bare);
+      advanceDefault(bare);
+      run.github.find(repository, 4).branchPullRequests.push(pr);
+      const target = run.github.find(repository, pr.number);
+      target.labels = [skip];
+      if (!orphaned) {
+        run.launched[0].finish();
+        await run.drain();
+      }
+      await run.tick();
+      await run.tick();
+      assert.equal(
+        run.launched.length,
+        count,
+        "a skipped PR stays on hand delivery",
+      );
+      target.labels = [];
+      run.github.failedRequests.set(
+        `${repository} skippedPullRequests`,
+        new PlatformError("invalidResponse", "unreadable"),
+      );
+      await run.tick();
+      assert.equal(
+        run.launched.length,
+        count,
+        "an unreadable skip label waits",
+      );
+      run.github.failedRequests.delete(`${repository} skippedPullRequests`);
+      const decisions = await run.tick();
+      assert.equal(
+        run.launched.length,
+        count + 1,
+        "removing skip leaves the head eligible",
+      );
+      const launch = decisions.find((decision) => decision.kind === "launch");
+      assert.equal(launch?.continuation.mergeRelaunch?.number, pr.number);
+
+      target.labels = [skip];
+      run.interrupt();
+      const restarted = run.restart();
+      await restarted.tick();
+      await restarted.tick();
+      assert.equal(
+        run.launched.length,
+        count + 1,
+        "the running merge cannot restart with skip",
+      );
+      target.labels = [];
+      const [resumed] = launchesOf(await restarted.tick());
+      assert.equal(run.launched.length, count + 2, run.reports.join("\n"));
+      assert.equal(resumed?.continuation.mergeRelaunch?.number, pr.number);
+    });
 
 test("a merged closing-reference PR closes its issue and clears factory state", async (t) => {
   const bare = remote(t, factoryFiles);
@@ -9637,6 +9895,885 @@ const kindsFiles = {
   ...factoryFiles,
   ".scriptorium/config.json": JSON.stringify(kindsConventions),
 };
+
+for (const read of [
+  {
+    diagnostic: "release hold read failed",
+    files: releaseHoldFiles,
+    query: "FactoryReleaseHold",
+  },
+  {
+    diagnostic: "gate read failed",
+    files: kindsFiles,
+    query: "FactoryGatedPullRequests",
+  },
+  {
+    diagnostic: "factory hold read failed",
+    files: factoryHoldFiles,
+    query: "FactoryHoldIssues",
+  },
+  { diagnostic: "its platform reads failed", files: factoryFiles, query: null },
+  {
+    diagnostic: "skipped pull request read failed",
+    files: {
+      ...factoryFiles,
+      ".scriptorium/config.json": JSON.stringify({
+        ...conventions,
+        labels: { ...conventions.labels, skip: "manual-delivery" },
+      }),
+    },
+    query: "FactorySkippedPullRequests",
+  },
+]) {
+  for (const { reason, remaining, detail } of [
+    {
+      reason: "forbidden",
+      remaining: "42",
+      detail: "Resource not accessible by integration",
+    },
+    {
+      reason: "rateLimited",
+      remaining: "0",
+      detail: "API rate limit exceeded",
+    },
+  ] as const)
+    test(`a ${reason} platform failure omits response-body text from the host log (${read.diagnostic})`, async (t) => {
+      const repository = "acme/widgets";
+      const bodyMarker = "synthetic-platform-failure-body-token";
+      const message = `${detail}: ${bodyMarker}`;
+      const requests: string[] = [];
+      let failure: unknown;
+      async function capture<T>(request: () => Promise<T>): Promise<T> {
+        try {
+          return await request();
+        } catch (error) {
+          failure = error;
+          throw error;
+        }
+      }
+      const run = host(t, {
+        repositories: {
+          [repository]:
+            read.query === "FactoryHoldIssues" ? [{ number: 4 }] : [],
+        },
+        remotes: { [repository]: remote(t, read.files) },
+        wrapConnection(connection, options) {
+          const real = connect(`https://github.com/${repository}`, options);
+          return {
+            ...connection,
+            issueTracker: {
+              ...connection.issueTracker,
+              issues:
+                read.query === null
+                  ? () => capture(() => real.issueTracker.issues())
+                  : connection.issueTracker.issues,
+            },
+            access: {
+              ...connection.access,
+              async request(request) {
+                const query = (request.body as { query?: string } | undefined)
+                  ?.query;
+                if (request.path === "/rate_limit")
+                  return real.access.request(request);
+                if (
+                  read.query !== null &&
+                  query?.startsWith(`query ${read.query}(`)
+                )
+                  return capture(() => real.access.request(request));
+                return connection.access.request(request);
+              },
+            },
+          };
+        },
+      });
+      t.mock.method(globalThis, "fetch", async (url: URL) => {
+        requests.push(url.pathname);
+        if (url.pathname === "/rate_limit")
+          return Response.json({ resources: { core: { remaining: 42 } } });
+        assert.equal(url.pathname, "/graphql");
+        return Response.json(
+          { message },
+          {
+            status: 403,
+            headers: {
+              "x-ratelimit-resource": "graphql",
+              "x-ratelimit-remaining": remaining,
+              "x-ratelimit-reset": "1791547320",
+              "x-github-request-id": "failing-id",
+            },
+          },
+        );
+      });
+
+      await run.tick();
+      assert.ok(failure instanceof PlatformError);
+      assert.equal(failure.reason, reason);
+      assert.equal(failure.platformMessage, message);
+      assert.ok(failure.message.endsWith(message));
+      assert.equal(run.launched.length, 0);
+      if (reason === "rateLimited") {
+        assert.match(
+          run.reports.join("\n"),
+          /quota held until 2026-10-09T12:02:00\.000Z: GitHub rate limit resource=graphql .*requestId=failing-id/,
+        );
+        await run.tick();
+        assert.deepEqual(requests, ["/graphql", "/rate_limit"]);
+      } else {
+        assert.deepEqual(requests, ["/graphql"]);
+        assert.doesNotMatch(run.reports.join("\n"), /quota held until/);
+      }
+
+      const log = run.reports.join("\n");
+      assert.ok(
+        !log.includes(bodyMarker) && !log.includes(detail),
+        "the entire host log omits the response message",
+      );
+      // A quota hold supersedes the platform-read pause before it is reported.
+      if (read.query === null && reason === "rateLimited") {
+        assert.match(log, /is paused: GitHub rate limit; quota held until/);
+      } else {
+        assert.match(
+          log,
+          new RegExp(`${read.diagnostic}: ${reason} \\(HTTP 403\\)`),
+        );
+      }
+    });
+}
+
+test("an unreadable GitHub contract file pauses platform reads without exposing its contents", async (t) => {
+  const repository = "acme/widgets";
+  const path = `/repos/${repository}/contents/.github/issue-contracts.json`;
+  const run = host(t, {
+    repositories: { [repository]: [{ number: 4 }] },
+    remotes: { [repository]: remote(t, factoryFiles) },
+    wrapConnection(connection, options) {
+      const real = connect(`https://github.com/${repository}`, options);
+      return {
+        ...connection,
+        access: {
+          ...connection.access,
+          request: (request) =>
+            request.path.startsWith(`${path}?`)
+              ? real.access.request(request)
+              : connection.access.request(request),
+        },
+      };
+    },
+  });
+  let contents = "Draft";
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    assert.equal(url.pathname, path);
+    return Response.json({
+      type: "file",
+      encoding: "base64",
+      sha: "b".repeat(40),
+      content: Buffer.from(contents).toString("base64"),
+      size: Buffer.byteLength(contents),
+    });
+  });
+
+  await run.tick();
+  const reason =
+    "its platform reads failed: SyntaxError: Invalid JSON in contract storage";
+  const { state, cause, reason: savedReason } = run.status().repositories[0];
+  assert.deepEqual(
+    {
+      journal: run.reports.find((line) => line.includes("is paused:")),
+      pause: { state, cause, reason: savedReason },
+    },
+    {
+      journal: `${repository} is paused: ${reason}`,
+      pause: { state: "paused", cause: "host", reason },
+    },
+  );
+  assert.ok(!run.reports.join("\n").includes(contents));
+  assert.ok(!JSON.stringify(run.status()).includes(contents));
+  assert.equal(run.launched.length, 0);
+
+  contents = JSON.stringify({ mode: "prepared" });
+  await run.tick();
+  assert.equal(run.status().repositories[0].state, "running");
+  assert.equal(run.launched.length, 1);
+});
+
+const skipLabel = "manual-delivery";
+const skipRepository = "acme/widgets";
+const skipConfigurations = [conventions, kindsConventions];
+
+function skipRemote(
+  t: TestContext,
+  config: (typeof skipConfigurations)[number],
+) {
+  return remote(t, {
+    ...factoryFiles,
+    ".scriptorium/config.json": JSON.stringify({
+      ...config,
+      labels: { ...config.labels, skip: skipLabel },
+    }),
+  });
+}
+
+for (const config of skipConfigurations) {
+  test(`restart checks the retained clone's branch against a skipped partial PR, v${config.version}`, async (t) => {
+    const bare = skipRemote(t, config);
+    const pr = {
+      ...publishedPR(bare, "implement/partial-369"),
+      body: "Part of #4",
+    };
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [
+          { number: 4, labels: [config.labels.ready] },
+          {
+            number: pr.number,
+            isPullRequest: true,
+            labels: [],
+            branchPullRequests: [pr],
+          },
+        ],
+      },
+      remotes: { [skipRepository]: bare },
+    });
+
+    await run.tick();
+    assert.equal(run.launched.length, 1);
+    const checkout = run.launched[0].options.cwd!;
+    const approvedBranch = git(checkout, ["branch", "--show-current"]).trim();
+    git(checkout, ["switch", "--quiet", pr.headBranch]);
+    assert.equal(git(checkout, ["rev-parse", "HEAD"]).trim(), pr.headCommit);
+    write(checkout, { "untracked.txt": "unfinished work" });
+    const target = run.github.find(skipRepository, pr.number);
+    target.labels = [skipLabel];
+    run.interrupt();
+    const restarted = run.restart();
+
+    const skipped = await restarted.tick();
+    await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    assert.ok(
+      skipped.some(
+        (decision) =>
+          decision.kind === "skip" &&
+          decision.issue === 4 &&
+          decision.reason.includes(`PR #${pr.number}`) &&
+          decision.reason.includes(skipLabel),
+      ),
+    );
+    assert.equal(
+      git(checkout, ["branch", "--show-current"]).trim(),
+      pr.headBranch,
+    );
+    assert.ok(
+      run.github.find(skipRepository, 4).labels.includes(config.labels.running),
+    );
+
+    target.labels = [];
+    const mismatched = await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    assert.ok(
+      mismatched.some(
+        (decision) =>
+          decision.kind === "skip" &&
+          decision.issue === 4 &&
+          decision.reason.includes(pr.headBranch) &&
+          decision.reason.includes(approvedBranch),
+      ),
+    );
+
+    git(checkout, ["switch", "--quiet", approvedBranch]);
+    const [launch] = launchesOf(await restarted.tick());
+    assert.equal(run.launched.length, 2, run.reports.join("\n"));
+    assert.equal(invocation(run.launched[1].options.prompt), "/implement #4");
+    assert.equal(run.launched[1].options.cwd, checkout);
+    assert.equal(launch?.continuation.relaunch, true);
+    assert.equal(
+      readFileSync(join(checkout, "untracked.txt"), "utf8"),
+      "unfinished work",
+    );
+  });
+
+  test(`restart holds a retained branch with a trailing non-breaking space, v${config.version}`, async (t) => {
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [{ number: 4, labels: [config.labels.ready] }],
+      },
+      remotes: { [skipRepository]: skipRemote(t, config) },
+    });
+    await run.tick();
+    assert.equal(run.launched.length, 1);
+    const checkout = run.launched[0].options.cwd!;
+    const expectedBranch = "factory/issue-4";
+    const otherBranch = `${expectedBranch}\u00a0`;
+    git(checkout, ["switch", "--quiet", "-c", otherBranch]);
+    assert.equal(
+      git(checkout, ["symbolic-ref", "HEAD"]),
+      `refs/heads/${otherBranch}\n`,
+    );
+    run.interrupt();
+    const restarted = run.restart();
+
+    const decisions = await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    assert.ok(
+      decisions.some(
+        (decision) =>
+          decision.kind === "skip" &&
+          decision.issue === 4 &&
+          decision.reason.includes(
+            `on ${otherBranch}, expected ${expectedBranch}`,
+          ),
+      ),
+    );
+
+    git(checkout, ["switch", "--quiet", expectedBranch]);
+    const [launch] = launchesOf(await restarted.tick());
+    assert.equal(run.launched.length, 2);
+    assert.equal(run.launched[1].options.cwd, checkout);
+    assert.equal(launch?.continuation.relaunch, true);
+  });
+
+  test(`restart holds when the retained clone's branch cannot be read, v${config.version}`, async (t) => {
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [{ number: 4, labels: [config.labels.ready] }],
+      },
+      remotes: { [skipRepository]: skipRemote(t, config) },
+    });
+    await run.tick();
+    const checkout = run.launched[0].options.cwd!;
+    const head = join(checkout, ".git", "HEAD");
+    const original = readFileSync(head, "utf8");
+    run.interrupt();
+    const restarted = run.restart();
+
+    for (const unreadable of [
+      git(checkout, ["rev-parse", "HEAD"]),
+      "ref: refs/heads/missing\n",
+    ]) {
+      writeFileSync(head, unreadable);
+      const decisions = await restarted.tick();
+      assert.equal(run.launched.length, 1);
+      assert.ok(
+        decisions.some(
+          (decision) =>
+            decision.kind === "skip" &&
+            decision.issue === 4 &&
+            decision.reason.includes(
+              "retained clone's branch could not be read",
+            ),
+        ),
+      );
+    }
+
+    writeFileSync(head, original);
+    const [launch] = launchesOf(await restarted.tick());
+    assert.equal(run.launched.length, 2, run.reports.join("\n"));
+    assert.equal(run.launched[1].options.cwd, checkout);
+    assert.equal(launch?.continuation.relaunch, true);
+  });
+
+  test(`restart holds a retained branch whose commit is missing, v${config.version}`, async (t) => {
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [{ number: 4, labels: [config.labels.ready] }],
+      },
+      remotes: { [skipRepository]: skipRemote(t, config) },
+    });
+    await run.tick();
+    assert.equal(run.launched.length, 1);
+    const checkout = run.launched[0].options.cwd!;
+    const ref = "refs/heads/factory/issue-4";
+    const refPath = join(checkout, ".git", ref);
+    const original = readFileSync(refPath, "utf8");
+    run.interrupt();
+    writeFileSync(refPath, `${"f".repeat(40)}\n`);
+    assert.equal(git(checkout, ["symbolic-ref", "HEAD"]), `${ref}\n`);
+    assert.throws(() =>
+      git(checkout, ["rev-parse", "--verify", "HEAD^{commit}"]),
+    );
+    const restarted = run.restart();
+
+    const decisions = await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    assert.ok(
+      decisions.some(
+        (decision) =>
+          decision.kind === "skip" &&
+          decision.issue === 4 &&
+          decision.reason.includes("retained clone's branch could not be read"),
+      ),
+    );
+
+    writeFileSync(refPath, original);
+    const [launch] = launchesOf(await restarted.tick());
+    assert.equal(run.launched.length, 2);
+    assert.equal(run.launched[1].options.cwd, checkout);
+    assert.equal(launch?.continuation.relaunch, true);
+  });
+
+  test(`fresh pickup checks the PR on a released claim's branch, v${config.version}`, async (t) => {
+    const bare = skipRemote(t, config);
+    const pr = publishedPR(bare);
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [
+          { number: 4, labels: [config.labels.ready] },
+          {
+            number: pr.number,
+            isPullRequest: true,
+            labels: [skipLabel],
+            branchPullRequests: [pr],
+          },
+        ],
+      },
+      remotes: { [skipRepository]: bare },
+    });
+
+    await run.tick();
+    const restarted = run.restart();
+    await restarted.tick();
+    await restarted.tick();
+    assert.equal(run.launched.length, 0);
+    assert.deepEqual(run.github.find(skipRepository, 4).labels, [
+      config.labels.ready,
+    ]);
+    run.github.find(skipRepository, pr.number).labels = [];
+    await restarted.tick();
+    assert.equal(run.launched.length, 1, run.reports.join("\n"));
+    assert.equal(invocation(run.launched[0].options.prompt), "/implement #4");
+  });
+
+  for (const state of ["open", "closed"] as const)
+    test(`an answered implement stop checks every preserved PR, including a PR on another branch (${state}), v${config.version}`, async (t) => {
+      const bare = skipRemote(t, config);
+      const first = publishedPR(bare, "implement/first");
+      const second = {
+        ...publishedPR(bare, "implement/second"),
+        number: 41,
+        state,
+      };
+      const stop = config.version === 2 ? "factory:needs-input" : "state:owner";
+      const run = host(t, {
+        repositories: {
+          [skipRepository]: [
+            {
+              number: 4,
+              labels: [config.labels.ready, config.labels.running, stop],
+              pullRequests: [first, second],
+            },
+            { number: first.number, isPullRequest: true, labels: [] },
+            {
+              number: second.number,
+              isPullRequest: true,
+              state: state === "open" ? "OPEN" : "CLOSED",
+              labels: [skipLabel],
+            },
+          ],
+        },
+        remotes: { [skipRepository]: bare },
+      });
+
+      await run.tick();
+      const issue = run.github.find(skipRepository, 4);
+      assert.deepEqual(issue.labels, [config.labels.ready, stop]);
+      issue.labels = [config.labels.ready];
+      const restarted = run.restart();
+      await restarted.tick();
+      await restarted.tick();
+      assert.equal(run.launched.length, 0);
+      assert.deepEqual(issue.labels, [config.labels.ready]);
+
+      run.github.find(skipRepository, second.number).labels = [];
+      run.github.failedRequests.set(
+        `${skipRepository} skippedPullRequests`,
+        new PlatformError("invalidResponse", "unreadable"),
+      );
+      await restarted.tick();
+      assert.equal(run.launched.length, 0);
+      run.github.failedRequests.delete(`${skipRepository} skippedPullRequests`);
+      await restarted.tick();
+      assert.equal(run.launched.length, 1, run.reports.join("\n"));
+      assert.match(
+        run.launched[0].options.prompt!,
+        /Needs-input resume: continue PR #40.*PR #41/,
+      );
+      if (state === "closed") {
+        first.state = "closed";
+        const target = run.github.find(skipRepository, second.number);
+        target.labels = [skipLabel];
+        run.launched[0].finish();
+        await run.drain();
+        await restarted.tick();
+        await restarted.tick();
+        assert.equal(
+          run.launched.length,
+          1,
+          "an attempt-2 retry preserves both PRs",
+        );
+        target.labels = [];
+        await restarted.tick();
+        assert.equal(recordOf(run.state, 4, 2).continuation.attempt, 2);
+        assert.match(
+          run.launched[1].options.prompt!,
+          /Needs-input resume: continue PR #40.*PR #41/,
+        );
+      }
+    });
+
+  for (const orphaned of [false, true])
+    test(`an implement retry checks its branch before reusing it, v${config.version}, orphaned: ${orphaned}`, async (t) => {
+      const bare = skipRemote(t, config);
+      const pr = { ...publishedPR(bare), state: "closed" as const };
+      const run = host(t, {
+        repositories: {
+          [skipRepository]: [
+            {
+              number: 4,
+              labels: [
+                config.labels.ready,
+                ...(orphaned ? [config.labels.running] : []),
+              ],
+              branchPullRequests: orphaned ? [pr] : [],
+            },
+            {
+              number: pr.number,
+              isPullRequest: true,
+              state: "CLOSED",
+              labels: [],
+            },
+          ],
+        },
+        remotes: { [skipRepository]: bare },
+      });
+      if (!orphaned) {
+        await run.tick();
+        run.github.find(skipRepository, 4).branchPullRequests.push(pr);
+        run.launched[0].finish();
+        await run.drain();
+      }
+      const target = run.github.find(skipRepository, pr.number);
+      target.labels = [skipLabel];
+      const count = run.launched.length;
+      await run.tick();
+      await run.tick();
+      assert.equal(run.launched.length, count);
+      assert.ok(
+        !run.github
+          .find(skipRepository, 4)
+          .labels.includes(config.labels.failed),
+      );
+      target.labels = [];
+      const [launch] = launchesOf(await run.tick());
+      assert.equal(run.launched.length, count + 1, run.reports.join("\n"));
+      assert.equal(launch?.continuation.attempt, 2);
+    });
+
+  for (const end of [
+    "interrupt",
+    "usage limit",
+    "pause threshold",
+    "GitHub rate limit",
+  ] as const)
+    test(`a recorded implement run checks its PR after ${end}, v${config.version}`, async (t) => {
+      const bare = skipRemote(t, config);
+      const run = host(t, {
+        repositories: {
+          [skipRepository]: [
+            { number: 4, labels: [config.labels.ready] },
+            { number: 40, isPullRequest: true, labels: [] },
+          ],
+        },
+        remotes: { [skipRepository]: bare },
+        configuration: { usage: thresholds },
+      });
+      await run.tick();
+      const pr = publishedPR(bare);
+      run.github.find(skipRepository, 4).branchPullRequests.push(pr);
+      const target = run.github.find(skipRepository, pr.number);
+      target.labels = [skipLabel];
+      const first = run.launched[0];
+      if (end === "usage limit") {
+        endOnLimit(first);
+        first.finish(new Error("provider usage limit"));
+        await run.drain();
+        run.usage["claude-code"] = 10;
+      } else if (end === "pause threshold") {
+        run.usage["claude-code"] = 96;
+        await run.tick();
+        assert.equal(first.options.signal!.aborted, true);
+        await run.drain();
+        run.usage["claude-code"] = 10;
+      } else if (end === "GitHub rate limit") {
+        run.github.quotas[skipRepository] = { remaining: 0, reset: 1791547500 };
+        first.finish(undefined, undefined, null);
+        await run.drain();
+        run.github.quotas[skipRepository] = { remaining: 5000 };
+        run.clock.now = new Date("2026-10-09T12:05:00Z");
+      }
+      run.interrupt();
+      const restarted = run.restart();
+      await restarted.tick();
+      await restarted.tick();
+      assert.equal(run.launched.length, 1);
+      target.labels = [];
+      const [launch] = launchesOf(await restarted.tick());
+      assert.equal(run.launched.length, 2, run.reports.join("\n"));
+      assert.equal(launch?.continuation.attempt, 1);
+      assert.equal(launch?.continuation.relaunch, true);
+    });
+}
+
+test("interrupting an issue-owned reviewer on a skipped PR retains its target across host ticks", async (t) => {
+  const bare = skipRemote(t, kindsConventions);
+  const pr = publishedPR(bare, "implement/other-branch");
+  const run = host(t, {
+    repositories: {
+      [skipRepository]: [
+        { number: 4, labels: ["state:ready"] },
+        { number: pr.number, isPullRequest: true, labels: [] },
+      ],
+    },
+    remotes: { [skipRepository]: bare },
+  });
+  await run.tick();
+  run.github.find(skipRepository, 4).pullRequests.push(pr);
+  run.github.drafts.add(pr.number);
+  run.launched[0].finish();
+  await run.drain();
+  await run.tick();
+  assert.equal(invocation(run.launched[1].options.prompt), "/review #40");
+
+  const target = run.github.find(skipRepository, pr.number);
+  target.labels = [skipLabel];
+  await run.tick();
+  assert.equal(
+    run.launched[1].options.signal!.aborted,
+    false,
+    "skip does not stop a running writer",
+  );
+  run.interrupt();
+  const restarted = run.restart();
+  await restarted.tick();
+  await restarted.tick();
+  assert.equal(run.launched.length, 2);
+
+  target.labels = [];
+  await restarted.tick();
+  assert.equal(run.launched.length, 3, run.reports.join("\n"));
+  assert.equal(invocation(run.launched[2].options.prompt), "/review #40");
+});
+
+test("issue-owned review handoff, hand-back and hand-back retry each check the target PR", async (t) => {
+  const bare = skipRemote(t, kindsConventions);
+  const run = host(t, {
+    repositories: {
+      [skipRepository]: [
+        { number: 4, labels: ["state:ready"] },
+        { number: 40, isPullRequest: true, labels: [] },
+      ],
+    },
+    remotes: { [skipRepository]: bare },
+  });
+  await run.tick();
+  const pr = publishedPR(bare, "implement/handoff");
+  run.github.find(skipRepository, 4).pullRequests.push(pr);
+  run.github.drafts.add(pr.number);
+  const target = run.github.find(skipRepository, pr.number);
+  for (const [phase, command, attempt] of [
+    ["review handoff", "/review #40", 1],
+    ["review hand-back", "/implement #4", 1],
+    ["hand-back retry", "$implement #4", 2],
+  ] as const) {
+    target.labels = [skipLabel];
+    if (phase === "hand-back retry") {
+      pr.state = "closed";
+      target.state = "CLOSED";
+    }
+    const count = run.launched.length;
+    run.launched[count - 1].finish();
+    await run.drain();
+    await run.tick();
+    await run.tick();
+    assert.equal(run.launched.length, count, phase);
+    target.labels = [];
+    const [launch] = launchesOf(await run.tick());
+    assert.equal(run.launched.length, count + 1, run.reports.join("\n"));
+    assert.equal(
+      run.launched[count].options.prompt!.split("\n", 1)[0],
+      command,
+    );
+    assert.equal(launch?.continuation.attempt, attempt);
+    assert.equal(launch?.continuation.target?.number, pr.number);
+  }
+});
+
+test("a review-enabled orphan claim checks its merge relaunch and its resumed merge", async (t) => {
+  const bare = skipRemote(t, kindsConventions);
+  const pr = publishedPR(bare);
+  advanceDefault(bare);
+  const run = host(t, {
+    repositories: {
+      [skipRepository]: [
+        {
+          number: 4,
+          labels: ["state:ready", "factory:running"],
+          branchPullRequests: [pr],
+        },
+        { number: pr.number, isPullRequest: true, labels: [skipLabel] },
+      ],
+    },
+    remotes: { [skipRepository]: bare },
+  });
+  await run.tick();
+  await run.tick();
+  assert.equal(run.launched.length, 0);
+  const target = run.github.find(skipRepository, pr.number);
+  target.labels = [];
+  const [merge] = launchesOf(await run.tick());
+  assert.equal(merge?.continuation.mergeRelaunch?.number, pr.number);
+  assert.equal(invocation(run.launched[0].options.prompt), "/review #40");
+
+  target.labels = [skipLabel];
+  run.interrupt();
+  const restarted = run.restart();
+  await restarted.tick();
+  await restarted.tick();
+  assert.equal(run.launched.length, 1);
+  target.labels = [];
+  const [resume] = launchesOf(await restarted.tick());
+  assert.equal(run.launched.length, 2, run.reports.join("\n"));
+  assert.equal(resume?.continuation.mergeRelaunch?.number, pr.number);
+  assert.equal(invocation(run.launched[1].options.prompt), "/review #40");
+});
+
+test("an unlabelled review target still checks other PRs on its head branch", async (t) => {
+  const bare = skipRemote(t, kindsConventions);
+  const pr = {
+    ...publishedPR(bare, "change/shared-head"),
+    author: { login: "owner", bot: false },
+  };
+  const sibling = {
+    ...pr,
+    number: 41,
+    baseBranch: "maintenance",
+    author: { login: "untrusted", bot: false },
+  };
+  const run = host(t, {
+    repositories: {
+      [skipRepository]: [
+        {
+          number: pr.number,
+          isPullRequest: true,
+          labels: [],
+          branchPullRequests: [pr],
+        },
+        {
+          number: sibling.number,
+          isPullRequest: true,
+          labels: [skipLabel],
+          branchPullRequests: [sibling],
+        },
+      ],
+    },
+    remotes: { [skipRepository]: bare },
+  });
+  await run.tick();
+  await run.tick();
+  assert.equal(run.launched.length, 0);
+  assert.ok(!run.github.drafts.has(pr.number));
+  run.github.find(skipRepository, sibling.number).labels = [];
+  await run.tick();
+  assert.equal(run.launched.length, 1, run.reports.join("\n"));
+  assert.equal(invocation(run.launched[0].options.prompt), "/review #40");
+});
+
+test("a fork PR's skip label does not hold a same-named branch in the served repository", async (t) => {
+  const bare = skipRemote(t, conventions);
+  const pr = { ...publishedPR(bare), crossRepository: true };
+  const run = host(t, {
+    repositories: {
+      [skipRepository]: [
+        { number: 4, labels: [conventions.labels.ready] },
+        {
+          number: pr.number,
+          isPullRequest: true,
+          labels: [skipLabel],
+          branchPullRequests: [pr],
+        },
+      ],
+    },
+    remotes: { [skipRepository]: bare },
+  });
+  await run.tick();
+  await run.tick();
+  assert.equal(run.launched.length, 1);
+  assert.equal(invocation(run.launched[0].options.prompt), "/implement #4");
+});
+
+test("fresh triage checks the PR on its published run branch before claiming", async (t) => {
+  const bare = skipRemote(t, kindsConventions);
+  const pr = { ...publishedPR(bare), body: "Part of #4" };
+  const run = host(t, {
+    repositories: {
+      [skipRepository]: [
+        { number: 4, labels: ["state:triage"] },
+        {
+          number: pr.number,
+          isPullRequest: true,
+          labels: [skipLabel],
+          branchPullRequests: [pr],
+        },
+      ],
+    },
+    remotes: { [skipRepository]: bare },
+  });
+
+  const decisions = await run.tick();
+  assert.equal(run.launched.length, 0);
+  assert.deepEqual(run.github.find(skipRepository, 4).labels, ["state:triage"]);
+  assert.ok(
+    decisions.some(
+      (decision) =>
+        decision.kind === "skip" &&
+        decision.issue === 4 &&
+        decision.reason.includes(`PR #${pr.number}`) &&
+        decision.reason.includes(skipLabel),
+    ),
+  );
+
+  run.github.find(skipRepository, pr.number).labels = [];
+  await run.tick();
+  assert.equal(run.launched.length, 1);
+  const { cwd, prompt } = run.launched[0].options;
+  assert.equal(invocation(prompt), "/triage #4");
+  assert.equal(git(cwd!, ["rev-parse", "HEAD"]).trim(), pr.headCommit);
+});
+
+for (const skipAtRestart of [false, true])
+  test(`issue triage checks skip before its first claim and before restarting a worker, skip at restart: ${skipAtRestart}`, async (t) => {
+    const bare = skipRemote(t, kindsConventions);
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [{ number: 4, labels: ["state:triage", skipLabel] }],
+      },
+      remotes: { [skipRepository]: bare },
+    });
+    await run.tick();
+    await run.tick();
+    assert.equal(run.launched.length, 0);
+    const issue = run.github.find(skipRepository, 4);
+    issue.labels = ["state:triage"];
+    await run.tick();
+    assert.equal(invocation(run.launched[0].options.prompt), "/triage #4");
+    run.interrupt();
+    if (skipAtRestart) issue.labels.push(skipLabel);
+    const restarted = run.restart();
+    await restarted.tick();
+    await restarted.tick();
+    assert.equal(run.launched.length, skipAtRestart ? 1 : 2);
+    if (!skipAtRestart)
+      assert.equal(invocation(run.launched[1].options.prompt), "/triage #4");
+  });
 
 for (const scenario of [
   "unchanged",
@@ -11048,14 +12185,12 @@ test("a finding write that fails transiently holds the result comment until a la
       comment.includes("scriptorium:run-result"),
     ),
   );
-  assert.ok(
-    run.reports.some((line) =>
-      /acme\/widgets#4 findings are not all filed; a later pass retries them: .*The platform did not answer/.test(
-        line,
-      ),
-    ),
-    run.reports.join("\n"),
+  const log = run.reports.join("\n");
+  assert.match(
+    log,
+    /^acme\/widgets#4 findings are not all filed; a later pass retries them: unavailable$/m,
   );
+  assert.doesNotMatch(log, /The platform did not answer/);
   const { provenance, findingRecords } = recordOf(run.state, 4, 1);
   const savedBody = `Retry twice.\n\n<!-- scriptorium:filing-run {"run":"${provenance.id}"} -->\n<!-- repo-canon:run {"format":"repo-canon/run/v1","run":"${provenance.id}"} -->`;
   assert.deepEqual(findingRecords, [
@@ -11185,7 +12320,7 @@ test("factory findings require a host-recorded run citation and its filing ident
 
 for (const draft of [true, false])
   test(`an unowned trusted ${draft ? "draft" : "ready"} PR starts review against its PR body and resumes the explicit target`, async (t) => {
-    const bare = remote(t, kindsFiles);
+    const bare = skipRemote(t, kindsConventions);
     const pr = {
       ...publishedPR(bare, "grill/domain"),
       number: 42,
@@ -11198,7 +12333,7 @@ for (const draft of [true, false])
           {
             number: 42,
             isPullRequest: true,
-            labels: [],
+            labels: [skipLabel],
             branchPullRequests: [pr],
           },
         ],
@@ -11208,6 +12343,13 @@ for (const draft of [true, false])
     if (draft) run.github.drafts.add(42);
     const toDraft = () =>
       run.github.calls.filter(([, operation]) => operation === "toDraft");
+    const target = run.github.find(skipRepository, 42);
+    await run.tick();
+    await run.tick();
+    assert.equal(run.launched.length, 0);
+    assert.equal(toDraft().length, 0);
+    assert.deepEqual(target.labels, [skipLabel]);
+    target.labels = [];
     await run.tick();
     assert.equal(run.launched.length, 1, run.reports.join("\n"));
     assert.equal(invocation(run.launched[0].options.prompt), "/review #42");
@@ -11223,7 +12365,12 @@ for (const draft of [true, false])
     // which its relaunch keeps.
     run.interrupt();
     run.github.drafts.delete(42);
+    target.labels.push(skipLabel);
     const restarted = run.restart();
+    await restarted.tick();
+    await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    target.labels = target.labels.filter((label) => label !== skipLabel);
     await restarted.tick();
     assert.equal(run.launched.length, 2, run.reports.join("\n"));
     assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
@@ -11234,7 +12381,7 @@ for (const draft of [true, false])
 
 test("a ready PR's unheld independent review hands back on the same PR, and a held one awaits merge", async (t) => {
   for (const held of [false, true]) {
-    const bare = remote(t, kindsFiles);
+    const bare = skipRemote(t, kindsConventions);
     const pr = {
       ...publishedPR(bare, "grill/domain"),
       number: 42,
@@ -11260,15 +12407,20 @@ test("a ready PR's unheld independent review hands back on the same PR, and a he
     assert.ok(run.github.drafts.has(42));
     // A holding review marks its PR ready; a hand-back leaves it a draft.
     if (held) run.github.drafts.delete(42);
+    const issue = run.github.find(skipRepository, 42);
+    if (!held) issue.labels.push(skipLabel);
     run.launched[0].finish();
     await run.drain();
     await run.tick();
-    const issue = run.github.find("acme/widgets", 42);
     if (held) {
       assert.equal(run.launched.length, 1, run.reports.join("\n"));
       assert.match(runComment(issue), /^### 👤 Awaiting merge\n[^]*👤 Merge\n/);
       continue;
     }
+    await run.tick();
+    assert.equal(run.launched.length, 1);
+    issue.labels = issue.labels.filter((label) => label !== skipLabel);
+    await run.tick();
     assert.equal(run.launched.length, 2, run.reports.join("\n"));
     const handBack = run.launched[1].options.prompt!;
     assert.equal(invocation(handBack), "/implement #42");
@@ -11317,7 +12469,7 @@ test("a refused draft write leaves the ready PR unclaimed, and a later pass retu
 });
 
 test("an independent review's answered stop resumes review on its PR after its label goes, across a restart", async (t) => {
-  const bare = remote(t, kindsFiles);
+  const bare = skipRemote(t, kindsConventions);
   const pr = {
     ...publishedPR(bare, "grill/domain"),
     number: 42,
@@ -11356,6 +12508,10 @@ test("an independent review's answered stop resumes review on its PR after its l
   await restarted.tick();
   assert.equal(run.launched.length, 1);
   // The owner answers and removes the stop; no label keeps the continuation.
+  item.labels = [skipLabel];
+  await restarted.tick();
+  await restarted.tick();
+  assert.equal(run.launched.length, 1);
   item.labels = [];
   await restarted.tick();
   assert.equal(run.launched.length, 2, run.reports.join("\n"));
@@ -11363,6 +12519,57 @@ test("an independent review's answered stop resumes review on its PR after its l
   assert.equal(recordOf(run.state, 42, 1).continuation.target.number, 42);
   assert.equal(runComments(item).length, 1);
   assert.equal(actions(item).length, 1);
+});
+
+test("an issue-owned review's answered stop stays attached to its skipped PR", async (t) => {
+  const bare = skipRemote(t, kindsConventions);
+  const run = host(t, {
+    repositories: {
+      [skipRepository]: [
+        { number: 4, labels: ["state:ready"] },
+        { number: 40, isPullRequest: true, labels: [] },
+      ],
+    },
+    remotes: { [skipRepository]: bare },
+  });
+  await run.tick();
+  const pr = publishedPR(bare, "implement/review-stop");
+  const issue = run.github.find(skipRepository, 4);
+  issue.pullRequests.push(pr);
+  run.launched[0].finish();
+  await run.drain();
+  await run.tick();
+  assert.equal(invocation(run.launched[1].options.prompt), "/review #40");
+  run.github.gates["gate:owner-review"] = [pr.number];
+  run.launched[1].finish(undefined, undefined, {
+    outcome: "stop",
+    state: "state:owner",
+    body: "Which design should the record keep?",
+  });
+  await run.drain();
+  await run.tick();
+  assert.deepEqual(issue.labels, ["state:ready", "state:owner"]);
+
+  const target = run.github.find(skipRepository, pr.number);
+  issue.labels = ["state:ready"];
+  const restarted = run.restart();
+  await restarted.tick();
+  assert.equal(
+    run.launched.length,
+    2,
+    "the owner gate defers the answered stop",
+  );
+
+  run.github.gates["gate:owner-review"] = [];
+  target.labels = [skipLabel];
+  await restarted.tick();
+  await restarted.tick();
+  assert.equal(run.launched.length, 2);
+  assert.deepEqual(issue.labels, ["state:ready"]);
+  target.labels = [];
+  await restarted.tick();
+  assert.equal(run.launched.length, 3, run.reports.join("\n"));
+  assert.equal(invocation(run.launched[2].options.prompt), "/review #40");
 });
 
 test("a review stop while the gate read fails asks for its stop, not a gate", async (t) => {
@@ -12676,11 +13883,17 @@ for (const [boundary, error] of [
         run.reports.filter(
           (line) =>
             line.startsWith("acme/widgets#4 standalone result post failed") &&
-            line.includes("post unavailable"),
+            line.endsWith(
+              error instanceof PlatformError
+                ? ": unavailable"
+                : ": Error: post unavailable",
+            ),
         ).length,
         1,
         run.reports.join("\n"),
       );
+      if (error instanceof PlatformError)
+        assert.doesNotMatch(run.reports.join("\n"), /post unavailable/);
       const landed = standaloneResults();
       assert.equal(landed.length, boundary === "label write" ? 1 : 0);
       assert.ok(!failing.labels.includes("factory:needs-input"));
@@ -12763,9 +13976,9 @@ for (const reason of ["rateLimited", "unauthenticated", "forbidden"] as const)
       run.github.quotas["acme/widgets"] = { remaining: 5000 };
       run.clock.now = new Date(reset);
     } else {
-      assert.match(
+      assert.equal(
         healthOf(run).repositories[0].pass.failure,
-        /^its platform reads failed: .*result label refused/,
+        `its platform reads failed: ${reason}`,
       );
     }
 
@@ -12780,12 +13993,17 @@ for (const reason of ["rateLimited", "unauthenticated", "forbidden"] as const)
     assert.deepEqual(standaloneResults(), landed);
   });
 
-for (const [failure, error] of [
+for (const [failure, error, diagnostic] of [
   [
     "PlatformError unavailable",
     () => new PlatformError("unavailable", "report unavailable"),
+    "unavailable",
   ],
-  ["a plain Error", () => new Error("report unavailable")],
+  [
+    "a plain Error",
+    () => new Error("report unavailable"),
+    "Error: report unavailable",
+  ],
 ] as const)
   for (const recovery of ["pass", "restart"] as const)
     test(`a terminal report write failing with ${failure} stays with its run while siblings settle and work starts, recovering on a later ${recovery}`, async (t) => {
@@ -12870,8 +14088,8 @@ for (const [failure, error] of [
       assert.equal(
         run.reports.filter(
           (line) =>
-            line.startsWith("acme/widgets#4 ") &&
-            line.includes("report unavailable"),
+            line ===
+            `acme/widgets#4 Terminal report was not written; a later pass retries it: ${diagnostic}`,
         ).length,
         1,
         run.reports.join("\n"),
@@ -12929,9 +14147,9 @@ for (const reason of ["unauthenticated", "forbidden"] as const)
     failReport = true;
     await run.tick();
     assert.equal(run.status().repositories[0].state, "paused");
-    assert.match(
+    assert.equal(
       healthOf(run).repositories[0].pass.failure,
-      /^its platform reads failed: .*report refused/,
+      `its platform reads failed: ${reason}`,
     );
     assert.ok(recordOf(run.state, 4, 1).resultLink);
     assert.equal(recordOf(run.state, 4, 1).resultPosted, undefined);
@@ -14114,11 +15332,13 @@ for (const checkpoint of ["mode", "none", "stop", "unreadable"] as const)
       assert.equal(run.status().repositories[0].state, "running");
       assert.equal(healthOf(run).repositories[0].pass.failure, undefined);
       assert.ok(
-        run.reports.some((line) =>
-          /acme\/widgets#4 standalone result post failed.*Shared repository mode read unavailable/.test(
-            line,
-          ),
+        run.reports.includes(
+          "acme/widgets#4 standalone result post failed. A later pass will retry it: unavailable",
         ),
+      );
+      assert.doesNotMatch(
+        run.reports.join("\n"),
+        /Shared repository mode read unavailable/,
       );
     }
     unavailable = false;
@@ -15798,9 +17018,9 @@ test("a decision that fails during a pass fails only its repository's pass, with
   await run.tick();
   const [widgets, gadgets] = healthOf(run).repositories;
   assert.equal(widgets.pass.failingSince, "2026-10-09T12:00:00.000Z");
-  assert.match(
+  assert.equal(
     widgets.pass.failure,
-    /^acme\/widgets#4 claim failed, so acme\/widgets waits for the next pass: .*labels unavailable/,
+    "acme/widgets#4 claim failed, so acme/widgets waits for the next pass: unavailable",
   );
   assert.ok(run.reports.includes(widgets.pass.failure), run.reports.join("\n"));
   assert.deepEqual(gadgets.pass, passing);
@@ -16240,7 +17460,7 @@ test("only a repository naming this host as its runner gets deliveries, under th
     configuration: {
       runner: { repositories: ["acme/widgets"], tokenCommand: ["unused"] },
     },
-    wrapConnection: runnerReads,
+    wrapConnection: (connection) => runnerReads(connection),
   });
   await run.tick();
   await run.drain();

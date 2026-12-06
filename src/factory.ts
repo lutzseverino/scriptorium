@@ -29,7 +29,12 @@ import { pauseDeadline } from "./pause.ts";
 import type { Model, ModelStage, Registry } from "./providers.ts";
 import type { ReportedWindow } from "./providers/usage.ts";
 import type { ReadResult } from "./run-result.ts";
-import type { MergeRelaunch, InputResume } from "./platform.ts";
+import {
+  runBranch,
+  type MergeRelaunch,
+  type InputResume,
+  type LabelledItem,
+} from "./platform.ts";
 import {
   noTriageTrigger,
   triageTrigger,
@@ -86,7 +91,7 @@ export type Issue = {
   continuation?: InputResume;
   // A PR is also a work item, claimed by its own number. Linked issues stay
   // available to the review skill; an issue-less PR uses its body as the spec.
-  pullRequest?: { target: MergeRelaunch; draft: boolean; headBranch?: string };
+  pullRequest?: { target: MergeRelaunch; draft: boolean };
   // When the body was last edited, or null when it never was. Title and
   // ordinary discussion changes don't count. Only a parent's readiness reads
   // it.
@@ -200,6 +205,11 @@ export type Repository = {
   issues: Issue[];
   claims: Claim[];
   ownedPullRequests?: number[];
+  // Absent entries get a prepared checkout. Null means a retained clone's
+  // checked-out branch could not be established.
+  retainedCloneBranches?: ReadonlyMap<number, string | null>;
+  // Open or reopenable PRs carrying skip. Null means the label read failed.
+  skippedPullRequests?: LabelledItem[] | null;
   // Open labelled PR numbers; null means the configured hold read failed.
   releaseHold?: number[] | null;
   // Open issue and PR numbers carrying `labels.hold`; null means the
@@ -591,8 +601,15 @@ export function pullRequestIdentity({
   headCommit,
   baseBranch,
   createdAt,
+  headBranch,
 }: MergeRelaunch): MergeRelaunch {
-  return { number, headCommit, baseBranch, createdAt };
+  return {
+    number,
+    headCommit,
+    baseBranch,
+    createdAt,
+    ...(headBranch && { headBranch }),
+  };
 }
 
 function key(repository: string, issue: number): string {
@@ -1000,7 +1017,7 @@ function continuation(
         (ownedPullRequests(run, run.continuation.target).includes(
           issue.number,
         ) ||
-          issue.pullRequest?.headBranch === `factory/issue-${run.issue}`),
+          issue.pullRequest?.target.headBranch === runBranch(run.issue)),
     ) &&
     reviewTrigger(issue, policy(repository));
   const state: ContinuationState = resumed
@@ -1045,13 +1062,7 @@ function continuation(
     resumed?.ended && "paused" in resumed.ended ? resumed.ended : null;
   const handedOn =
     state.kind === "review" || state.kind === "handBack" ? state : undefined;
-  // The PR this launch works on and the kind it runs: a merge relaunch is
-  // review's once review is on, since only review then merges.
-  const launchTarget =
-    handedOn?.target ??
-    (state.kind === "merge"
-      ? target
-      : (run?.continuation.target ?? run?.continuation.mergeRelaunch));
+  // Review owns merge relaunches when it is configured.
   const kind: RunKindName =
     state.kind === "triage"
       ? "triage"
@@ -1063,11 +1074,66 @@ function continuation(
   // The current configuration selects the kind; retained facts cannot override it.
   const retained = { ...(run?.continuation ?? { attempt: 1 as const }) };
   delete retained.runKind;
+  const launch: Continuation = {
+    ...((trigger || externalReview) && {
+      trigger: trigger || externalReview || undefined,
+    }),
+    ...(kind !== "implement" && { runKind: kind }),
+    ...(state.kind === "fresh" || state.kind === "triage"
+      ? {
+          attempt: 1,
+          ...(state.kind === "fresh" &&
+            claim?.inputResume && { inputResume: claim.inputResume }),
+        }
+      : state.kind === "retry"
+        ? {
+            attempt: 2,
+            retry: {
+              failure: state.retry.failure,
+              log: state.retry.run.log ?? "",
+            },
+            ...(state.retry.run.continuation.inputResume && {
+              inputResume: state.retry.run.continuation.inputResume,
+            }),
+            // A hand-back's retry continues the same PR.
+            ...(state.retry.run.continuation.target && {
+              target: state.retry.run.continuation.target,
+              handBacks: state.retry.run.continuation.handBacks,
+            }),
+          }
+        : handedOn
+          ? {
+              attempt: 1,
+              target: handedOn.target,
+              handBacks: handedOn.handBacks,
+              ...(handedOn.kind === "review" &&
+                handedOn.implementedBy !== undefined && {
+                  implementedBy: handedOn.implementedBy,
+                }),
+              ...((claim?.inputResume ??
+                previous?.continuation.inputResume) && {
+                inputResume:
+                  claim?.inputResume ?? previous?.continuation.inputResume,
+              }),
+            }
+          : {
+              ...retained,
+              relaunch: true,
+              ...((state.kind === "merge"
+                ? target
+                : run?.continuation.mergeRelaunch) && {
+                mergeRelaunch:
+                  state.kind === "merge"
+                    ? target
+                    : run?.continuation.mergeRelaunch,
+              }),
+            }),
+  };
   const expanded = launchArguments(
     configuration,
     kind,
     issue.number,
-    launchTarget?.number,
+    (launch.target ?? launch.mergeRelaunch)?.number,
   );
   const gatedReview =
     state.kind === "fresh" &&
@@ -1117,61 +1183,7 @@ function continuation(
           (claim && claim.pullRequest !== "open"),
         ),
     },
-    launch: {
-      ...((trigger || externalReview) && {
-        trigger: trigger || externalReview || undefined,
-      }),
-      ...(kind !== "implement" && { runKind: kind }),
-      ...(state.kind === "fresh" || state.kind === "triage"
-        ? {
-            attempt: 1,
-            ...(state.kind === "fresh" &&
-              claim?.inputResume && { inputResume: claim.inputResume }),
-          }
-        : state.kind === "retry"
-          ? {
-              attempt: 2,
-              retry: {
-                failure: state.retry.failure,
-                log: state.retry.run.log ?? "",
-              },
-              ...(state.retry.run.continuation.inputResume && {
-                inputResume: state.retry.run.continuation.inputResume,
-              }),
-              // A hand-back's retry continues the same PR.
-              ...(state.retry.run.continuation.target && {
-                target: state.retry.run.continuation.target,
-                handBacks: state.retry.run.continuation.handBacks,
-              }),
-            }
-          : handedOn
-            ? {
-                attempt: 1,
-                target: handedOn.target,
-                handBacks: handedOn.handBacks,
-                ...(handedOn.kind === "review" &&
-                  handedOn.implementedBy !== undefined && {
-                    implementedBy: handedOn.implementedBy,
-                  }),
-                ...((claim?.inputResume ??
-                  previous?.continuation.inputResume) && {
-                  inputResume:
-                    claim?.inputResume ?? previous?.continuation.inputResume,
-                }),
-              }
-            : {
-                ...retained,
-                relaunch: true,
-                ...((state.kind === "merge"
-                  ? target
-                  : run?.continuation.mergeRelaunch) && {
-                  mergeRelaunch:
-                    state.kind === "merge"
-                      ? target
-                      : run?.continuation.mergeRelaunch,
-                }),
-              }),
-    },
+    launch,
     claim:
       state.kind === "fresh" ||
       state.kind === "triage" ||
@@ -1305,6 +1317,63 @@ function continuationExclusions(
   return null;
 }
 
+// A launch can name several PRs and can write to a branch without naming a
+// PR at all. Triage has no PR delivery path, but it can acquire a published
+// run branch or reuse a retained checkout.
+function pullRequestExclusion(
+  { repository, issue, launch, own, kind }: Admission,
+  checkoutBranch: string | undefined,
+): string | null {
+  const { labels } = repository.configuration;
+  const { skippedPullRequests } = repository;
+  const skip = labels.skip;
+  const triage = launch.runKind === "triage";
+  if (skip === undefined) return null;
+  if (skippedPullRequests === null) return "PR skip labels could not be read";
+  // Snapshot callers without a separate label read use the PR inventory.
+  const skipped =
+    skippedPullRequests ??
+    repository.issues.flatMap((item) =>
+      item.pullRequest && item.labels.includes(skip)
+        ? [item.pullRequest.target]
+        : [],
+    );
+  if (skipped.length === 0) return null;
+
+  const numbers = new Set<number>();
+  const branches = new Set([runBranch(issue.number)]);
+  if (checkoutBranch !== undefined) branches.add(checkoutBranch);
+  if (!triage) {
+    for (const number of own) numbers.add(number);
+    for (const target of [
+      issue.pullRequest?.target,
+      launch.target,
+      launch.mergeRelaunch,
+    ]) {
+      if (!target) continue;
+      numbers.add(target.number);
+      const branch =
+        target.headBranch ??
+        repository.issues.find(({ number }) => number === target.number)
+          ?.pullRequest?.target.headBranch;
+      if (branch) branches.add(branch);
+    }
+    for (const pr of launch.inputResume?.pullRequests ?? []) {
+      if (pr.state === "merged") continue;
+      numbers.add(pr.number);
+      if (!pr.crossRepository) branches.add(pr.headBranch);
+    }
+  }
+  const target = skipped.find(
+    ({ number, headBranch }) =>
+      numbers.has(number) ||
+      (headBranch !== undefined && branches.has(headBranch)),
+  );
+  if (!target) return null;
+  const stage = kind === "review" || kind === "handBack" ? "merge" : kind;
+  return `PR #${target.number} is ${exclusionReason([skip], labels, stage)}`;
+}
+
 function skipped(
   next: Pick<Admission, "repository" | "issue" | "kind">,
   reason: string,
@@ -1347,7 +1416,26 @@ function admit(
   const policy = repository.modelPolicy ?? null;
   const rules = continuationRules[next.kind];
   const at = { repository: repository.name, issue: issue.number };
-  if (next.exclusions !== null) return next.exclusions;
+  // Check before claiming or returning a ready PR to draft. Keep interrupted
+  // work attached to its PR while it waits on skip, even if the source issue
+  // also requests a release. A fresh claim checks its checkout branch again.
+  if (
+    next.exclusions &&
+    !next.exclusions.some(({ kind }) => kind === "release")
+  )
+    return next.exclusions;
+  const checkoutBranch = repository.retainedCloneBranches?.get(issue.number);
+  if (checkoutBranch === null)
+    return skipped(next, "the retained clone's branch could not be read");
+  const pullRequestHold = pullRequestExclusion(next, checkoutBranch);
+  if (pullRequestHold) return skipped(next, pullRequestHold);
+  const expectedBranch = runBranch(issue.number);
+  if (checkoutBranch !== undefined && checkoutBranch !== expectedBranch)
+    return skipped(
+      next,
+      `the retained clone is on ${checkoutBranch}, expected ${expectedBranch}`,
+    );
+  if (next.exclusions) return next.exclusions;
   const repositoryHeld = repositoryGate(
     repository,
     rules.factoryHold === "all" ? [] : next.own,

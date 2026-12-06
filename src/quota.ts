@@ -12,6 +12,8 @@ import {
   PlatformError,
   type ConnectionWithLinkAdditions,
 } from "@lutzseverino/postern";
+import type { GitHubQuotaObservation } from "./github-quota-observation.ts";
+import { platformFailureDetail } from "./platform.ts";
 
 type Hold = { since: string; until: string };
 type Ports = {
@@ -20,7 +22,9 @@ type Ports = {
   now(): Date;
   path: string;
   report(line: string): void;
+  observation?: GitHubQuotaObservation;
 };
+type Trigger = { name: string; error: PlatformError };
 
 export class QuotaHeld extends Error {}
 
@@ -46,9 +50,13 @@ export function createQuota(ports: Ports) {
     renameSync(`${ports.path}.partial`, ports.path);
   }
 
+  function request<T>(name: string, call: () => Promise<T>): Promise<T> {
+    return ports.observation?.operation(name, call) ?? call();
+  }
+
   // Held repositories are not probed again early, even on another run's
   // exit. A deadline belongs to the repository that reported it.
-  function probe(limited?: { name: string; until?: string }) {
+  function probe(limited?: Trigger) {
     const next = pending.then(async () => {
       for (const name of ports.repositories) {
         if (hold(name)) continue;
@@ -58,11 +66,12 @@ export function createQuota(ports: Ports) {
           continue;
         const at = ports.now();
         let exhausted = limited?.name === name;
-        let until = exhausted ? instant(limited?.until) : null;
+        let trigger = exhausted ? limited?.error : undefined;
+        let until = instant(trigger?.retryAt);
         try {
-          const response = await connection.access.request({
-            path: "/rate_limit",
-          });
+          const response = await request(name, () =>
+            connection.access.request({ path: "/rate_limit" }),
+          );
           const data = response.data as {
             resources?: Record<string, { remaining?: number; reset?: number }>;
             rate?: { remaining?: number; reset?: number };
@@ -87,16 +96,25 @@ export function createQuota(ports: Ports) {
             error.reason === "rateLimited"
           ) {
             exhausted = true;
+            trigger ??= error;
             until ??= instant(error.retryAt);
-          } else ports.report(`${name} quota could not be read: ${error}`);
+          } else {
+            ports.report(
+              `${name} quota could not be read: ${platformFailureDetail(error, "unavailable")}`,
+            );
+          }
         }
         if (exhausted) {
           holds[name] = {
             since: at.toISOString(),
             until: until ?? new Date(at.getTime() + 15 * 60_000).toISOString(),
           };
+          const quota = trigger && ports.observation?.failure(trigger);
           ports.report(
-            `${name} quota held until ${holds[name].until}: GitHub rate limit`,
+            `${name} quota held until ${holds[name].until}: GitHub rate limit` +
+              ` resource=${quota?.resource ?? "unavailable"}` +
+              ` reset=${quota?.reset ?? "unavailable"}` +
+              ` requestId=${quota?.requestId ?? "unavailable"}`,
           );
         }
       }
@@ -142,13 +160,13 @@ export function createQuota(ports: Ports) {
             if (!writes.has(String(key)) && hold(name))
               throw new QuotaHeld(`${name} waits for its GitHub quota reset`);
             try {
-              return await operation.apply(value, args);
+              return await request(name, () => operation.apply(value, args));
             } catch (error) {
               if (
                 error instanceof PlatformError &&
                 error.reason === "rateLimited"
               )
-                await probe({ name, until: error.retryAt });
+                await probe({ name, error });
               throw error;
             }
           };

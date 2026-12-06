@@ -40,6 +40,7 @@ import {
 import {
   updateClone,
   prepareRunClone,
+  readRunCloneBranch,
   readRecovery,
   removeRunClone as removeRunCloneDirectory,
   type Git,
@@ -89,6 +90,7 @@ import {
   observeHolds,
 } from "./repository-holds.ts";
 import {
+  platformFailureDetail,
   relationshipSections,
   repositoryPlatform,
   runBranch,
@@ -148,6 +150,7 @@ import {
 import { credentialHealth, readCredentialObservations } from "./credentials.ts";
 import { createUsage } from "./usage.ts";
 import { createQuota, permissionRefusal, QuotaHeld } from "./quota.ts";
+import { createGitHubQuotaObservation } from "./github-quota-observation.ts";
 import {
   CommentPublicationHold,
   modelAdmissionHold,
@@ -440,11 +443,13 @@ export function createHost(
     },
   });
   const recent = new Map<string, Pass>();
+  const githubQuota = createGitHubQuotaObservation(report);
   const quota = createQuota({
     repositories: configuration.repositories,
     now: ports.now,
     report,
     path: join(configuration.stateDirectory, "quota.json"),
+    observation: githubQuota,
     connect(name) {
       const served = connect(name);
       return "connection" in served ? served.connection : null;
@@ -525,7 +530,7 @@ export function createHost(
       record(run);
     } catch (error) {
       report(
-        `${run.repository}#${run.issue} quota pause notice waits: ${error}`,
+        `${run.repository}#${run.issue} quota pause notice waits: ${platformFailureDetail(error)}`,
       );
     }
   }
@@ -782,20 +787,27 @@ export function createHost(
           validator: pass.configuration.contractResult.author,
         });
       } catch (error) {
-        report(`${name} runner delivery waits for a later pass: ${error}`);
+        report(
+          `${name} runner delivery waits for a later pass: ${platformFailureDetail(error)}`,
+        );
       }
     try {
       await platform.createStateLabels();
     } catch (error) {
       if (pass.paused === null)
-        pause(`its state labels could not be created: ${error}`, "host");
+        pause(
+          `its state labels could not be created: ${platformFailureDetail(error)}`,
+          "host",
+        );
     }
     if (pass.configuration.labels.releaseHold !== undefined) {
       try {
         pass.releaseHold = await platform.readReleaseHold();
       } catch (error) {
         pass.releaseHold = null;
-        report(`${name} relaunch waits: release hold read failed: ${error}`);
+        report(
+          `${name} relaunch waits: release hold read failed: ${platformFailureDetail(error)}`,
+        );
       }
     }
     if (pass.configuration.labels.hold !== undefined) {
@@ -803,7 +815,9 @@ export function createHost(
         pass.factoryHold = await platform.readHold();
       } catch (error) {
         pass.factoryHold = null;
-        report(`${name} factory hold read failed: ${error}`);
+        report(
+          `${name} factory hold read failed: ${platformFailureDetail(error, "unavailable")}`,
+        );
       }
     }
     // A review stopped at a gate resumes once no gate label remains.
@@ -815,7 +829,7 @@ export function createHost(
         pass.gated = await platform.readGated();
       } catch (error) {
         pass.gated = null;
-        report(`${name} gate read failed: ${error}`);
+        report(`${name} gate read failed: ${platformFailureDetail(error)}`);
       }
     }
     // Persist before settlement or launch decisions: a later clear read must
@@ -999,6 +1013,19 @@ export function createHost(
         ...(pass.gated !== undefined && { gated: pass.gated }),
         claims: [],
       };
+      // Admission also needs branch heads and closed PRs a worker can reopen.
+      // Review's open inventory alone cannot supply either version's evidence.
+      if (labels.skip !== undefined) {
+        try {
+          repository.skippedPullRequests =
+            await platform.readSkippedPullRequests();
+        } catch (error) {
+          repository.skippedPullRequests = null;
+          report(
+            `${name} skipped pull request read failed: ${platformFailureDetail(error)}`,
+          );
+        }
+      }
       for (const run of runs.filter(
         (run) => run.repository === name && run.exited,
       )) {
@@ -1012,9 +1039,23 @@ export function createHost(
         // An interrupted or paused run launches again; only its owned PRs
         // accumulate.
         if (run.interrupted || pausedEnding(run)) {
-          run.ownedPullRequests = (
-            await observeOwnership(platform, ended)
-          ).owned;
+          const { observation, owned } = await observeOwnership(
+            platform,
+            ended,
+          );
+          run.ownedPullRequests = owned;
+          // Older targets carry only a number and SHA. Recover the local
+          // branch from the same observation so its other PRs are checked too.
+          for (const target of [
+            run.continuation.target,
+            run.continuation.mergeRelaunch,
+          ]) {
+            if (!target || target.headBranch) continue;
+            const pr = observation.pullRequests.find(
+              ({ number }) => number === target.number,
+            );
+            if (pr && !pr.crossRepository) target.headBranch = pr.headBranch;
+          }
           record(run);
           continue;
         }
@@ -1043,7 +1084,7 @@ export function createHost(
             } catch (error) {
               record(run);
               report(
-                `${name}#${run.issue} findings are not all filed; a later pass retries them: ${error}`,
+                `${name}#${run.issue} findings are not all filed; a later pass retries them: ${platformFailureDetail(error)}`,
               );
               continue;
             }
@@ -1135,7 +1176,7 @@ export function createHost(
               } else {
                 if (repositoryWide(error)) throw error;
                 report(
-                  `${name}#${run.issue} standalone result post failed. A later pass will retry it: ${error}`,
+                  `${name}#${run.issue} standalone result post failed. A later pass will retry it: ${platformFailureDetail(error)}`,
                 );
                 continue;
               }
@@ -1147,7 +1188,7 @@ export function createHost(
             } catch (error) {
               if (repositoryWide(error)) throw error;
               report(
-                `${name}#${run.issue} publication wait report failed; a later pass retries it: ${error}`,
+                `${name}#${run.issue} publication wait report failed; a later pass retries it: ${platformFailureDetail(error)}`,
               );
             }
             continue;
@@ -1236,7 +1277,7 @@ export function createHost(
             const reason =
               error instanceof CommentPublicationHold
                 ? `Publication held: ${error.message}`
-                : `Terminal report was not written; a later pass retries it: ${error}`;
+                : `Terminal report was not written; a later pass retries it: ${platformFailureDetail(error)}`;
             report(`${name}#${run.issue} ${reason}`);
             if (error instanceof CommentPublicationHold)
               await tell(pass, issue, {
@@ -1280,7 +1321,10 @@ export function createHost(
         )
           removeRunClone({ repository: name, issue: number });
     } catch (error) {
-      pause(`its platform reads failed: ${error}`, "host");
+      pause(
+        `its platform reads failed: ${platformFailureDetail(error)}`,
+        "host",
+      );
     } finally {
       if (observedIssues && owner !== undefined)
         pass.ownerWaits = {
@@ -1352,6 +1396,7 @@ export function createHost(
       connection = ports.connect(ports.remoteUrl(name), {
         // Each request takes the token as it stands.
         credential: () => tokens.get(name),
+        fetch: githubQuota.fetch(name),
         relationshipSections,
       });
     } catch (error) {
@@ -1359,7 +1404,7 @@ export function createHost(
         refused:
           error instanceof PlatformError && error.reason === "unsupported"
             ? `its remote is on no platform the factory serves: ${error.message}`
-            : `its platform connection failed: ${error}`,
+            : `its platform connection failed: ${platformFailureDetail(error)}`,
       };
     }
     const { platform } = connection.repository;
@@ -1684,6 +1729,7 @@ export function createHost(
   // remove the sandboxes without waiting for the runs.
   function interrupt() {
     interrupting = true;
+    githubQuota.interrupt();
     for (const run of runs.filter((run) => !run.exited)) {
       run.exited = true;
       run.exitedAt = ports.now();
@@ -1966,95 +2012,103 @@ export function createHost(
       .catch((error) =>
         report(`run for ${repository}#${issue} ended with an error: ${error}`),
       )
-      .then(async () => {
-        // An interrupted run's successor owns the durable record now. The
-        // successor inspects its preserved branch before relaunching.
-        if (run.exited) {
-          await follower.close().catch(() => {});
-          return;
-        }
-        // Establish all repositories' holds before any later admission.
-        await quota.probe();
-        try {
-          const recovery = await readRecovery(git, checkout, runBranch(issue));
-          if (recovery) run.continuation.recovery = recovery;
-          else delete run.continuation.recovery;
-        } catch (error) {
-          report(
-            `recovery inspection for ${repository}#${issue} failed; retain the clone and inspect its run branch before retry: ${error}`,
-          );
-        }
-        if (!run.launchResult?.completionSignal) {
-          report(
-            `${repository}#${issue} exited without completion signal; GitHub still decides delivery. Recovery state: ${JSON.stringify(run.continuation.recovery ?? { branch: runBranch(issue) })}; launch metadata: ${JSON.stringify(run.launchResult ?? null)}. Retain this clone and revalidate recovered work before publication.`,
-          );
-        }
-        // A run the stop signal recorded has its record and directory settled.
-        if (run.exited) {
-          await follower.close().catch(() => {});
-          return;
-        }
-        run.exited = true;
-        run.exitedAt = ports.now();
-        try {
-          await follower.close();
-        } catch (error) {
-          report(`run for ${repository}#${issue} lost its log's end: ${error}`);
-        }
-        // The raw log goes with the sandbox, so its end is read first. A stop
-        // at the pause threshold decides how the run ended, whatever the log
-        // says.
-        if (run.pausing) run.ended = { paused: run.pausing };
-        else {
-          const readResult = readRunResult(
-            join(sandbox, "result", resultFile),
-            run.configuration,
-            kind,
-          );
-          let originalReason: string | undefined;
-          if ("invalid" in readResult) run.result = readResult;
-          else {
-            // Keep the raw reason out of run records and every public reader.
-            const { originalReason: original, ...result } = readResult;
-            originalReason = original;
-            run.result = result;
+      .then(() =>
+        githubQuota.pass("run-exit", configuration.repositories, async () => {
+          // An interrupted run's successor owns the durable record now. The
+          // successor inspects its preserved branch before relaunching.
+          if (run.exited) {
+            await follower.close().catch(() => {});
+            return;
           }
-          report(
-            `${repository}#${issue} ${"invalid" in run.result ? `ended without a valid run result: ${run.result.invalid}` : `ended with its run result, ${run.result.outcome}${run.result.reason ? `: ${run.result.reason}` : ""}`}${originalReason !== undefined ? `; original reason: ${JSON.stringify(originalReason)}` : ""}`,
-          );
+          // Establish all repositories' holds before any later admission.
+          await quota.probe();
           try {
-            const limit = registry.providers
-              .get(run.provider)!
-              .usageLimit(await readLogEnd(raw));
-            if (limit) {
-              const reset = limit.reset && redactor.redact(limit.reset);
-              run.ended = {
-                paused: {
-                  cause: "usage limit",
-                  reset,
-                  at: run.exitedAt.toISOString(),
-                  until: pauseDeadline(reset, run.exitedAt).toISOString(),
-                },
-              };
-            }
+            const recovery = await readRecovery(
+              git,
+              checkout,
+              runBranch(issue),
+            );
+            if (recovery) run.continuation.recovery = recovery;
+            else delete run.continuation.recovery;
           } catch (error) {
             report(
-              `run for ${repository}#${issue} could not read its raw log's end: ${error}`,
+              `recovery inspection for ${repository}#${issue} failed; retain the clone and inspect its run branch before retry: ${error}`,
             );
           }
-        }
-        pauseForQuota(run);
-        await announceQuotaPause(run);
-        try {
-          // A token outlives no run.
-          await rm(sandbox, { recursive: true, force: true });
-          record(run);
-        } catch (error) {
-          report(
-            `run for ${repository}#${issue} did not finish its records: ${error}`,
-          );
-        }
-      })
+          if (!run.launchResult?.completionSignal) {
+            report(
+              `${repository}#${issue} exited without completion signal; GitHub still decides delivery. Recovery state: ${JSON.stringify(run.continuation.recovery ?? { branch: runBranch(issue) })}; launch metadata: ${JSON.stringify(run.launchResult ?? null)}. Retain this clone and revalidate recovered work before publication.`,
+            );
+          }
+          // A run the stop signal recorded has its record and directory settled.
+          if (run.exited) {
+            await follower.close().catch(() => {});
+            return;
+          }
+          run.exited = true;
+          run.exitedAt = ports.now();
+          try {
+            await follower.close();
+          } catch (error) {
+            report(
+              `run for ${repository}#${issue} lost its log's end: ${error}`,
+            );
+          }
+          // The raw log goes with the sandbox, so its end is read first. A stop
+          // at the pause threshold decides how the run ended, whatever the log
+          // says.
+          if (run.pausing) run.ended = { paused: run.pausing };
+          else {
+            const readResult = readRunResult(
+              join(sandbox, "result", resultFile),
+              run.configuration,
+              kind,
+            );
+            let originalReason: string | undefined;
+            if ("invalid" in readResult) run.result = readResult;
+            else {
+              // Keep the raw reason out of run records and every public reader.
+              const { originalReason: original, ...result } = readResult;
+              originalReason = original;
+              run.result = result;
+            }
+            report(
+              `${repository}#${issue} ${"invalid" in run.result ? `ended without a valid run result: ${run.result.invalid}` : `ended with its run result, ${run.result.outcome}${run.result.reason ? `: ${run.result.reason}` : ""}`}${originalReason !== undefined ? `; original reason: ${JSON.stringify(originalReason)}` : ""}`,
+            );
+            try {
+              const limit = registry.providers
+                .get(run.provider)!
+                .usageLimit(await readLogEnd(raw));
+              if (limit) {
+                const reset = limit.reset && redactor.redact(limit.reset);
+                run.ended = {
+                  paused: {
+                    cause: "usage limit",
+                    reset,
+                    at: run.exitedAt.toISOString(),
+                    until: pauseDeadline(reset, run.exitedAt).toISOString(),
+                  },
+                };
+              }
+            } catch (error) {
+              report(
+                `run for ${repository}#${issue} could not read its raw log's end: ${error}`,
+              );
+            }
+          }
+          pauseForQuota(run);
+          await announceQuotaPause(run);
+          try {
+            // A token outlives no run.
+            await rm(sandbox, { recursive: true, force: true });
+            record(run);
+          } catch (error) {
+            report(
+              `run for ${repository}#${issue} did not finish its records: ${error}`,
+            );
+          }
+        }),
+      )
       .finally(() => {
         cloneUsers.delete(run);
         if (run.removeClone) discardRunClone(run);
@@ -2103,7 +2157,7 @@ export function createHost(
       if (action || update.final || update.resume || update.result?.terminal)
         throw error;
       report(
-        `${pass.name}#${issue.number} run comment was not written; a later write retries it: ${error}`,
+        `${pass.name}#${issue.number} run comment was not written; a later write retries it: ${platformFailureDetail(error)}`,
       );
     }
   }
@@ -2437,6 +2491,10 @@ export function createHost(
 
   async function tick(): Promise<Decision[]> {
     if (interrupting) return [];
+    return githubQuota.pass("poll", configuration.repositories, poll);
+  }
+
+  async function poll(): Promise<Decision[]> {
     // Finish any earlier append and policy write before loading policy or
     // making a new observation. Persistence failure prevents this pass.
     events.recover();
@@ -2517,6 +2575,20 @@ export function createHost(
       const held = repositoryHold("factory", pass)?.reason;
       if (held) report(`${pass.name} is held: ${held}`);
     }
+    // Capture runs before inspecting the clones. A worker still active in
+    // the snapshot cannot exit into another launch using an older branch read.
+    for (const repository of snapshot.repositories) {
+      const git = hostGit(repository.name);
+      const branches = new Map<number, string | null>();
+      for (const { number } of repository.issues) {
+        const branch = await readRunCloneBranch(
+          git,
+          runClone(repository.name, number),
+        );
+        if (branch !== undefined) branches.set(number, branch);
+      }
+      repository.retainedCloneBranches = branches;
+    }
     const decisions = decideFactory(snapshot, registry);
     const queues = readyQueue(snapshot, decisions, registry);
     // Hold comments retry independently; their availability never prevents
@@ -2554,7 +2626,7 @@ export function createHost(
           );
         } catch (error) {
           report(
-            `${pass.name}#${issue.number} hold comments failed; reconciliation retries next pass: ${error}`,
+            `${pass.name}#${issue.number} hold comments failed; reconciliation retries next pass: ${platformFailureDetail(error)}`,
           );
         }
       }
@@ -2591,7 +2663,7 @@ export function createHost(
       } catch (error) {
         const failure = repositoryReason(
           decision.repository,
-          `${decision.repository}#${decision.issue} ${decision.kind} failed, so ${decision.repository} waits for the next pass: ${error}`,
+          `${decision.repository}#${decision.issue} ${decision.kind} failed, so ${decision.repository} waits for the next pass: ${platformFailureDetail(error)}`,
         );
         stopped.set(decision.repository, failure);
         report(failure);
