@@ -243,17 +243,35 @@ does not authorize publication or a live host edit.
    version bump or synchronized repository adoption is required. After the
    release is published, schema metadata can move to its
    [tag-pinned schema](https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v5.0.0/schemas/factory-configuration.schema.json).
-4. From the v5 checkout, run
+4. Before promotion, check each retained run clone against its expected
+   factory branch and confirm that `HEAD` resolves to a commit. V5 holds
+   relaunches for a different branch, detached HEAD or unresolved HEAD.
+   Preserve staged, unstaged and untracked work before repairing a checkout.
+   Review issues and PRs carrying the configured
+   [skip label](factory-configuration.md#label-roles), including closed, unmerged
+   PRs on branches that may be reused. A skipped issue can release a paused
+   or interrupted claim. A skipped PR on the factory branch or the retained
+   checkout branch can hold triage, writer and review launches. A skipped PR
+   can also hold a writer or reviewer that targets it. An already running
+   writer continues.
+5. Check consumers of the [GitHub quota diagnostics](#github-quota-accounting).
+   The existing quota-hold line now appends `resource`, `reset` and
+   `requestId`. Transport failure diagnostics report a reason and the HTTP
+   status when available. Update consumers that rely on the old line endings
+   or raw diagnostic text before promotion.
+6. From the v5 checkout, run
    `node src/main.ts status /path/to/candidate-host.json --json` to validate
    the candidate configuration and inspect gates before the separately
    authorized host promotion. [Model advice](#model-advice) contains decisions
    from the last admission pass; provider-only observations are partial and
    never permit a hand launch to substitute a pinned model.
-5. Promote the authorized release and configuration together under the host's
-   normal stop/restart procedure. Preserve the state directory: interrupted,
-   paused and merge relaunches retain their recorded model and effort, and
-   historical outage stand-ins remain readable. Confirm new run decisions
-   explain primary authority, actual choice or wait, declined candidates and
+7. Preserve a pre-promotion copy of the state directory and v4 configuration
+   for recovery. Rollback using state written by a live v5 host remains
+   unverified. Promote the authorized release and configuration together
+   under the host's normal stop/restart procedure. Interrupted, paused and
+   merge relaunches retain their recorded model and effort, and historical
+   outage stand-ins remain readable. Confirm new run decisions explain
+   primary authority, actual choice or wait, declined candidates and
    requested diversity. Provider capacity, usage and owner holds still apply;
    a provider switch cannot clear shared capacity, repository or quota holds.
 
