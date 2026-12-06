@@ -45,6 +45,7 @@ const clean: PassHealth = {
 };
 
 type World = {
+  repositories?: [string, string];
   runs?: Partial<Run>[];
   pass?: Partial<Record<string, PassHealth>>;
   ownerWaits?: Partial<Record<string, OwnerWaits | null>>;
@@ -60,6 +61,7 @@ type World = {
 };
 
 async function world(t: TestContext, options: World = {}) {
+  const repositories = options.repositories ?? [widgets, gadgets];
   const root = directory(t);
   const path = join(root, "host.json");
   const state = join(root, "state");
@@ -73,6 +75,7 @@ async function world(t: TestContext, options: World = {}) {
     path,
     JSON.stringify({
       ...config,
+      repositories,
       stateDirectory: state,
       implement: { total: 3, perRepository: 2 },
     }),
@@ -80,7 +83,7 @@ async function world(t: TestContext, options: World = {}) {
   const configuration = readHostConfiguration(path, () => {});
   const updatedAt = ago(0.5);
   const runs: Run[] = (options.runs ?? []).map((run) => ({
-    repository: widgets,
+    repository: repositories[0],
     issue: 4,
     provider: "claude-code",
     model: "claude-opus-5-5",
@@ -105,7 +108,7 @@ async function world(t: TestContext, options: World = {}) {
   });
   const status = hostStatus(
     updatedAt,
-    [widgets, gadgets].map((name) => ({
+    repositories.map((name) => ({
       name,
       paused: null,
       configuration: {
@@ -1053,6 +1056,86 @@ test("an 80 by 24 terminal keeps provider holds and recent activity with eight w
     refreshes: 1,
     env: { NO_COLOR: "1" },
   });
+  assert.equal(
+    output[0],
+    text
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .join("\n"),
+  );
+});
+
+test("an 80 by 24 terminal keeps runs, queue, provider holds and activity with real repository names", async (t) => {
+  const scriptorium = "lutzseverino/scriptorium";
+  const homelab = "lutzseverino/homelab";
+  const waits = [scriptorium, homelab].map((repository, group) => ({
+    repository,
+    issues: Array.from({ length: 4 }, (_, index) => {
+      const number = 20 + group * 4 + index;
+      return {
+        number,
+        title: `Decide question ${number}`,
+        url: `https://github.com/${repository}/issues/${number}`,
+      };
+    }),
+  }));
+  const setup = await world(t, {
+    ...busy,
+    repositories: [scriptorium, homelab],
+    runs: busy.runs!.map((run) =>
+      run.repository === gadgets ? { ...run, repository: homelab } : run,
+    ),
+    pass: {
+      [scriptorium]: busy.pass![widgets]!,
+      [homelab]: { ...busy.pass![gadgets]!, failure: "launch failed" },
+    },
+    readyQueue: { [scriptorium]: busy.readyQueue![widgets]! },
+    lastClaim: { [scriptorium]: busy.lastClaim![widgets]! },
+    ownerWaits: Object.fromEntries(
+      waits.map(({ repository, issues }) => [
+        repository,
+        { label: "state:owner", issues },
+      ]),
+    ),
+  });
+  const text = await screen(setup, 80, 24);
+  assert.ok(text.split("\n").length <= 24, text);
+  assertFits(text, 80);
+  assert.doesNotMatch(text, /more lines?/);
+  assert.match(
+    text,
+    /▲ review +#7 .*OVERDUE\n.*● implement #4 .*\n.*#9 +codex/,
+  );
+  assert.match(text, /lutzseverino\/scriptorium +■■ 2 ready now · oldest #12/);
+  const providers = text.slice(
+    text.indexOf("PROVIDERS"),
+    text.indexOf("RECENT ACTIVITY"),
+  );
+  assert.match(providers, /codex +● 1\/1 full .*93% used/);
+  assert.match(providers, /owner hold.*13:20Z.*93%/);
+  assert.match(providers, /usage hold.*93%.*until 17:00Z/);
+  const activity = text.slice(
+    text.indexOf("RECENT ACTIVITY"),
+    text.indexOf("PROBLEMS"),
+  );
+  assert.match(activity, /^RECENT ACTIVITY +claimed +published +settled/m);
+  assert.match(
+    activity,
+    /lutzseverino\/scriptorium +#4 implement 13:48Z +#3 review 14:18Z +#3 review 14:19Z/,
+  );
+  assert.match(activity, /lutzseverino\/homelab +none +none +none/);
+  assert.match(text, /^PROBLEMS {2}11 /m);
+  assert.match(text, /launch failed/);
+  for (const { issues } of waits)
+    for (const { url } of issues) assert.ok(text.includes(url), text);
+  const { output } = await run(setup, {
+    isTTY: true,
+    rows: 24,
+    columns: 80,
+    refreshes: 1,
+    env: { NO_COLOR: "1" },
+  });
+  assert.ok(!output[0]!.includes(esc));
   assert.equal(
     output[0],
     text

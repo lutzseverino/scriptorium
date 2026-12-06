@@ -759,12 +759,17 @@ function activity(observed: Observed, options: Layout): Line[] {
         ),
       ),
     ];
-    if (columns.reduce((total, column) => total + column, 6) <= width) {
+    const columnWidth = columns.reduce((total, column) => total + column, 0);
+    const gap = columnWidth + 6 <= width ? 2 : 1;
+    if (columnWidth + 3 * gap <= width) {
       const aligned = (row: Span[]): Line =>
         row.flatMap((part, index) =>
           index === row.length - 1
             ? [part]
-            : [part, span(" ".repeat(columns[index]! - cells(part.text) + 2))],
+            : [
+                part,
+                span(" ".repeat(columns[index]! - cells(part.text) + gap)),
+              ],
         );
       const head = aligned([
         span(title, "bold"),
@@ -805,7 +810,7 @@ function wrapProblem(line: Line, width: number): Line[] {
         lineCells(current) + lineCells(space) + cells(part) > width
       ) {
         rows.push(current);
-        current = [span("  ")];
+        current = cells(part) + 2 <= width ? [span("  ")] : [];
         space = [];
       }
       current.push(...space, piece);
@@ -818,6 +823,21 @@ function wrapProblem(line: Line, width: number): Line[] {
 function problems(observed: Observed, options: Layout): Line[] {
   const { budget, view } = observed;
   const { now, width, compact, tight } = options;
+  const links = tight
+    ? budget.health.repositories.flatMap(({ repository, ownerWaits }) =>
+        (ownerWaits?.issues ?? []).map(({ number, url }) => [
+          ...(url.endsWith(`/${repository}/issues/${number}`) ||
+          url.endsWith(`/${repository}/pull/${number}`)
+            ? []
+            : [span(`${repository}#${number} `, "bold")]),
+          span(url, "cyan"),
+        ]),
+      )
+    : [];
+  const problemWidth = width - Math.max(0, ...links.map(lineCells)) - 2;
+  const sideBySide = links.length > 1 && problemWidth >= 24;
+  // Long links can leave room for a repository name but little else.
+  const narrow = sideBySide && problemWidth < 32;
   const lines: Line[] = [];
   let count = 0;
   const problem = (glyph: string, style: Style, ...rest: Span[]) => {
@@ -846,12 +866,16 @@ function problems(observed: Observed, options: Layout): Line[] {
   };
   for (const { repository, pass } of budget.health.repositories)
     if (pass?.failingSince) {
+      const time = clock(pass.failingSince, now);
+      const age = since(pass.failingSince, now);
       problem(
         "✕",
         "red",
         span(repository, "bold"),
         span(
-          ` pass failing since ${clock(pass.failingSince, now)} (${since(pass.failingSince, now)})`,
+          narrow
+            ? ` failing ${time} (${age})`
+            : ` pass failing since ${time} (${age})`,
           "red",
         ),
       );
@@ -861,27 +885,27 @@ function problems(observed: Observed, options: Layout): Line[] {
   // own list ages between reads. Unavailable runs are a problem below.
   for (const run of view.runs.state === "known"
     ? overdueRuns(view.runs.value, now)
-    : [])
+    : []) {
+    const age = since(run.limitAt, now);
     problem(
       "▲",
       "red",
-      span(`${run.repository}#${run.issue}`, "bold"),
-      span(` ${run.runKind} overdue by ${since(run.limitAt, now)}`, "red"),
-      span(` · limit ${clock(run.limitAt, now)} · ${run.phase}`, "dim"),
+      ...(narrow
+        ? [
+            span(`#${run.issue}`, "bold"),
+            span(` ${run.runKind} overdue ${age}`, "red"),
+            span(` ${run.repository}`, "bold"),
+          ]
+        : [
+            span(`${run.repository}#${run.issue}`, "bold"),
+            span(` ${run.runKind} overdue by ${age}`, "red"),
+          ]),
+      span(
+        `${narrow ? " " : " · "}limit ${clock(run.limitAt, now)} · ${run.phase}`,
+        "dim",
+      ),
     );
-  const links = tight
-    ? budget.health.repositories.flatMap(({ repository, ownerWaits }) =>
-        (ownerWaits?.issues ?? []).map(({ number, url }) => [
-          ...(url.endsWith(`/${repository}/issues/${number}`) ||
-          url.endsWith(`/${repository}/pull/${number}`)
-            ? []
-            : [span(`${repository}#${number} `, "bold")]),
-          span(url, "cyan"),
-        ]),
-      )
-    : [];
-  const problemWidth = width - Math.max(0, ...links.map(lineCells)) - 2;
-  const sideBySide = links.length > 1 && problemWidth >= 24;
+  }
   for (const { repository, ownerWaits } of budget.health.repositories) {
     const issues = ownerWaits?.issues ?? [];
     if (sideBySide) {
@@ -907,9 +931,9 @@ function problems(observed: Observed, options: Layout): Line[] {
         "?",
         "yellow",
         span(provider.provider, "bold"),
-        span(" waits on the owner's resume", "yellow"),
+        span(narrow ? " owner hold" : " waits on the owner's resume", "yellow"),
         span(
-          ` · owner hold since ${clock(provider.ownerHold.since, now)}`,
+          `${narrow ? " since" : " · owner hold since"} ${clock(provider.ownerHold.since, now)}`,
           "dim",
         ),
       );
