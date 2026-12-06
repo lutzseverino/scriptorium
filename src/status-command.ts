@@ -569,16 +569,6 @@ function ownerWaits(value: unknown): OwnerWaits | null | undefined {
     : undefined;
 }
 
-// The status file's unresolved runs, decoded once for health and the live
-// view, or null when the file lacks them or records any inconsistently.
-function unresolvedRuns(
-  work: ReturnType<typeof readObservation>,
-): UnresolvedRun[] | null {
-  const recorded = work.data?.unresolvedRuns;
-  const runs = Array.isArray(recorded) ? recorded.map(unresolvedRun) : null;
-  return runs?.every((run) => run !== null) ? (runs as UnresolvedRun[]) : null;
-}
-
 function unresolvedRun(value: unknown): UnresolvedRun | null {
   const record = object(value);
   return record &&
@@ -713,15 +703,11 @@ export async function readBudget(
   return (await observe(configuration, ports)).budget;
 }
 
-// A fact the live view reads from the status file's additive fields, or why
-// it cannot: an earlier status file lacks them.
 export type Fact<T> =
   { state: "known"; value: T } | { state: "unavailable"; problem: string };
 
 export type ViewRun = UnresolvedRun & { model: Fact<Model> };
 
-// What the live view reads beside the launch budget, from the same reading
-// of the same status file.
 export type ViewFacts = {
   runs: Fact<ViewRun[]>;
   repositories: {
@@ -742,7 +728,11 @@ export async function observe(
   const now = ports.now();
   const observedAt = now.toISOString();
   const workFile = readObservation(configuration.stateDirectory, "status.json");
-  const runs = unresolvedRuns(workFile);
+  const storedRuns = workFile.data?.unresolvedRuns;
+  const decoded = Array.isArray(storedRuns)
+    ? storedRuns.map(unresolvedRun)
+    : null;
+  const runs = decoded?.every((run) => run !== null) ? decoded : null;
   const usageFile = readObservation(configuration.stateDirectory, "usage.json");
   const ownerFile = readObservation(configuration.stateDirectory, "owner.json");
   const checkpoint = readObservation(
@@ -1101,23 +1091,21 @@ function readyItems(value: unknown): Fact<ReadyItem[]> {
     return unavailableFact("the status file predates the ready queue");
   if (value === null)
     return unavailableFact("the pass read none of its issues");
-  const items = Array.isArray(value) ? value.map(object) : null;
-  return items?.every(
-    (item) =>
-      item &&
-      Object.keys(item).sort().join() === "issue,readySince" &&
-      count(item.issue) &&
-      item.issue > 0 &&
-      time(item.readySince),
-  )
-    ? {
-        state: "known",
-        value: items.map((item) => ({
-          issue: item!.issue as number,
-          readySince: item!.readySince as string,
-        })),
-      }
-    : unavailableFact("inconsistent ready queue");
+  if (!Array.isArray(value)) return unavailableFact("inconsistent ready queue");
+  const items: ReadyItem[] = [];
+  for (const raw of value) {
+    const item = object(raw);
+    if (
+      !item ||
+      Object.keys(item).sort().join() !== "issue,readySince" ||
+      !count(item.issue) ||
+      item.issue === 0 ||
+      !time(item.readySince)
+    )
+      return unavailableFact("inconsistent ready queue");
+    items.push({ issue: item.issue, readySince: item.readySince });
+  }
+  return { state: "known", value: items };
 }
 
 // The run's recorded model, matched by its repository, issue and start.
@@ -1146,9 +1134,6 @@ function runModel(run: UnresolvedRun, recorded: unknown): Fact<Model> {
   return unavailableFact("no recorded model");
 }
 
-// The live view's facts: every unresolved run with its model, and each
-// repository's ready queue and latest claim. Like coverage, they establish
-// nothing while the status file is missing, unreadable or inconsistent.
 function readViewFacts(
   configuration: HostConfiguration,
   work: ReturnType<typeof readObservation>,
@@ -1174,19 +1159,19 @@ function readViewFacts(
     repositories: configuration.repositories.map((repository) => {
       const entry = entries?.get(repository)?.recorded;
       const claim = entry && runMark(entry.lastClaim);
+      const missing = !entry
+        ? problem
+        : entry.lastClaim === undefined
+          ? "the status file predates the latest claim"
+          : "inconsistent latest claim";
       return {
         repository,
         readyQueue: entry
           ? readyItems(entry.readyQueue)
           : unavailableFact(problem),
-        lastClaim: !entry
-          ? unavailableFact(problem)
-          : claim === undefined
-            ? unavailableFact(
-                entry.lastClaim === undefined
-                  ? "the status file predates the latest claim"
-                  : "inconsistent latest claim",
-              )
+        lastClaim:
+          claim === undefined
+            ? unavailableFact(missing)
             : { state: "known", value: claim },
       };
     }),

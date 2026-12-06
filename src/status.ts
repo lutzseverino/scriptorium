@@ -107,8 +107,7 @@ export type UnresolvedRun = {
   resultPosted: boolean;
 };
 
-// The model an unresolved run runs, beside its record in `unresolvedRuns`,
-// which existing readers accept only with its exact fields.
+// Additive model data beside the exact `unresolvedRuns` record.
 export type RunModel = Pick<
   UnresolvedRun,
   "repository" | "issue" | "startedAt"
@@ -135,9 +134,7 @@ export type RepositoryStatus = {
   pass: PassHealth;
   // Null without an owner label role or when the pass read no open issues.
   ownerWaits: OwnerWaits | null;
-  // Additive facts for the live view, which earlier status files lack. The
-  // ready issues the factory could pick up now, after the pass's own
-  // launches, null when it read no issues.
+  // Ready after this pass, or null when it read no issues.
   readyQueue?: ReadyItem[] | null;
   // The latest run the host claimed an issue for, as of this process.
   lastClaim?: RunMark | null;
@@ -403,9 +400,7 @@ export function passHealth(value: unknown): PassHealth | null {
     : null;
 }
 
-// Each repository's pass health and latest claim in the status file a
-// previous process wrote, from one reading of it. Each field is validated on
-// its own: a repository without a readable one establishes nothing for it.
+// Recover pass health and latest claims from one read of the previous status file.
 export function readRecorded(path: string): {
   passHealth: Map<string, PassHealth>;
   lastClaims: Map<string, RunMark>;

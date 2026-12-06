@@ -682,18 +682,10 @@ export function runningCounts(runs: readonly Run[]): RunningCounts {
   return counts;
 }
 
-// A ready issue the pass could pick up now, and when its readiness was last
-// applied.
 export type ReadyItem = { issue: number; readySince: string };
 
-// Each read repository's ready queue after this pass's decisions, oldest
-// readiness first: the fresh implement pickups the factory could claim now.
-// An issue counts when admission reached its model choice, so nothing about
-// the issue or its repository held it, and at the pass's final running counts
-// both shared implement limits have room and one of its authorized routes, as
-// admission resolves them, is free of provider gates. A free route satisfies
-// only the provider gate. Admission launches every such issue it can, so a
-// pass that fills the free slots leaves the queue empty.
+// The fresh pickups with a free implement slot and an authorized route at
+// the pass's final running counts, ordered by readiness time.
 export function readyQueue(
   snapshot: Snapshot,
   decisions: readonly Decision[],
@@ -702,10 +694,22 @@ export function readyQueue(
   const counts = runningCounts(snapshot.runs);
   for (const decision of decisions)
     if (decision.kind === "launch") countRunning(counts, decision);
-  const running = counts.providers;
+  const { threshold, stage } = continuationRules.fresh;
+  const denied = ({ provider }: Model) =>
+    gate(provider, counts.providers, snapshot, threshold);
   const queues = new Map<string, ReadyItem[]>();
   for (const repository of snapshot.repositories) {
     const items: ReadyItem[] = [];
+    queues.set(repository.name, items);
+    if (
+      implementGate(
+        { attempt: 1 },
+        repository.name,
+        counts,
+        snapshot.settings.implement,
+      )
+    )
+      continue;
     for (const issue of repository.issues) {
       if (
         !issue.ready ||
@@ -721,27 +725,14 @@ export function readyQueue(
       if (
         !waiting ||
         waiting.reason === "repository-hold" ||
-        waiting.stage !== continuationRules.fresh.stage ||
-        own.some((decision) => decision.kind !== "skip" || decision.hold) ||
-        implementGate(
-          { attempt: 1 },
-          repository.name,
-          counts,
-          snapshot.settings.implement,
-        ) !== null
+        waiting.stage !== stage ||
+        own.some((decision) => decision.kind !== "skip" || decision.hold)
       )
         continue;
       const primary = {
         model: waiting.primary,
         selection: waiting.primary.source,
       };
-      const denied = (model: Model) =>
-        gate(
-          model.provider,
-          running,
-          snapshot,
-          continuationRules.fresh.threshold,
-        );
       const primaryDenial = denied(primary.model);
       const claimable =
         !primaryDenial ||
@@ -759,13 +750,10 @@ export function readyQueue(
           readySince: new Date(issue.ready.at).toISOString(),
         });
     }
-    queues.set(
-      repository.name,
-      items.sort(
-        (a, b) =>
-          Date.parse(a.readySince) - Date.parse(b.readySince) ||
-          a.issue - b.issue,
-      ),
+    items.sort(
+      (a, b) =>
+        Date.parse(a.readySince) - Date.parse(b.readySince) ||
+        a.issue - b.issue,
     );
   }
   return queues;

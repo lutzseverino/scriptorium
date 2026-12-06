@@ -34,7 +34,6 @@ if (command === "watch") {
   const interrupt = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.once(signal, () => interrupt.abort());
-  // A closed output ends the view; nothing is left to restore.
   let failed: Error | null = null;
   const outputFailed = (error: Error) => {
     failed ??= error;
@@ -68,8 +67,7 @@ if (command === "watch") {
     },
     env: process.env,
   });
-  // The last write completes after earlier writes, including a piped frame
-  // already in flight when the interrupt arrived.
+  // Drain queued output before exiting on an interrupt.
   await lastWrite;
   if (failed)
     console.error(`Could not write the view: ${(failed as Error).message}`);

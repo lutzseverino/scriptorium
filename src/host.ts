@@ -144,7 +144,6 @@ import {
   type PauseCause,
   type RepositoryPause,
   type RunMark,
-  type RunModel,
   type UnresolvedRun,
 } from "./status.ts";
 import { credentialHealth, readCredentialObservations } from "./credentials.ts";
@@ -391,7 +390,6 @@ export function createHost(
   // Each repository's pass health, which the first pass takes from the
   // status file the previous process wrote.
   let passHealth = new Map<string, PassHealth>();
-  // Each repository's latest claim, for the status file's live view facts.
   let lastClaims = new Map<string, RunMark>();
   const statusPath = join(configuration.stateDirectory, "status.json");
   const pending = new Set<Promise<void>>();
@@ -2701,6 +2699,9 @@ export function createHost(
       ),
       version2: passes.some((pass) => pass.configuration?.version === 2),
     });
+    const unresolved = runs.filter(
+      (run) => !(run.exited && run.ended !== null && !publicationPending(run)),
+    );
     try {
       await writeStatus(
         statusPath,
@@ -2742,16 +2743,18 @@ export function createHost(
             : undefined,
           runs,
           configuration.implement,
-          unresolvedRuns(),
+          unresolved.map(unresolvedRun),
           credentials,
-          unresolved().map((run): RunModel => ({
-            repository: run.repository,
-            issue: run.issue,
-            startedAt: run.startedAt,
-            provider: run.provider,
-            model: run.model,
-            effort: run.effort,
-          })),
+          unresolved.map(
+            ({ repository, issue, startedAt, provider, model, effort }) => ({
+              repository,
+              issue,
+              startedAt,
+              provider,
+              model,
+              effort,
+            }),
+          ),
         ),
       );
     } catch (error) {
@@ -2765,14 +2768,8 @@ export function createHost(
   // or exited while publication or ending observation is pending. A restart
   // gives a recovered run an ending before its result is posted, so that
   // run's publication still leaves it unresolved.
-  function unresolved(): HostRun[] {
-    return runs.filter(
-      (run) => !(run.exited && run.ended !== null && !publicationPending(run)),
-    );
-  }
-
-  function unresolvedRuns(): UnresolvedRun[] {
-    return unresolved().map((run) => ({
+  function unresolvedRun(run: HostRun): UnresolvedRun {
+    return {
       repository: run.repository,
       issue: run.issue,
       runKind: run.continuation.runKind ?? "implement",
@@ -2786,7 +2783,7 @@ export function createHost(
           ? "stopping"
           : "running",
       resultPosted: run.resultPosted === true,
-    }));
+    };
   }
 
   // Once a pass has prepared every repository's image, the factory's obsolete

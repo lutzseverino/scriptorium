@@ -2920,89 +2920,27 @@ Warnings and configuration errors go to stderr, leaving JSON stdout parseable.
 
 ## Live view
 
-For a person watching the factory, for example in a terminal left open over
-SSH, the `watch` command shows the same observations as a screen that redraws
-itself:
+Leave the read-only view open in an SSH terminal with
+`node src/main.ts watch /etc/factory/host.json`. It reads the same observations
+as `status` every `pollSeconds` and makes no live usage or network calls.
 
-```sh
-node src/main.ts watch /etc/factory/host.json
-```
+The header shows the observation time and age. The sections show running work
+with elapsed times, ready counts and the oldest wait, provider caps and usage
+thresholds and holds, recent claims, publications and settlements, and problems
+with owner-wait links. A queue counts only issues that pass their own and
+repository gates, have room under both implement limits, and have a claimable
+authorized model route at the pass's final counts. Waiting age starts at the
+last readiness event.
 
-It reads the host configuration once, then reads the observations `status`
-reads every `pollSeconds`, the interval the factory's own passes use, until it
-is interrupted. It never reads live usage and has no flags, setting or
-environment variable of its own. Each frame shows:
+Each section reserves a header and count. Detail rows go to runs, providers,
+the queue, activity and problems in that order. Headers show the number of
+omitted rows, and long text ends in an ellipsis. Missing or older observations
+show affected facts as unavailable and the view keeps refreshing.
 
-- **Header:** when the latest pass wrote the status file, how old that
-  observation is, and the refresh interval. An age beyond two intervals is
-  highlighted, since the factory then has not written for a while.
-- **Running:** each unresolved run under its repository, with its run kind,
-  issue, provider, model and effort, a bar of its elapsed time against the time
-  limit, and `OVERDUE` once it passes that limit. A stopping run is marked
-  `stopping`, and an exited run whose result or ending is still pending shows
-  as `publishing` or `settling`.
-- **Ready queue:** per repository, how many ready issues the factory could pick
-  up now, and the oldest one with how long it has waited since its ready label
-  was last applied. The line below shows the host's implement cap when one is
-  configured and says when it is full; a repository at its own implement cap
-  says so.
-- **Providers:** running against cap, a usage bar marked at the drain and pause
-  thresholds (or `usage unknown`), the thresholds and reset, and any owner
-  hold, usage hold, threshold hold, reserve raise or full cap, each with its
-  reason.
-- **Recent activity:** per repository, the latest claim, publication and
-  settlement, each with issue, run kind and time, or `none`.
-- **Problems:** failing passes with their reasons, runs overdue as of the
-  frame, as Running marks them, owner waits
-  with their issue links, providers waiting on an owner's resume, unhealthy or
-  unknown credentials, every unavailable observation with its cause, every
-  problem the reader reports with an observation it still uses, such as
-  `cached usage expired`, and any provider fact no observation records. It
-  says `none` only when every fact is known and clean.
-
-The ready queue counts a ready-labelled issue only when the factory could pick
-it up now: nothing about the issue or its repository holds it, both shared
-implement limits (`implement.total` and `implement.perRepository`) have room,
-and at least one model route admission would authorize for it is free of
-provider gates. An issue held by a blocker, a readiness refusal, parent
-readiness, a model refusal, a skip or hold label or a repository pause is not
-counted. Neither is one waiting for an implement slot, nor one whose every
-authorized route is held by a provider cap, usage threshold or owner hold; the
-implement cap line and the provider section show those holds. A free
-alternative route satisfies only the provider gate, never an implement limit.
-Admission launches every issue it can pick up in the same pass, so after a pass
-that fills the free slots the queue is empty, and a full host says so on the
-implement cap line.
-
-In a terminal, the view uses the alternate screen, redraws each frame in place,
-redraws at once when the terminal is resized, at the time of the redraw, and
-restores the screen when it is interrupted with Ctrl-C or a termination
-signal. Its colours mark state on top of words and glyphs, so every fact also
-reads without them. When output is not a terminal or `TERM` is `dumb`, each
-refresh appends one complete plain frame, separated by a blank line.
-`NO_COLOR` set to any non-empty value does the same in a terminal, because the
-in-place redraw needs escape sequences: the output then holds no escape
-sequence at all. There each frame ends at the cursor and its blank separator
-comes before the next frame, so a plain frame has the same rows, and shows the
-same facts, as a redrawn one. Lines fit the terminal's width, or 80 columns
-outside a terminal, counting wide characters such as emoji as two columns.
-
-At 24 rows or fewer, the frame reserves a heading and count for each section.
-It fills the available detail rows with runs, provider usage and holds, the
-ready queue, recent activity and then problems. A heading shows how many
-detail rows were omitted. Long lines end in an ellipsis and stay on one row.
-Taller frames use the fuller layout when it fits, with aligned bars, timestamps
-and full problem details. They drop blank lines and compact sections as needed.
-Recorded text, such as issue titles and pass failures, shows its control
-characters as visible symbols, so it cannot change the terminal.
-
-A missing, unreadable or legacy status file shows the affected facts as
-unavailable with the reader's problem, never as an idle factory, and the view
-keeps refreshing. A status file written before the [additive view
-fields](#status-file) shows the ready queue, each run's model and the latest
-claim as unavailable. Exit status is `0` when interrupted, `1` for an invalid or
-unreadable host configuration, and `2` for malformed arguments. The view
-writes nothing but its output and makes no network, provider or usage call.
+The terminal redraws in place, including on resize, and restores the screen on
+interrupt. `NO_COLOR`, `TERM=dumb` and redirected output append plain frames.
+Exit status is `0` on interrupt, `1` for invalid or unreadable configuration
+and `2` for malformed arguments.
 
 ## Status file
 
@@ -3021,18 +2959,13 @@ overdue runs are selected from.
 The file's `modelAdmissions` holds the entries shown under
 [`modelAdvice.admissions`](#model-advice), at the pass's `updatedAt`.
 
-Three fields feed the [live view](#live-view) and nothing else; `status`
-ignores them, and files written before them lack them. Each repository entry
-has a `readyQueue`, the ready issues the factory could pick up now after the
-pass's own launches, by the [live view's rule](#live-view), as `issue` and
-`readySince`, the time its ready label was last applied, oldest first, or `null`
-when the pass read none of the repository's issues. Each also has a
-`lastClaim`, the latest claim this host made there as `at`, `issue` and
-`runKind`, or `null`; a restarted process keeps the one it reads back. The
-file's `runModels` lists each unresolved run's `repository`, `issue` and
-`startedAt` with the `provider`, `model` and `effort` it runs. These sit beside
-`pass` and `unresolvedRuns` rather than inside them, so those records keep
-their exact shapes.
+The [live view](#live-view) reads each repository's `readyQueue` (entries with
+`issue` and `readySince`, oldest first, or `null` if issues could not be read)
+and `lastClaim` (`at`, `issue` and `runKind`, or `null`). The top-level
+`runModels` records `repository`, `issue`, `startedAt`, `provider`, `model`
+and `effort` for each unresolved run. A restart recovers the latest claim.
+These additive fields preserve the shapes read by `status`.
+
 It also lists every configured provider in configuration order, even with no
 frontier issue or running work. A repository with active merge relaunches has
 `mergeRelaunches` entries naming each `issue`, `pullRequest` and `headCommit`;
@@ -3101,12 +3034,6 @@ each provider's `observedAt` identifies that observation.
             "url": "https://github.com/acme/widgets/issues/6"
           }
         ]
-      },
-      "readyQueue": [],
-      "lastClaim": {
-        "at": "2026-10-09T11:00:00.000Z",
-        "issue": 4,
-        "runKind": "implement"
       }
     },
     {
@@ -3131,9 +3058,7 @@ each provider's `observedAt` identifies that observation.
         "lastPublication": null,
         "lastSettlement": null
       },
-      "ownerWaits": null,
-      "readyQueue": [],
-      "lastClaim": null
+      "ownerWaits": null
     }
   ],
   "unresolvedRuns": [
@@ -3145,16 +3070,6 @@ each provider's `observedAt` identifies that observation.
       "limitAt": "2026-10-09T15:00:00.000Z",
       "phase": "running",
       "resultPosted": false
-    }
-  ],
-  "runModels": [
-    {
-      "repository": "acme/widgets",
-      "issue": 4,
-      "startedAt": "2026-10-09T11:00:00.000Z",
-      "provider": "claude-code",
-      "model": "claude-sonnet-5-5",
-      "effort": "high"
     }
   ],
   "providers": [

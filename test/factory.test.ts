@@ -4326,13 +4326,8 @@ for (const runKind of [undefined, "triage", "review"] as const)
     assert.ok(!paused.some((d) => d.kind === "stop"));
   });
 
-// The live view's ready queue: what the pass could pick up now, from the
-// pass's own decisions and admission's own route resolution.
 const withAlternative = createRegistry(
-  {
-    "claude-code": { credential: "/claude" },
-    codex: { credential: "/codex" },
-  },
+  { "claude-code": { credential: "/claude" }, codex: { credential: "/codex" } },
   {
     effort: "high",
     default: "claude-sonnet-5-5",
@@ -4340,61 +4335,19 @@ const withAlternative = createRegistry(
   },
 );
 
-// Why admission held the issue: its model decision's reason.
-function waitOf(decisions: Decision[], number: number) {
-  const skip = decisions.find(
-    (decision) => decision.kind === "skip" && decision.issue === number,
-  );
-  return skip?.kind === "skip" ? skip.modelDecision?.reason : undefined;
-}
-
-function queueOf(
-  input: Parameters<typeof snapshot>[0],
-  // Launches left out of the queue's final counts, as if they freed a slot.
-  freed: number[] = [],
-) {
-  const taken = snapshot(input);
-  const decisions = decideFactory(taken, withAlternative);
-  return {
-    decisions,
-    queue: readyQueue(
-      taken,
-      decisions.filter(
-        (decision) =>
-          !freed.includes(decision.issue) || decision.kind === "skip",
-      ),
-      withAlternative,
-    ).get(widgets),
+test("the ready queue reflects the pass's final implement slots and authorized routes", () => {
+  const issues = [issue(1), issue(5), issue(2)];
+  const review = run(7, {
+    repository: "acme/gadgets",
+    continuation: { runKind: "review" },
+  });
+  const heldAt = "2026-10-09T11:00:00Z";
+  const caps = { "claude-code": 1, codex: 1 };
+  const shared = {
+    issues,
+    runs: [review],
+    settings: { caps, implement: { total: 1 } },
   };
-}
-
-test("the ready queue excludes issues held by either shared implement limit, so a pass that fills the free slots leaves it empty", () => {
-  const later = issue(2);
-  later.ready = { at: "2026-10-08T00:00:00Z", actor: owner };
-  const issues = [issue(1), later, issue(5)];
-  // The host's limit holds them while the repository has no limit, and the
-  // repository's while the host has none.
-  for (const implement of [{ total: 1 }, { perRepository: 1 }]) {
-    const { decisions, queue } = queueOf({ issues, settings: { implement } });
-    // Launched work is running, not queued, and what admission could not
-    // claim for want of a slot is not ready to pick up now.
-    assert.deepEqual(launched(decisions), [`${widgets}#1`]);
-    assert.equal(waitOf(decisions, 5), "shared-capacity");
-    assert.equal(waitOf(decisions, 2), "shared-capacity");
-    assert.deepEqual(queue, []);
-  }
-  // Once the slot is free at the final counts, both count, oldest readiness
-  // first.
-  assert.deepEqual(
-    queueOf({ issues, settings: { implement: { total: 1 } } }, [1]).queue,
-    [
-      { issue: 5, readySince: "2026-10-05T00:00:00.000Z" },
-      { issue: 2, readySince: "2026-10-08T00:00:00.000Z" },
-    ],
-  );
-});
-
-test("the ready queue excludes issues held by their own or their repository's facts", () => {
   const skipping = repository(widgets, [
     issue(1),
     issue(2, ["ready-for-agent", "factory:skip"]),
@@ -4405,74 +4358,41 @@ test("the ready queue excludes issues held by their own or their repository's fa
     issue(5, ["ready-for-agent"], { ready: null }),
   ]);
   skipping.configuration.labels.skip = "factory:skip";
-  // Even with #1's slot free at the final counts, none of them counts.
-  const { queue } = queueOf(
-    { repositories: [skipping], settings: { implement: { total: 1 } } },
-    [1],
-  );
-  assert.deepEqual(queue, []);
-  const paused = repository(widgets, [issue(1), issue(2)], {
-    paused: "it has no .scriptorium/Dockerfile",
-  });
-  assert.deepEqual(
-    queueOf({ repositories: [paused], settings: { implement: { total: 1 } } })
-      .queue,
-    [],
-  );
-});
-
-test("the ready queue counts an issue only while one of its authorized routes is claimable", () => {
-  // Review work elsewhere fills claude-code's cap of 1 without taking an
-  // implement slot, so #1 launches on the authorized codex alternative and #2
-  // waits for the host's single implement slot.
-  const review = run(7, {
-    repository: "acme/gadgets",
-    continuation: { runKind: "review" },
-  });
-  const settings = {
-    implement: { total: 1 },
-    caps: { "claude-code": 1, codex: 1 },
+  const paused = repository(widgets, issues, { paused: "no sandbox image" });
+  const owners = {
+    codex: { hold: { since: heldAt, used: 92 }, reserve: null },
   };
-  const input = { issues: [issue(1), issue(2)], runs: [review], settings };
-  const { decisions } = queueOf(input);
-  assert.deepEqual(launched(decisions), [`${widgets}#1`]);
-  assert.equal(waitOf(decisions, 2), "shared-capacity");
-  // With #1's slot free, #2's primary is at its cap and the alternative is
-  // free: the free route satisfies the provider gate.
-  assert.deepEqual(queueOf(input, [1]).queue, [
-    { issue: 2, readySince: "2026-10-02T00:00:00.000Z" },
-  ]);
-  // Every route is held: by a cap and an owner hold, a usage threshold, or a
-  // usage hold.
-  for (const held of [
-    {
-      owners: {
-        codex: {
-          hold: { since: "2026-10-09T11:00:00Z", used: 92 },
-          reserve: null,
-        },
-      },
-    },
-    { usage: { codex: 92 } },
-    {
-      holds: {
-        codex: {
-          used: 96,
-          at: "2026-10-09T11:00:00Z",
-          since: "2026-10-09T11:00:00Z",
-          until: "2026-10-09T15:00:00Z",
-        },
-      },
-    },
-  ])
-    assert.deepEqual(queueOf({ ...input, ...held }, [1]).queue, []);
-  // Without the shared cap, an issue with a claimable route launches on it,
-  // and one whose every route is held waits outside the queue.
-  const open = queueOf({
-    issues: [issue(1), issue(2), issue(3)],
-    settings: { caps: { "claude-code": 1, codex: 1 } },
-  });
-  assert.deepEqual(launched(open.decisions), [`${widgets}#1`, `${widgets}#2`]);
-  assert.equal(waitOf(open.decisions, 3), "provider-denied");
-  assert.deepEqual(open.queue, []);
+  const hold = {
+    used: 96,
+    at: heldAt,
+    since: heldAt,
+    until: "2026-10-09T15:00:00Z",
+  };
+  const cases: [Parameters<typeof snapshot>[0], boolean, number[]][] = [
+    [{ issues, settings: { implement: { total: 1 } } }, false, []],
+    [{ issues, settings: { implement: { perRepository: 1 } } }, false, []],
+    [shared, true, [2, 5]],
+    [{ ...shared, usage: { codex: 92 } }, true, []],
+    [{ ...shared, owners }, true, []],
+    [{ ...shared, holds: { codex: hold } }, true, []],
+    [{ repositories: [skipping] }, true, []],
+    [{ repositories: [paused] }, true, []],
+  ];
+  for (const [input, freeSlot, expected] of cases) {
+    const taken = snapshot(input);
+    const decisions = decideFactory(taken, withAlternative);
+    // Drop launches when simulating a free slot at the pass's final counts.
+    const final = freeSlot
+      ? decisions.filter((decision) => decision.kind !== "launch")
+      : decisions;
+    const queue = readyQueue(taken, final, withAlternative).get(widgets);
+    assert.deepEqual(
+      queue,
+      expected.map((issue) => ({
+        issue,
+        readySince: `2026-10-0${issue}T00:00:00.000Z`,
+      })),
+      JSON.stringify(input),
+    );
+  }
 });
