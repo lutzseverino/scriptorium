@@ -13008,12 +13008,17 @@ for (const reason of ["rateLimited", "unauthenticated", "forbidden"] as const)
     assert.deepEqual(standaloneResults(), landed);
   });
 
-for (const [failure, error] of [
+for (const [failure, error, diagnostic] of [
   [
     "PlatformError unavailable",
     () => new PlatformError("unavailable", "report unavailable"),
+    "unavailable",
   ],
-  ["a plain Error", () => new Error("report unavailable")],
+  [
+    "a plain Error",
+    () => new Error("report unavailable"),
+    "Error: report unavailable",
+  ],
 ] as const)
   for (const recovery of ["pass", "restart"] as const)
     test(`a terminal report write failing with ${failure} stays with its run while siblings settle and work starts, recovering on a later ${recovery}`, async (t) => {
@@ -13098,8 +13103,8 @@ for (const [failure, error] of [
       assert.equal(
         run.reports.filter(
           (line) =>
-            line.startsWith("acme/widgets#4 ") &&
-            line.includes("report unavailable"),
+            line ===
+            `acme/widgets#4 Terminal report was not written; a later pass retries it: ${diagnostic}`,
         ).length,
         1,
         run.reports.join("\n"),
@@ -14342,11 +14347,13 @@ for (const checkpoint of ["mode", "none", "stop", "unreadable"] as const)
       assert.equal(run.status().repositories[0].state, "running");
       assert.equal(healthOf(run).repositories[0].pass.failure, undefined);
       assert.ok(
-        run.reports.some((line) =>
-          /acme\/widgets#4 standalone result post failed.*Shared repository mode read unavailable/.test(
-            line,
-          ),
+        run.reports.includes(
+          "acme/widgets#4 standalone result post failed. A later pass will retry it: unavailable",
         ),
+      );
+      assert.doesNotMatch(
+        run.reports.join("\n"),
+        /Shared repository mode read unavailable/,
       );
     }
     unavailable = false;
