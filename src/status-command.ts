@@ -569,6 +569,16 @@ function ownerWaits(value: unknown): OwnerWaits | null | undefined {
     : undefined;
 }
 
+// The status file's unresolved runs, decoded once for health and the live
+// view, or null when the file lacks them or records any inconsistently.
+function unresolvedRuns(
+  work: ReturnType<typeof readObservation>,
+): UnresolvedRun[] | null {
+  const recorded = work.data?.unresolvedRuns;
+  const runs = Array.isArray(recorded) ? recorded.map(unresolvedRun) : null;
+  return runs?.every((run) => run !== null) ? (runs as UnresolvedRun[]) : null;
+}
+
 function unresolvedRun(value: unknown): UnresolvedRun | null {
   const record = object(value);
   return record &&
@@ -601,6 +611,7 @@ function readHealth(
   configuration: HostConfiguration,
   work: ReturnType<typeof readObservation>,
   entries: Map<string, CoverageEntry> | null,
+  runs: UnresolvedRun[] | null,
   now: Date,
 ): Health {
   const health = new Map<
@@ -613,15 +624,8 @@ function readHealth(
     if (pass && waits !== undefined)
       health.set(repository, { pass, ownerWaits: waits });
   }
-  const recordedRuns = work.data?.unresolvedRuns;
-  const runs = Array.isArray(recordedRuns)
-    ? recordedRuns.map(unresolvedRun)
-    : [];
   const known =
-    entries !== null &&
-    health.size === entries.size &&
-    Array.isArray(recordedRuns) &&
-    runs.every((run) => run !== null);
+    entries !== null && health.size === entries.size && runs !== null;
   return {
     observation: known
       ? { ...work.observation, at: work.data!.updatedAt as string }
@@ -636,7 +640,7 @@ function readHealth(
       ownerWaits: known ? health.get(repository)!.ownerWaits : null,
     })),
     overdueRuns: known
-      ? (runs as UnresolvedRun[])
+      ? runs
           .filter((run) => Date.parse(run.limitAt) <= now.getTime())
           .sort(
             (a, b) =>
@@ -728,6 +732,7 @@ export async function observe(
   const now = ports.now();
   const observedAt = now.toISOString();
   const workFile = readObservation(configuration.stateDirectory, "status.json");
+  const runs = unresolvedRuns(workFile);
   const usageFile = readObservation(configuration.stateDirectory, "usage.json");
   const ownerFile = readObservation(configuration.stateDirectory, "owner.json");
   const checkpoint = readObservation(
@@ -749,7 +754,7 @@ export async function observe(
     capacity: readCapacity(configuration, workFile, pending, now),
     coverage: readCoverage(configuration, workFile, entries),
     modelAdvice: readModelAdvice(configuration, workFile, pending, entries),
-    health: readHealth(configuration, workFile, entries, now),
+    health: readHealth(configuration, workFile, entries, runs, now),
     credentials: readCredentials(configuration, workFile, now),
     models: registry.modelFacts,
     providers: await Promise.all(
@@ -1074,7 +1079,7 @@ export async function observe(
         ports.now(),
       ),
     },
-    view: readViewFacts(configuration, workFile, entries),
+    view: readViewFacts(configuration, workFile, entries, runs),
   };
 }
 
@@ -1138,18 +1143,17 @@ function readViewFacts(
   configuration: HostConfiguration,
   work: ReturnType<typeof readObservation>,
   entries: Map<string, CoverageEntry> | null,
+  runs: UnresolvedRun[] | null,
 ): ViewFacts {
   const problem =
     work.observation.problem ??
     "missing, legacy or inconsistent coverage observation";
-  const recorded = work.data?.unresolvedRuns;
-  const runs = Array.isArray(recorded) ? recorded.map(unresolvedRun) : null;
   return {
     runs:
-      entries && runs?.every((run) => run !== null)
+      entries && runs
         ? {
             state: "known",
-            value: (runs as UnresolvedRun[]).map((run) => ({
+            value: runs.map((run) => ({
               ...run,
               model: runModel(run, work.data!.runModels),
             })),

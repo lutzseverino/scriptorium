@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import {
-  chmodSync,
+import childProcess from "node:child_process";
+import fs, {
+  constants,
   readFileSync,
   readdirSync,
   rmSync,
@@ -8,6 +9,11 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import fsPromises from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
+import { syncBuiltinESMExports } from "node:module";
+import net from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { providerStatus } from "../src/events.ts";
@@ -54,7 +60,7 @@ type World = {
 };
 
 async function world(t: TestContext, options: World = {}) {
-  const root = directory(t, () => chmodSync(state, 0o755));
+  const root = directory(t);
   const path = join(root, "host.json");
   const state = join(root, "state");
   const config = JSON.parse(
@@ -318,9 +324,9 @@ test("the view shows running work, the ready queue, providers, activity and prob
       assert.match(queue[0]!, /^READY QUEUE {2}2 /);
       assert.match(
         queue[1]!,
-        /acme\/widgets +■■ 2 ready · oldest #12 waiting 3h12m$/,
+        /acme\/widgets +■■ 2 ready now · oldest #12 waiting 3h12m$/,
       );
-      assert.match(queue[2]!, /acme\/gadgets +0 ready/);
+      assert.match(queue[2]!, /acme\/gadgets +0 ready now$/);
       assert.match(
         queue[3]!,
         /implement cap {2}host 2\/3 in use · 2 per repository/,
@@ -402,6 +408,23 @@ test("problems say none only when every fact is known and clean", async (t) => {
     assert.doesNotMatch(text, none);
     assert.match(sectionOf(text, "PROBLEMS").join("\n"), problem);
   }
+  // Usage the reader still reports but cannot use, and usage no observation
+  // establishes, are problems too.
+  const expired = await frame(await world(t), {
+    at: new Date(now.getTime() + 2 * 3600_000),
+  });
+  assert.match(expired, /claude-code .* usage unknown/);
+  assert.doesNotMatch(expired, none);
+  assert.match(
+    sectionOf(expired, "PROBLEMS").join("\n"),
+    /! reader problem: usage.json: cached usage expired\n +provider usage \(claude-code, codex\)/,
+  );
+  const unknown = await frame(await world(t, { usage: { codex: null } }));
+  assert.doesNotMatch(unknown, none);
+  assert.match(
+    sectionOf(unknown, "PROBLEMS").join("\n"),
+    /! unknown: no observation records it\n +provider usage \(codex\)/,
+  );
   const unread = await world(t);
   writeFileSync(
     join(unread.state, "usage.json"),
@@ -467,12 +490,14 @@ async function run(
     env = {},
     between = () => {},
     args = [setup.path],
+    rows = 200,
   }: {
     refreshes?: number;
     isTTY?: boolean;
     env?: WatchPorts["env"];
     between?: (sleep: number) => void;
     args?: string[];
+    rows?: number;
   } = {},
 ) {
   const interrupt = new AbortController();
@@ -492,7 +517,7 @@ async function run(
       if (sleeps.length >= refreshes) interrupt.abort();
     },
     interrupt: interrupt.signal,
-    terminal: { isTTY, columns: () => 100, rows: () => 200 },
+    terminal: { isTTY, columns: () => 100, rows: () => rows },
     env,
   });
   return { code, output, errors, sleeps };
@@ -555,18 +580,36 @@ test("in a terminal each refresh redraws in place and an interrupt restores the 
     assert.ok(text.includes(`${esc}[31;1mOVERDUE`));
     assertFits(text, 100);
   }
-  // NO_COLOR keeps the redraw but drops every colour from the frame.
-  const plain = await run(setup, { isTTY: true, env: { NO_COLOR: "1" } });
-  for (const text of plain.output.slice(1, -1))
-    assert.ok(
-      ![`${esc}[H`, `${esc}[K`, `${esc}[J`]
-        .reduce((rest, control) => rest.replaceAll(control, ""), text)
-        .includes(esc),
-    );
 });
 
-test("a frame taller than the terminal keeps its top and says what it cut", async (t) => {
+test("with NO_COLOR a terminal receives plain frames without a single escape sequence, sized to its window", async (t) => {
   const setup = await world(t, busy);
+  const { code, output } = await run(setup, {
+    isTTY: true,
+    rows: 24,
+    env: { NO_COLOR: "1" },
+  });
+  assert.equal(code, 0);
+  // The raw output: no alternate screen, cursor control, erase or colour.
+  assert.ok(!output.join("").includes(esc));
+  assert.equal(output.length, 2);
+  for (const text of output) {
+    assert.match(text, /^SCRIPTORIUM live factory/);
+    assert.match(text, /\n\n$/);
+    assertFits(text, 100);
+    // The frame, its blank separator and the cursor's line fit the window.
+    assert.ok(text.split("\n").length - 2 <= 22);
+    assert.match(text, /PROBLEMS {2}4/);
+    assert.match(text, /https:\/\/github.com\/acme\/widgets\/issues\/6/);
+  }
+});
+
+// One redrawn frame of `setup` in a terminal of `columns` by `rows`.
+async function screen(
+  setup: Awaited<ReturnType<typeof world>>,
+  columns: number,
+  rows: number,
+) {
   const interrupt = new AbortController();
   const output: string[] = [];
   await watch([setup.path], {
@@ -577,28 +620,150 @@ test("a frame taller than the terminal keeps its top and says what it cut", asyn
       interrupt.abort();
     },
     interrupt: interrupt.signal,
-    terminal: { isTTY: true, columns: () => 80, rows: () => 10 },
+    terminal: { isTTY: true, columns: () => columns, rows: () => rows },
     env: {},
   });
-  const lines = output[1]!.split("\n");
+  return output[1]!.replace(escapes, "");
+}
+
+const titles = [
+  "RUNNING",
+  "READY QUEUE",
+  "PROVIDERS",
+  "RECENT ACTIVITY",
+  "PROBLEMS",
+];
+
+test("an 80 by 24 terminal shows every section, problem and owner wait of the busy frame", async (t) => {
+  const setup = await world(t, busy);
+  const text = await screen(setup, 80, 24);
+  const lines = text.split("\n");
+  assert.ok(lines.length <= 24, text);
+  assertFits(text, 80);
+  for (const title of titles)
+    assert.ok(
+      lines.some((line) => line.startsWith(title)),
+      `${title} in\n${text}`,
+    );
+  assert.doesNotMatch(text, /more lines?/);
+  assert.match(
+    text,
+    /▲ review +#7 +claude-code\/claude-opus-5-5@high .*OVERDUE/,
+  );
+  assert.match(text, /acme\/widgets +■■ 2 ready now · oldest #12/);
+  assert.match(text, /claude-code +●● 2\/2 full/);
+  assert.match(
+    text,
+    /✕ owner hold since 13:20Z at 93% · needs an owner resume/,
+  );
+  assert.match(
+    text,
+    /acme\/widgets +claimed #4 42m ago · published #3 12m ago · settled #3 11m ago/,
+  );
+  assert.match(
+    text,
+    /✕ acme\/gadgets pass failing since 13:55Z \(35m\)\n +acme\/gadgets#10 launch failed/,
+  );
+  assert.match(
+    text,
+    /\? acme\/widgets#6 waits on the owner · Choose the export format\n +https:\/\/github.com\/acme\/widgets\/issues\/6/,
+  );
+  assert.match(text, /\? codex waits on the owner's resume/);
+  // A roomy terminal keeps the full layout.
+  const roomy = await screen(setup, 80, 60);
+  assert.match(roomy, /thresholds drain 90% · pause 95%/);
+  assert.match(roomy, /Ctrl-C quits/);
+});
+
+test("a shorter terminal keeps every section's title and every problem, and says what it cut", async (t) => {
+  const setup = await world(t, busy);
+  const observed = await observe(setup.configuration, { now: () => now });
+  const text = renderFrame(observed, {
+    now,
+    width: 80,
+    height: 18,
+    colour: false,
+    pollSeconds: 300,
+  });
+  const lines = text.split("\n");
+  assert.equal(lines.length, 18);
+  for (const title of titles)
+    assert.ok(lines.some((line) => line.startsWith(title)));
+  assert.equal(sectionOf(text, "PROBLEMS").length, 7);
+  assert.match(text, /https:\/\/github.com\/acme\/widgets\/issues\/6/);
+  assert.match(text, /… \d+ more lines in a taller terminal/);
+});
+
+test("a terminal too small even for that keeps the frame's top and says what it cut", async (t) => {
+  const lines = (await screen(await world(t, busy), 80, 10)).split("\n");
   assert.equal(lines.length, 10);
   assert.match(lines[0]!, /SCRIPTORIUM/);
   assert.match(lines[9]!, /^… \d+ more lines; enlarge the terminal/);
 });
 
-test("a resize redraws the last observation without reading it again", async (t) => {
+test("recorded text shows as printable characters, never as terminal control", async (t) => {
+  const setup = await world(t, {
+    ...busy,
+    ownerWaits: {
+      [widgets]: {
+        label: "state:owner",
+        issues: [
+          {
+            number: 6,
+            title: `Choose${esc}[2J${esc}]0;owned\u0007 the format\u202e`,
+            url: "https://github.com/acme/widgets/issues/6",
+          },
+        ],
+      },
+    },
+    pass: {
+      [gadgets]: {
+        failingSince: ago(35),
+        failure: `launch failed${esc}[31m\r\u0085 again`,
+        lastPublication: null,
+        lastSettlement: null,
+      },
+    },
+  });
+  // Control characters, C1 controls and bidirectional overrides, beside the
+  // line breaks the frame itself uses.
+  const controls = (text: string) =>
+    [...text].filter((character) => {
+      const code = character.codePointAt(0)!;
+      return (
+        (code < 0x20 && code !== 0x0a) ||
+        (code >= 0x7f && code <= 0x9f) ||
+        code === 0x202e
+      );
+    });
+  const plain = await frame(setup);
+  assert.deepEqual(controls(plain), []);
+  assert.match(plain, /Choose␛\[2J␛\]0;owned␇ the format�/);
+  assert.match(plain, /launch failed␛\[31m � again/);
+  assertFits(plain, 80);
+  // In colour and on a terminal, the only escapes are the view's own.
+  const own = new RegExp(`${esc}\\[(?:[0-9;]*m|H|K|J|\\?(?:1049|25)[hl])`, "g");
+  const coloured = await frame(setup, { colour: true });
+  assert.deepEqual(controls(coloured.replace(own, "")), []);
+  const { output } = await run(setup, { isTTY: true });
+  assert.deepEqual(controls(output.join("").replace(own, "")), []);
+});
+
+test("a resize redraws the last observation at the current time without reading it again", async (t) => {
   const setup = await world(t, busy);
   const interrupt = new AbortController();
   const output: string[] = [];
   let columns = 120;
+  let clock = now.getTime();
   let resize = () => {};
   await watch([setup.path], {
-    now: () => now,
+    now: () => new Date(clock),
     write: (text) => output.push(text),
     error: () => {},
     async sleep() {
       rmSync(join(setup.state, "status.json"));
       columns = 80;
+      clock += 60_000;
       resize();
       interrupt.abort();
     },
@@ -613,16 +778,18 @@ test("a resize redraws the last observation without reading it again", async (t)
     },
     env: {},
   });
-  const [, wide, narrow] = output;
+  const [wide, narrow] = output
+    .slice(1, 3)
+    .map((text) => text.replace(escapes, ""));
   assertFits(wide!, 120);
   assertFits(narrow!, 80);
-  assert.ok(
-    wide!
-      .replace(escapes, "")
-      .split("\n")
-      .some((line) => [...line].length > 80),
-  );
+  assert.ok(wide!.split("\n").some((line) => [...line].length > 80));
   assert.match(narrow!, /OVERDUE/);
+  // The same observation, a minute older.
+  assert.match(wide!, /30s old/);
+  assert.match(narrow!, /observed 14:29Z · 1m old/);
+  assert.match(narrow!, /4h11m OVERDUE/);
+  assert.match(narrow!, /rendered 14:31:00Z/);
 });
 
 test("watch takes exactly one host configuration and refuses others like status", async (t) => {
@@ -643,7 +810,90 @@ test("watch takes exactly one host configuration and refuses others like status"
   assert.equal(broken.output.length, 0);
 });
 
-test("the view renders and refreshes without writing, network, provider or usage calls", async (t) => {
+// Every way the process could write a file, reach the network or start a
+// provider CLI, which the live usage readers use, replaced by a port that
+// records the attempt and fails. Source modules see the replacements through
+// their named imports once the built-in exports are synced.
+function forbidSideEffects(t: TestContext) {
+  const attempts: string[] = [];
+  const forbid = (
+    name: string,
+    target: object,
+    methods: string[],
+    allowed: (args: unknown[]) => boolean = () => false,
+  ) => {
+    for (const method of methods) {
+      const original = (target as Record<string, unknown>)[method];
+      if (typeof original !== "function") continue;
+      t.mock.method(
+        target as never,
+        method as never,
+        ((...args: unknown[]) => {
+          if (allowed(args))
+            return (original as (...args: unknown[]) => unknown).apply(
+              target,
+              args,
+            );
+          attempts.push(`${name}.${method}`);
+          throw new Error(`the view called ${name}.${method}`);
+        }) as never,
+      );
+    }
+  };
+  const writes = [
+    "appendFile",
+    "chmod",
+    "chown",
+    "copyFile",
+    "cp",
+    "link",
+    "mkdir",
+    "mkdtemp",
+    "rename",
+    "rm",
+    "rmdir",
+    "symlink",
+    "truncate",
+    "unlink",
+    "utimes",
+    "writeFile",
+  ];
+  const opensForReading = ([, flags]: unknown[]) =>
+    flags === undefined || flags === "r" || flags === constants.O_RDONLY;
+  forbid("fs", fs, [
+    ...writes,
+    ...writes.map((method) => `${method}Sync`),
+    "createWriteStream",
+    "write",
+    "writeSync",
+  ]);
+  forbid("fs", fs, ["open", "openSync"], opensForReading);
+  forbid("fs/promises", fsPromises, writes);
+  forbid("fs/promises", fsPromises, ["open"], opensForReading);
+  forbid("child_process", childProcess, [
+    "exec",
+    "execFile",
+    "execFileSync",
+    "execSync",
+    "fork",
+    "spawn",
+    "spawnSync",
+  ]);
+  forbid("http", http, ["get", "request"]);
+  forbid("https", https, ["get", "request"]);
+  forbid("net", net, ["connect", "createConnection"]);
+  forbid("globalThis", globalThis, ["fetch"]);
+  syncBuiltinESMExports();
+  return {
+    attempts,
+    restore() {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    },
+  };
+}
+
+test("the view renders and refreshes without attempting a write, network, provider or usage call", async (t) => {
   const setup = await world(t, busy);
   const files = () =>
     readdirSync(setup.state).map((file) => {
@@ -651,20 +901,26 @@ test("the view renders and refreshes without writing, network, provider or usage
       return [file, readFileSync(path, "utf8"), statSync(path).mtimeMs];
     });
   const before = files();
-  const fetch = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = fetch;
-  });
-  globalThis.fetch = () => {
-    throw new Error("the view made a network call");
-  };
-  // A write to the state directory would fail.
-  chmodSync(setup.state, 0o555);
-  const { code, output, errors } = await run(setup, { refreshes: 3 });
-  assert.equal(code, 0, errors.join("\n"));
-  assert.equal(output.length, 3);
+  const { attempts, restore } = forbidSideEffects(t);
+  try {
+    // The ports catch a named import, as the source modules use, and a call.
+    assert.throws(() => writeFileSync(join(setup.state, "probe"), ""));
+    await assert.rejects(async () => fetch("https://example.invalid"));
+    assert.deepEqual(attempts, ["fs.writeFileSync", "globalThis.fetch"]);
+    attempts.length = 0;
+    for (const terminal of [false, true]) {
+      const { code, output, errors } = await run(setup, {
+        refreshes: 3,
+        isTTY: terminal,
+      });
+      assert.equal(code, 0, errors.join("\n"));
+      assert.match(output.join(""), /93% used/);
+    }
+  } finally {
+    restore();
+  }
+  assert.deepEqual(attempts, []);
   assert.deepEqual(files(), before);
-  assert.match(output[2]!, /93% used/);
 });
 
 test("status and status --json print the same bytes with or without the view's additive fields", async (t) => {

@@ -16557,16 +16557,14 @@ test("a pass records the live view's ready queue, latest claim and run models fr
   const heldReason = (issue: number) =>
     widgets.held.find((entry: { issue: number }) => entry.issue === issue)
       ?.reason;
-  // #1 runs. #2 is blocked and #3 carries the skip label. #4 and #5 wait on
-  // the shared implement cap, and only #5 has a route no provider holds:
-  // #4's only route is at claude-code's cap of 1.
+  // #1 runs. #2 is blocked and #3 carries the skip label. #4's only route is
+  // at claude-code's cap of 1, and #5 waits on the shared implement cap. None
+  // of them could be picked up now, so the queue is empty.
   assert.match(heldReason(2)!, /blocked by #9/);
   assert.match(heldReason(3)!, /factory:skip/);
   assert.equal(heldReason(4), "claude-code already runs its cap of 1 agent");
   assert.match(heldReason(5)!, /implement cap of 1/);
-  assert.deepEqual(widgets.readyQueue, [
-    { issue: 5, readySince: "2026-10-05T00:00:00.000Z" },
-  ]);
+  assert.deepEqual(widgets.readyQueue, []);
   assert.deepEqual(widgets.lastClaim, {
     at: "2026-10-09T12:00:00.000Z",
     issue: 1,

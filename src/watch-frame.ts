@@ -24,8 +24,33 @@ type Style = keyof typeof styles;
 type Span = { text: string; styles: Style[] };
 type Line = Span[];
 
+// Recorded text, such as issue titles and pass failures, as printable
+// content: a control character shows as its Unicode control picture, and a C1
+// or bidirectional control as the replacement character, so no recorded value
+// can move the cursor, change colours or reorder the frame.
+export function printable(text: string): string {
+  let shown = "";
+  for (const character of text) {
+    const code = character.codePointAt(0)!;
+    shown +=
+      code < 0x20
+        ? String.fromCodePoint(0x2400 + code)
+        : code === 0x7f
+          ? "\u2421"
+          : (code >= 0x80 && code <= 0x9f) ||
+              code === 0x200e ||
+              code === 0x200f ||
+              (code >= 0x202a && code <= 0x202e) ||
+              (code >= 0x2066 && code <= 0x2069)
+            ? "\ufffd"
+            : character;
+  }
+  return shown;
+}
+
+// Every span's text is printable before it is measured or styled.
 const span = (text: string, ...applied: Style[]): Span => ({
-  text,
+  text: printable(text),
   styles: applied,
 });
 
@@ -160,9 +185,17 @@ function bar(
 export type FrameOptions = {
   now: Date;
   width: number;
+  // The rows the frame should fit, when known. A taller frame first drops
+  // its blank lines and footer, then compacts its sections, then cuts the
+  // least urgent sections' tails, so every section and problem stays visible.
+  height?: number;
   colour: boolean;
   pollSeconds: number;
 };
+
+// Options as each section reads them: compact sections trade detail lines
+// for height.
+type Layout = FrameOptions & { compact: boolean };
 
 type RepositoryRows = { repository: string; rows: Line[] }[];
 
@@ -210,7 +243,7 @@ function byRepository(
 function running(
   runs: Fact<ViewRun[]>,
   repositories: string[],
-  options: FrameOptions,
+  options: Layout,
 ): Line[] {
   if (runs.state === "unavailable")
     return [
@@ -230,6 +263,11 @@ function running(
     11,
     ...runs.value.map((run) => lineCells(runState(run, now).timing)),
   );
+  // Compact rows sit beside their repository's name, without the time bar,
+  // when the name leaves the row room.
+  const labelWidth = nameWidth(names);
+  const inline = options.compact && labelWidth + 4 <= width * 0.4;
+  const rowWidth = inline ? width - labelWidth - 4 : width - stackedIndent;
   const lines = names.map((repository) => {
     const own = runs.value
       .filter((run) => run.repository === repository)
@@ -241,14 +279,14 @@ function running(
     return {
       repository,
       rows: own.length
-        ? own.map((run) => runRow(run, now, width - stackedIndent, timingWidth))
+        ? own.map((run) => runRow(run, now, rowWidth, timingWidth, !inline))
         : [[span("idle", "dim")]],
     };
   });
   const active = runs.value.filter(({ phase }) => phase !== "exited").length;
   return [
     section("RUNNING", String(active), width),
-    ...byRepository(lines, width, nameWidth(names), true),
+    ...byRepository(lines, width, labelWidth, !inline),
   ];
 }
 
@@ -286,6 +324,7 @@ function runRow(
   now: Date,
   width: number,
   timingWidth: number,
+  withBar: boolean,
 ): Line {
   const { glyph, style, timing, fraction, fill } = runState(run, now);
   const model =
@@ -294,7 +333,7 @@ function runRow(
       : "model unavailable";
   const room = Math.max(
     6,
-    Math.min(44, width - (2 + 10 + 6 + 1 + 10 + 1 + timingWidth)),
+    Math.min(44, width - (2 + 10 + 6 + 1 + (withBar ? 11 : 0) + timingWidth)),
   );
   return [
     span(`${glyph} `, style, "bold"),
@@ -305,8 +344,7 @@ function runRow(
       ...((run.model.state === "known" ? [] : ["yellow"]) as Style[]),
     ),
     span(" "),
-    ...bar(fraction, 8, fill),
-    span(" "),
+    ...(withBar ? [...bar(fraction, 8, fill), span(" ")] : []),
     ...timing,
   ];
 }
@@ -314,7 +352,7 @@ function runRow(
 const nameWidth = (names: string[]) =>
   Math.min(32, Math.max(8, ...names.map(cells)));
 
-function queue(observed: Observed, options: FrameOptions): Line[] {
+function queue(observed: Observed, options: Layout): Line[] {
   const { budget, view } = observed;
   const { now, width } = options;
   const known = view.repositories.flatMap(({ readyQueue }) =>
@@ -336,7 +374,7 @@ function queue(observed: Observed, options: FrameOptions): Line[] {
       implement.running >= implement.limit
         ? [
             span(
-              ` · implement cap ${implement.running}/${implement.limit}`,
+              ` · implement cap ${implement.running}/${implement.limit} full`,
               "yellow",
             ),
           ]
@@ -355,7 +393,7 @@ function queue(observed: Observed, options: FrameOptions): Line[] {
       };
     const items = readyQueue.value;
     if (!items.length)
-      return { repository, rows: [[span("0 ready", "dim"), ...pause]] };
+      return { repository, rows: [[span("0 ready now", "dim"), ...pause]] };
     const oldest = items[0]!;
     return {
       repository,
@@ -363,7 +401,7 @@ function queue(observed: Observed, options: FrameOptions): Line[] {
         [
           span("■".repeat(Math.min(items.length, 12)), "cyan"),
           span(items.length > 12 ? "+ " : " ", "cyan"),
-          span(`${items.length} ready`, "bold"),
+          span(`${items.length} ready now`, "bold"),
           span(" · oldest ", "dim"),
           span(`#${oldest.issue}`, "bold"),
           span(` waiting ${since(oldest.readySince, now)}`, "yellow"),
@@ -375,7 +413,7 @@ function queue(observed: Observed, options: FrameOptions): Line[] {
   const { host, repositories } = budget.capacity;
   const limits = [
     host.implement.limit !== null &&
-      `host ${host.implement.running ?? "?"}/${host.implement.limit} in use`,
+      `host ${host.implement.running ?? "?"}/${host.implement.limit} ${host.implement.free === 0 ? "full" : "in use"}`,
     repositories[0]?.implement.limit != null &&
       `${repositories[0].implement.limit} per repository`,
   ].filter((part): part is string => typeof part === "string");
@@ -395,7 +433,7 @@ function queue(observed: Observed, options: FrameOptions): Line[] {
               ...((host.implement.free === 0 ? ["yellow"] : []) as Style[]),
             ),
             ...(host.implement.free === 0
-              ? [span(" · ready issues wait for a slot", "yellow")]
+              ? [span(" · pickups wait for a slot", "yellow")]
               : []),
           ],
         ]
@@ -405,13 +443,13 @@ function queue(observed: Observed, options: FrameOptions): Line[] {
 
 type BudgetProvider = LaunchBudget["providers"][number];
 
-function providers(budget: LaunchBudget, options: FrameOptions): Line[] {
-  const { width } = options;
+function providers(budget: LaunchBudget, options: Layout): Line[] {
+  const { width, compact } = options;
   const names = budget.providers.map(({ provider }) => provider);
   // Every provider's usage bar starts in the same column.
   const slotWidth = Math.max(
     ...budget.providers.map(({ cap, running }) =>
-      cells(slotText(cap, running)),
+      cells(slotText(cap, running, compact)),
     ),
   );
   return [
@@ -423,15 +461,18 @@ function providers(budget: LaunchBudget, options: FrameOptions): Line[] {
 }
 
 // A provider's slots: a pip per slot up to eight, then running against cap.
+// A compact frame says `full` there instead of a line of its own.
 const pipLimit = 8;
-const slotText = (cap: number, running: number | null) =>
-  `${cap <= pipLimit && running !== null ? `${"●".repeat(cap)} ` : ""}${running ?? "?"}/${cap} running`;
+const slotWord = (cap: number, running: number | null, compact: boolean) =>
+  compact && running !== null && running >= cap ? " full" : " running";
+const slotText = (cap: number, running: number | null, compact: boolean) =>
+  `${cap <= pipLimit && running !== null ? `${"●".repeat(cap)} ` : ""}${running ?? "?"}/${cap}${slotWord(cap, running, compact)}`;
 
 function providerLines(
   provider: BudgetProvider,
   nameWidth: number,
   slotWidth: number,
-  { now }: FrameOptions,
+  { now, compact }: Layout,
 ): Line[] {
   const { cap, running } = provider;
   const full = running !== null && running >= cap;
@@ -450,7 +491,16 @@ function providerLines(
       "bold",
       ...((running === null ? ["yellow"] : []) as Style[]),
     ),
-    span(pad(" running", 9 + slotWidth - cells(slotText(cap, running))), "dim"),
+    span(
+      pad(
+        slotWord(cap, running, compact),
+        cells(slotWord(cap, running, compact)) +
+          1 +
+          slotWidth -
+          cells(slotText(cap, running, compact)),
+      ),
+      full && compact ? "yellow" : "dim",
+    ),
   ];
   const { drainThreshold, pauseThreshold, effectiveDrainThreshold } =
     provider.thresholds;
@@ -498,7 +548,8 @@ function providerLines(
       span(text, style),
       ...(note ? [span(` · ${note}`, "dim")] : []),
     ]);
-  if (thresholds.length)
+  // The bar marks the thresholds; a compact frame leaves out their numbers.
+  if (thresholds.length && !compact)
     lines.push([
       span(" ".repeat(nameWidth + 4)),
       span(`thresholds ${thresholds.join(" · ")}`, "dim"),
@@ -536,7 +587,7 @@ function providerLines(
         ? `until ${clock(provider.reserve.until, now)}`
         : "until the provider reports a reset",
     );
-  if (full)
+  if (full && !compact)
     detail(
       "■",
       "yellow",
@@ -548,9 +599,23 @@ function providerLines(
   return lines;
 }
 
-function activity(observed: Observed, options: FrameOptions): Line[] {
+function activity(observed: Observed, options: Layout): Line[] {
   const { budget, view } = observed;
-  const { now, width } = options;
+  const { now, width, compact } = options;
+  // A compact frame puts a repository's three marks on one line.
+  const short = (
+    verb: string,
+    fact: Fact<{ at: string; issue: number; runKind: string } | null>,
+  ): Span[] =>
+    fact.state === "unavailable"
+      ? [span(`${verb} `, "dim"), span("unavailable", "yellow")]
+      : fact.value === null
+        ? [span(`${verb} `, "dim"), span("none", "dim")]
+        : [
+            span(`${verb} `),
+            span(`#${fact.value.issue}`, "bold"),
+            span(` ${since(fact.value.at, now)} ago`, "dim"),
+          ];
   const mark = (
     verb: string,
     fact: Fact<{ at: string; issue: number; runKind: string } | null>,
@@ -578,23 +643,32 @@ function activity(observed: Observed, options: FrameOptions): Line[] {
             budget.health.observation.problem ??
             "unavailable health observation",
         };
+    type Mark = Fact<{ at: string; issue: number; runKind: string } | null>;
+    const marks: [string, Mark][] = [
+      ["claimed", lastClaim],
+      [
+        "published",
+        health.state === "known"
+          ? { state: "known" as const, value: health.value!.lastPublication }
+          : health,
+      ],
+      [
+        "settled",
+        health.state === "known"
+          ? { state: "known" as const, value: health.value!.lastSettlement }
+          : health,
+      ],
+    ];
     return {
       repository,
-      rows: [
-        mark("claimed", lastClaim),
-        mark(
-          "published",
-          health.state === "known"
-            ? { state: "known", value: health.value!.lastPublication }
-            : health,
-        ),
-        mark(
-          "settled",
-          health.state === "known"
-            ? { state: "known", value: health.value!.lastSettlement }
-            : health,
-        ),
-      ],
+      rows: compact
+        ? [
+            marks.flatMap(([verb, fact], index) => [
+              ...(index ? [span(" · ", "dim")] : []),
+              ...short(verb, fact),
+            ]),
+          ]
+        : marks.map(([verb, fact]) => mark(verb, fact)),
     };
   });
   return [
@@ -607,16 +681,17 @@ function activity(observed: Observed, options: FrameOptions): Line[] {
   ];
 }
 
-function problems(observed: Observed, options: FrameOptions): Line[] {
+function problems(observed: Observed, options: Layout): Line[] {
   const { budget, view } = observed;
-  const { now, width } = options;
+  const { now, width, compact } = options;
   const lines: Line[] = [];
   let count = 0;
   const problem = (glyph: string, style: Style, ...rest: Span[]) => {
     count++;
     lines.push([span(`  ${glyph} `, style, "bold"), ...rest]);
   };
-  // Detail under a problem, wrapped to the width, at most three lines.
+  // Detail under a problem, wrapped to the width, at most three lines, or
+  // one in a compact frame.
   const detail = (text: string, ...applied: Style[]) => {
     const room = width - 6;
     const wrapped: string[] = [];
@@ -628,9 +703,10 @@ function problems(observed: Observed, options: FrameOptions): Line[] {
       } else current = current ? `${current} ${word}` : word;
     }
     if (current) wrapped.push(current);
-    const shown = wrapped.slice(0, 3);
-    if (wrapped.length > 3)
-      shown[2] = `${shown[2]} ${wrapped.slice(3).join(" ")}`;
+    const most = compact ? 1 : 3;
+    const shown = wrapped.slice(0, most);
+    if (wrapped.length > most)
+      shown[most - 1] = `${shown[most - 1]} ${wrapped.slice(most).join(" ")}`;
     for (const line of shown)
       lines.push([span("      "), span(line, ...applied)]);
   };
@@ -662,8 +738,10 @@ function problems(observed: Observed, options: FrameOptions): Line[] {
         "yellow",
         span(`${repository}#${issue.number}`, "bold"),
         span(" waits on the owner", "yellow"),
+        // A compact frame keeps the title beside the issue.
+        ...(compact ? [span(` · ${issue.title}`)] : []),
       );
-      detail(issue.title);
+      if (!compact) detail(issue.title);
       lines.push([span("      "), span(issue.url, "cyan")]);
     }
   for (const provider of budget.providers)
@@ -688,16 +766,11 @@ function problems(observed: Observed, options: FrameOptions): Line[] {
     );
     for (const text of credentials.problems) detail(text, "dim");
   }
-  // Unavailable observations, one problem per cause, naming each fact it
-  // hides and where.
+  // Unavailable observations and the reader's problems with ones it still
+  // reports, such as expired cached usage, one problem per cause, naming each
+  // fact it affects and where.
   const causes = new Map<string, Map<string, string[]>>();
-  const unavailable = (
-    subject: string,
-    where: string | null,
-    seen: Pick<Observation, "state" | "problem" | "source">,
-  ) => {
-    if (seen.state !== "unavailable") return;
-    const cause = `${seen.source}: ${seen.problem ?? "unavailable"}`;
+  const note = (cause: string, subject: string, where: string | null) => {
     const subjects = causes.get(cause) ?? new Map<string, string[]>();
     subjects.set(subject, [
       ...(subjects.get(subject) ?? []),
@@ -705,16 +778,49 @@ function problems(observed: Observed, options: FrameOptions): Line[] {
     ]);
     causes.set(cause, subjects);
   };
-  unavailable("capacity", null, budget.capacity.observation);
-  unavailable("coverage", null, budget.coverage.observation);
-  unavailable("health", null, budget.health.observation);
-  unavailable("model admissions", null, budget.modelAdvice.observation);
-  for (const provider of budget.providers)
-    for (const [kind, seen] of Object.entries(provider.observations))
-      unavailable(`provider ${kind}`, provider.provider, seen);
+  const observation = (
+    subject: string,
+    where: string | null,
+    seen: Pick<Observation, "state" | "problem" | "source">,
+  ) => {
+    if (seen.state === "unavailable")
+      note(
+        `unavailable: ${seen.source}: ${seen.problem ?? "unavailable"}`,
+        subject,
+        where,
+      );
+    else if (seen.problem)
+      note(`reader problem: ${seen.source}: ${seen.problem}`, subject, where);
+    return seen.state === "unavailable" || Boolean(seen.problem);
+  };
+  observation("capacity", null, budget.capacity.observation);
+  observation("coverage", null, budget.coverage.observation);
+  observation("health", null, budget.health.observation);
+  observation("model admissions", null, budget.modelAdvice.observation);
+  for (const provider of budget.providers) {
+    const explained = Object.entries(provider.observations)
+      .map(([kind, seen]) =>
+        observation(`provider ${kind}`, provider.provider, seen),
+      )
+      .some(Boolean);
+    // A fact the provider row shows as unknown is a problem even when no
+    // observation names why.
+    const unknown = [
+      provider.usage.state !== "known" && "usage",
+      provider.running === null && "running",
+      provider.claimsHeld === null && "claims held",
+    ].filter((fact): fact is string => typeof fact === "string");
+    if (!explained)
+      for (const fact of unknown)
+        note(
+          "unknown: no observation records it",
+          `provider ${fact}`,
+          provider.provider,
+        );
+  }
   const fact = (subject: string, where: string | null, value: Fact<unknown>) =>
     value.state === "unavailable" &&
-    unavailable(subject, where, {
+    observation(subject, where, {
       state: "unavailable",
       source: "status.json",
       problem: value.problem,
@@ -728,7 +834,13 @@ function problems(observed: Observed, options: FrameOptions): Line[] {
     fact("latest claim", repository, lastClaim);
   }
   for (const [cause, subjects] of causes) {
-    problem("!", "yellow", span("unavailable: ", "yellow"), span(cause));
+    const split = cause.indexOf(": ");
+    problem(
+      "!",
+      "yellow",
+      span(cause.slice(0, split + 2), "yellow"),
+      span(cause.slice(split + 2)),
+    );
     detail(
       [...subjects]
         .map(([subject, places]) =>
@@ -746,14 +858,53 @@ function problems(observed: Observed, options: FrameOptions): Line[] {
   ];
 }
 
+// The sections' rows within `rows`: each keeps its title and a first line,
+// problems keep every line they can, and the rest goes to the other sections
+// a line at a time in order of urgency. A cut section ends by saying how much
+// it hides. Null when not even the titles and first lines fit.
+const urgency = ["RUNNING", "READY QUEUE", "PROVIDERS", "RECENT ACTIVITY"];
+function within(sections: Line[][], rows: number): Line[][] | null {
+  const sizes = sections.map((lines) => Math.min(lines.length, 2));
+  let left = rows - sizes.reduce((sum, size) => sum + size, 0);
+  if (left < 0) return null;
+  const titled = (title: string) =>
+    sections.findIndex((lines) => lines[0]?.[0]?.text === title);
+  const grow = (index: number, most: number) => {
+    const more = Math.min(left, most, sections[index]!.length - sizes[index]!);
+    sizes[index]! += more;
+    left -= more;
+    return more;
+  };
+  const problems = titled("PROBLEMS");
+  if (problems !== -1) grow(problems, Infinity);
+  const others = urgency.map(titled).filter((index) => index !== -1);
+  for (let grown = true; left > 0 && grown;) {
+    grown = false;
+    for (const index of others) if (grow(index, 1)) grown = true;
+  }
+  return sections.map((lines, index) => {
+    const size = sizes[index]!;
+    if (size >= lines.length) return lines;
+    const hidden = lines.length - size + 1;
+    return [
+      ...lines.slice(0, size - 1),
+      [
+        span(
+          `  … ${hidden} more ${hidden === 1 ? "line" : "lines"} in a taller terminal`,
+          "dim",
+        ),
+      ],
+    ];
+  });
+}
+
 // The observation's frame: a header with its time and age, then running
 // work, the ready queue, provider capacity, recent activity and problems.
 // Seam (deferred): human rendering of the status observation; consumers: 1 (watch); extract at 3.
 export function renderFrame(observed: Observed, options: FrameOptions): string {
   const width = Math.max(20, Math.floor(options.width));
-  const fitted = { ...options, width };
   const { budget, view } = observed;
-  const { now } = options;
+  const { now, height } = options;
   const pass = budget.coverage.observation;
   const title: Line = [
     span("SCRIPTORIUM", "bold", "cyan"),
@@ -781,28 +932,47 @@ export function renderFrame(observed: Observed, options: FrameOptions): string {
   const gap = width - lineCells(title) - lineCells(age);
   const header: Line[] =
     gap >= 2 ? [[...title, span(" ".repeat(gap)), ...age]] : [title, age];
-  const lines: Line[] = [
-    ...header,
-    [],
-    ...running(
-      view.runs,
-      view.repositories.map(({ repository }) => repository),
-      fitted,
-    ),
-    [],
-    ...queue(observed, fitted),
-    [],
-    ...providers(budget, fitted),
-    [],
-    ...activity(observed, fitted),
-    [],
-    ...problems(observed, fitted),
-    [],
-    [
-      span("read-only · ", "dim"),
-      span(`rendered ${now.toISOString().slice(11, 19)}Z`, "dim"),
-      span(" · Ctrl-C quits", "dim"),
-    ],
+  const footer: Line = [
+    span("read-only · ", "dim"),
+    span(`rendered ${now.toISOString().slice(11, 19)}Z`, "dim"),
+    span(" · Ctrl-C quits", "dim"),
   ];
+  const sections = (compact: boolean) => {
+    const layout: Layout = { ...options, width, compact };
+    return [
+      running(
+        view.runs,
+        view.repositories.map(({ repository }) => repository),
+        layout,
+      ),
+      queue(observed, layout),
+      providers(budget, layout),
+      activity(observed, layout),
+      problems(observed, layout),
+    ];
+  };
+  // From the roomiest layout to the tightest, the first that fits.
+  const full = sections(false);
+  const compact = sections(true);
+  const spaced = (parts: Line[][]) => parts.flatMap((lines) => [[], ...lines]);
+  const layouts: (() => Line[] | null)[] = [
+    () => [...header, ...spaced(full), [], footer],
+    () => [...header, ...full.flat(), footer],
+    () => [...header, ...full.flat()],
+    () => [...header, ...spaced(compact), [], footer],
+    () => [...header, ...spaced(compact)],
+    () => [...header, ...compact.flat()],
+    () => {
+      const cut = within(compact, (height ?? 0) - header.length);
+      return cut && [...header, ...cut.flat()];
+    },
+  ];
+  let lines: Line[] = [];
+  for (const layout of layouts) {
+    const next = layout();
+    if (!next) break;
+    lines = next;
+    if (height === undefined || lines.length <= height) break;
+  }
   return lines.map((line) => emit(fit(line, width), options.colour)).join("\n");
 }

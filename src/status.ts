@@ -136,7 +136,8 @@ export type RepositoryStatus = {
   // Null without an owner label role or when the pass read no open issues.
   ownerWaits: OwnerWaits | null;
   // Additive facts for the live view, which earlier status files lack. The
-  // ready issues the pass could pick up now, null when it read no issues.
+  // ready issues the factory could pick up now, after the pass's own
+  // launches, null when it read no issues.
   readyQueue?: ReadyItem[] | null;
   // The latest run the host claimed an issue for, as of this process.
   lastClaim?: RunMark | null;
@@ -402,44 +403,33 @@ export function passHealth(value: unknown): PassHealth | null {
     : null;
 }
 
-// Each repository's pass health in the status file a previous process
-// wrote; a repository without a readable entry establishes nothing.
-export function readPassHealth(path: string): Map<string, PassHealth> {
-  const health = new Map<string, PassHealth>();
-  let recorded;
+// Each repository's pass health and latest claim in the status file a
+// previous process wrote, from one reading of it. Each field is validated on
+// its own: a repository without a readable one establishes nothing for it.
+export function readRecorded(path: string): {
+  passHealth: Map<string, PassHealth>;
+  lastClaims: Map<string, RunMark>;
+} {
+  const recorded = {
+    passHealth: new Map<string, PassHealth>(),
+    lastClaims: new Map<string, RunMark>(),
+  };
+  let repositories;
   try {
-    recorded = JSON.parse(readFileSync(path, "utf8"))?.repositories;
+    repositories = JSON.parse(readFileSync(path, "utf8"))?.repositories;
   } catch {
-    return health;
+    return recorded;
   }
-  if (Array.isArray(recorded))
-    for (const value of recorded) {
+  if (Array.isArray(repositories))
+    for (const value of repositories) {
       const entry = object(value);
-      const pass = passHealth(entry?.pass);
-      if (pass && typeof entry?.repository === "string")
-        health.set(entry.repository, pass);
+      if (typeof entry?.repository !== "string") continue;
+      const pass = passHealth(entry.pass);
+      if (pass) recorded.passHealth.set(entry.repository, pass);
+      const claim = runMark(entry.lastClaim);
+      if (claim) recorded.lastClaims.set(entry.repository, claim);
     }
-  return health;
-}
-
-// Each repository's latest claim in the status file a previous process
-// wrote; a repository without a readable one establishes nothing.
-export function readLastClaims(path: string): Map<string, RunMark> {
-  const claims = new Map<string, RunMark>();
-  let recorded;
-  try {
-    recorded = JSON.parse(readFileSync(path, "utf8"))?.repositories;
-  } catch {
-    return claims;
-  }
-  if (Array.isArray(recorded))
-    for (const value of recorded) {
-      const entry = object(value);
-      const claim = runMark(entry?.lastClaim);
-      if (claim && typeof entry?.repository === "string")
-        claims.set(entry.repository, claim);
-    }
-  return claims;
+  return recorded;
 }
 
 // Replaces the file whole, so a reader never sees a partial status.

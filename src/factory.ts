@@ -670,20 +670,22 @@ export function runningCounts(runs: readonly Run[]): RunningCounts {
 export type ReadyItem = { issue: number; readySince: string };
 
 // Each read repository's ready queue after this pass's decisions, oldest
-// readiness first. Admission launches every ready issue it can, so what waits
-// is a fresh implement pickup held only by the shared implement capacity
-// whose authorized routes, as admission resolves them, include one no
-// provider gate denies at the pass's final running counts. Its own or its
-// repository's facts, and provider gates on every route, keep an issue out.
+// readiness first: the fresh implement pickups the factory could claim now.
+// An issue counts when admission reached its model choice, so nothing about
+// the issue or its repository held it, and at the pass's final running counts
+// both shared implement limits have room and one of its authorized routes, as
+// admission resolves them, is free of provider gates. A free route satisfies
+// only the provider gate. Admission launches every such issue it can, so a
+// pass that fills the free slots leaves the queue empty.
 export function readyQueue(
   snapshot: Snapshot,
   decisions: readonly Decision[],
   models: Models,
 ): Map<string, ReadyItem[]> {
-  const running = runningCounts(snapshot.runs).providers;
+  const counts = runningCounts(snapshot.runs);
   for (const decision of decisions)
-    if (decision.kind === "launch")
-      running.set(decision.provider, (running.get(decision.provider) ?? 0) + 1);
+    if (decision.kind === "launch") countRunning(counts, decision);
+  const running = counts.providers;
   const queues = new Map<string, ReadyItem[]>();
   for (const repository of snapshot.repositories) {
     const items: ReadyItem[] = [];
@@ -701,9 +703,15 @@ export function readyQueue(
       const waiting = own[0]?.kind === "skip" ? own[0].modelDecision : null;
       if (
         !waiting ||
-        waiting.reason !== "shared-capacity" ||
+        waiting.reason === "repository-hold" ||
         waiting.stage !== continuationRules.fresh.stage ||
-        own.some((decision) => decision.kind !== "skip" || decision.hold)
+        own.some((decision) => decision.kind !== "skip" || decision.hold) ||
+        implementGate(
+          { attempt: 1 },
+          repository.name,
+          counts,
+          snapshot.settings.implement,
+        ) !== null
       )
         continue;
       const primary = {

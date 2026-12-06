@@ -132,8 +132,7 @@ import { followRunLog, readLogEnd } from "./run-log.ts";
 import { prompt } from "./prompt.ts";
 import {
   hostStatus,
-  readLastClaims,
-  readPassHealth,
+  readRecorded,
   unknownPassHealth,
   writeStatus,
   type ConfigurationCoverage,
@@ -1587,8 +1586,7 @@ export function createHost(
   function start() {
     ports.stopSandboxes();
     runner.start();
-    passHealth = readPassHealth(statusPath);
-    lastClaims = readLastClaims(statusPath);
+    ({ passHealth, lastClaims } = readRecorded(statusPath));
     const recovered: HostRun[] = [];
     for (const name of configuration.repositories) {
       const runsDirectory = directory(name).runs;

@@ -6,7 +6,7 @@ import {
   type HostConfiguration,
 } from "./host-configuration.ts";
 import { observe, type Observed } from "./status-command.ts";
-import { renderFrame } from "./watch-frame.ts";
+import { printable, renderFrame } from "./watch-frame.ts";
 
 export const watchUsage = "node src/main.ts watch <host configuration>";
 
@@ -55,24 +55,37 @@ export async function watch(
     return 1;
   }
   const terminal = ports.terminal.isTTY && ports.env.TERM !== "dumb";
-  const colour = terminal && !ports.env.NO_COLOR;
+  // Redrawing in place takes escape sequences, so only a colour terminal
+  // redraws. With NO_COLOR a terminal gets plain frames appended, as outside
+  // one, but sized to its window.
+  const redraw = terminal && !ports.env.NO_COLOR;
   const interval = configuration.pollSeconds * 1000;
   const width = () =>
     terminal ? Math.max(20, ports.terminal.columns() ?? 80) : 80;
-  let last: { observed: Observed | Error; now: Date } | null = null;
+  // An appended frame leaves its blank separator and the cursor's line below
+  // it on screen.
+  const height = () => {
+    const rows = terminal ? ports.terminal.rows?.() : undefined;
+    return rows ? Math.max(1, redraw ? rows : rows - 2) : undefined;
+  };
+  let last: { observed: Observed | Error; at: Date } | null = null;
+  // Each draw renders at the current time, so a resize between reads shows
+  // the observation's age and run timings as of the redraw.
   const draw = () => {
     if (!last) return;
+    const now = ports.now();
     const lines = (
       last.observed instanceof Error
-        ? `The observation could not be read at ${last.now.toISOString()}: ${last.observed.message}\nThe view retries every ${configuration.pollSeconds}s.`
+        ? `The observation could not be read at ${last.at.toISOString()}: ${printable(last.observed.message)}\nThe view retries every ${configuration.pollSeconds}s.`
         : renderFrame(last.observed, {
-            now: last.now,
+            now,
             width: width(),
-            colour,
+            height: height(),
+            colour: redraw,
             pollSeconds: configuration.pollSeconds,
           })
     ).split("\n");
-    if (!terminal) {
+    if (!redraw) {
       ports.write(`${lines.join("\n")}\n\n`);
       return;
     }
@@ -88,9 +101,9 @@ export async function watch(
       `${home}${lines.join(`${clearLine}\n`)}${clearLine}${clearBelow}`,
     );
   };
-  if (terminal) ports.write(enter);
-  // A resize redraws the last observation at the new width without reading.
-  const removeResize = terminal ? ports.terminal.onResize?.(draw) : undefined;
+  if (redraw) ports.write(enter);
+  // A resize redraws the last observation at the new size without reading.
+  const removeResize = redraw ? ports.terminal.onResize?.(draw) : undefined;
   try {
     while (!ports.interrupt.aborted) {
       const now = ports.now();
@@ -100,13 +113,13 @@ export async function watch(
       } catch (error) {
         observed = error instanceof Error ? error : new Error(String(error));
       }
-      last = { observed, now };
+      last = { observed, at: now };
       draw();
       await ports.sleep(interval, ports.interrupt);
     }
   } finally {
     removeResize?.();
-    if (terminal) ports.write(leave);
+    if (redraw) ports.write(leave);
   }
   return 0;
 }

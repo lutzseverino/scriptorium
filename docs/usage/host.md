@@ -2892,7 +2892,8 @@ environment variable of its own. Each frame shows:
 - **Ready queue:** per repository, how many ready issues the factory could pick
   up now, and the oldest one with how long it has waited since its ready label
   was last applied. The line below shows the host's implement cap when one is
-  configured; a repository at its own implement cap says so.
+  configured and says when it is full; a repository at its own implement cap
+  says so.
 - **Providers:** running against cap, a usage bar marked at the drain and pause
   thresholds (or `usage unknown`), the thresholds and reset, and any owner
   hold, usage hold, threshold hold, reserve raise or full cap, each with its
@@ -2901,26 +2902,47 @@ environment variable of its own. Each frame shows:
   settlement, each with issue, run kind and time, or `none`.
 - **Problems:** failing passes with their reasons, overdue runs, owner waits
   with their issue links, providers waiting on an owner's resume, unhealthy or
-  unknown credentials, and every unavailable observation with its cause. It
-  says `none` only when every observation is available and clean.
+  unknown credentials, every unavailable observation with its cause, every
+  problem the reader reports with an observation it still uses, such as
+  `cached usage expired`, and any provider fact no observation records. It
+  says `none` only when every fact is known and clean.
 
-The ready queue counts a ready-labelled issue only when nothing about the issue
-or its repository holds it and at least one model route admission would
-authorize for it is free of provider gates. Admission launches every such
-issue it can in the same pass, so what remains waits on the shared implement
-cap. An issue held by a blocker, a readiness refusal, parent readiness, a
-model refusal, a skip or hold label or a repository pause is not counted, and
-neither is one whose every authorized route is held by a provider cap, usage
-threshold or owner hold; the provider section shows those holds.
+The ready queue counts a ready-labelled issue only when the factory could pick
+it up now: nothing about the issue or its repository holds it, both shared
+implement limits (`implement.total` and `implement.perRepository`) have room,
+and at least one model route admission would authorize for it is free of
+provider gates. An issue held by a blocker, a readiness refusal, parent
+readiness, a model refusal, a skip or hold label or a repository pause is not
+counted. Neither is one waiting for an implement slot, nor one whose every
+authorized route is held by a provider cap, usage threshold or owner hold; the
+implement cap line and the provider section show those holds. A free
+alternative route satisfies only the provider gate, never an implement limit.
+Admission launches every issue it can pick up in the same pass, so after a pass
+that fills the free slots the queue is empty, and a full host says so on the
+implement cap line.
 
 In a terminal, the view uses the alternate screen, redraws each frame in place,
-redraws at once when the terminal is resized, and restores the screen when it
-is interrupted with Ctrl-C or a termination signal. Its colours mark state on
-top of words and glyphs, so every fact also reads without them. When output is
-not a terminal or `TERM` is `dumb`, each refresh appends one complete plain
-frame, separated by a blank line. `NO_COLOR` set to any non-empty value keeps
-the in-place redraw and drops colour. Lines fit the terminal's width, or 80
-columns outside a terminal.
+redraws at once when the terminal is resized, at the time of the redraw, and
+restores the screen when it is interrupted with Ctrl-C or a termination
+signal. Its colours mark state on top of words and glyphs, so every fact also
+reads without them. When output is not a terminal or `TERM` is `dumb`, each
+refresh appends one complete plain frame, separated by a blank line.
+`NO_COLOR` set to any non-empty value does the same in a terminal, because the
+in-place redraw needs escape sequences: the output then holds no escape
+sequence at all. Lines fit the terminal's width, or 80 columns outside a
+terminal.
+
+A frame fits the terminal's height too. When the full frame is taller, it
+first drops its blank lines and footer, then compacts its sections: a run sits
+beside its repository without its time bar, a full provider says `full`
+instead of a line of its own and leaves the threshold numbers to its bar's
+marks, a repository's recent activity takes one line, and an owner wait keeps
+its title beside the issue. If that is still too tall, every section keeps its
+title and first line, Problems keeps every line it can, the other sections
+share the remaining rows, and a cut section ends by saying how many lines a
+taller terminal would show. Recorded text, such as issue titles and pass
+failures, shows its control characters as visible symbols, so it cannot
+change the terminal.
 
 A missing, unreadable or legacy status file shows the affected facts as
 unavailable with the reader's problem, never as an idle factory, and the view
@@ -2949,7 +2971,8 @@ The file's `modelAdmissions` holds the entries shown under
 
 Three fields feed the [live view](#live-view) and nothing else; `status`
 ignores them, and files written before them lack them. Each repository entry
-has a `readyQueue`, the ready issues the pass could pick up now as `issue` and
+has a `readyQueue`, the ready issues the factory could pick up now after the
+pass's own launches, by the [live view's rule](#live-view), as `issue` and
 `readySince`, the time its ready label was last applied, oldest first, or `null`
 when the pass read none of the repository's issues. Each also has a
 `lastClaim`, the latest claim this host made there as `at`, `issue` and
@@ -3027,7 +3050,7 @@ each provider's `observedAt` identifies that observation.
           }
         ]
       },
-      "readyQueue": [{ "issue": 8, "readySince": "2026-10-09T09:30:00.000Z" }],
+      "readyQueue": [],
       "lastClaim": {
         "at": "2026-10-09T11:00:00.000Z",
         "issue": 4,
