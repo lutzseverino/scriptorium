@@ -242,7 +242,7 @@ does not authorize publication or a live host edit.
    remain supported; version 2 ignores the model policy. No configuration
    version bump or synchronized repository adoption is required. After the
    release is published, schema metadata can move to its
-   [tag-pinned schema](https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v5.1.0/schemas/factory-configuration.schema.json).
+   [tag-pinned schema](https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v5.0.0/schemas/factory-configuration.schema.json).
 4. Before promotion, check each retained run clone against its expected
    factory branch and confirm that `HEAD` resolves to a commit. V5 holds
    relaunches for a different branch, detached HEAD or unresolved HEAD.
