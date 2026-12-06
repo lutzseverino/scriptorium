@@ -3507,7 +3507,7 @@ test("a failed write stops only its repository's decisions for the pass", async 
   ]);
   assert.ok(
     run.reports.includes(
-      "acme/widgets#4 claim failed, so acme/widgets waits for the next pass: PlatformError: the platform refused the edit",
+      "acme/widgets#4 claim failed, so acme/widgets waits for the next pass: forbidden",
     ),
     run.reports.join("\n"),
   );
@@ -16026,9 +16026,9 @@ test("a decision that fails during a pass fails only its repository's pass, with
   await run.tick();
   const [widgets, gadgets] = healthOf(run).repositories;
   assert.equal(widgets.pass.failingSince, "2026-10-09T12:00:00.000Z");
-  assert.match(
+  assert.equal(
     widgets.pass.failure,
-    /^acme\/widgets#4 claim failed, so acme\/widgets waits for the next pass: .*labels unavailable/,
+    "acme/widgets#4 claim failed, so acme/widgets waits for the next pass: unavailable",
   );
   assert.ok(run.reports.includes(widgets.pass.failure), run.reports.join("\n"));
   assert.deepEqual(gadgets.pass, passing);
