@@ -2558,6 +2558,13 @@ test("a token command that fails at refresh holds only its repository", async (t
       held: [],
       pass: failing("2026-10-09T12:30:00.000Z", failure),
       ownerWaits: null,
+      // The pass read none of its issues, and its claim stands.
+      readyQueue: null,
+      lastClaim: {
+        at: "2026-10-09T12:00:00.000Z",
+        issue: 4,
+        runKind: "implement",
+      },
     },
     {
       repository: "acme/gadgets",
@@ -2567,6 +2574,12 @@ test("a token command that fails at refresh holds only its repository", async (t
       held: [],
       pass: passing,
       ownerWaits: null,
+      readyQueue: [],
+      lastClaim: {
+        at: "2026-10-09T12:30:00.000Z",
+        issue: 5,
+        runKind: "implement",
+      },
     },
   ]);
   assert.ok(
@@ -2835,6 +2848,7 @@ test("the status file lists each repository's state and its held issues", async 
     providers: _providers,
     capacity: _capacity,
     unresolvedRuns: _runs,
+    runModels: _runModels,
     credentials: _credentials,
     modelAdmissions,
     ...repositoryStatus
@@ -2850,6 +2864,12 @@ test("the status file lists each repository's state and its held issues", async 
         held: [{ issue: 5, reason: "blocked by #4" }],
         pass: passing,
         ownerWaits: null,
+        readyQueue: [],
+        lastClaim: {
+          at: "2026-10-09T12:00:00.000Z",
+          issue: 4,
+          runKind: "implement",
+        },
       },
       {
         repository: "acme/gadgets",
@@ -2869,6 +2889,8 @@ test("the status file lists each repository's state and its held issues", async 
           "it has no .scriptorium/Dockerfile",
         ),
         ownerWaits: null,
+        readyQueue: [],
+        lastClaim: null,
       },
       {
         repository: "acme/tools",
@@ -2886,6 +2908,8 @@ test("the status file lists each repository's state and its held issues", async 
           "the token command for acme/tools failed with 1",
         ),
         ownerWaits: null,
+        readyQueue: null,
+        lastClaim: null,
       },
     ],
   });
@@ -3388,6 +3412,8 @@ test("an image that does not build pauses only its repository until it builds", 
       "its sandbox image did not build from .scriptorium/Dockerfile: Error: apt-get exited with 100",
     ),
     ownerWaits: null,
+    readyQueue: [],
+    lastClaim: null,
   });
   assert.deepEqual(run.github.find("acme/widgets", 4).labels, [
     "ready-for-agent",
@@ -16499,4 +16525,81 @@ test("the host reuses a legacy overflow result when its link write is interrupte
     1,
   );
   assert.ok(issue.labels.includes("state:owner"));
+});
+
+test("a pass records the live view's ready queue, latest claim and run models from its decisions", async (t) => {
+  const name = "acme/widgets";
+  const run = host(t, {
+    repositories: {
+      [name]: [
+        { number: 1 },
+        { number: 2, blockedBy: [{ number: 9, state: "OPEN" }] },
+        { number: 3, labels: ["ready-for-agent", "factory:skip"] },
+        { number: 4 },
+        { number: 5, labels: ["ready-for-agent", "model:gpt-5.5"] },
+      ],
+    },
+    remotes: {
+      [name]: remote(t, {
+        ...factoryFiles,
+        ".scriptorium/config.json": JSON.stringify({
+          ...conventions,
+          labels: { ...conventions.labels, skip: "factory:skip" },
+        }),
+      }),
+    },
+    caps: { "claude-code": 1, codex: 1 },
+    configuration: { implement: { total: 1 } },
+  });
+  await run.tick();
+  const status = run.status();
+  const [widgets] = status.repositories;
+  const heldReason = (issue: number) =>
+    widgets.held.find((entry: { issue: number }) => entry.issue === issue)
+      ?.reason;
+  // #1 runs. #2 is blocked and #3 carries the skip label. #4 and #5 wait on
+  // the shared implement cap, and only #5 has a route no provider holds:
+  // #4's only route is at claude-code's cap of 1.
+  assert.match(heldReason(2)!, /blocked by #9/);
+  assert.match(heldReason(3)!, /factory:skip/);
+  assert.equal(heldReason(4), "claude-code already runs its cap of 1 agent");
+  assert.match(heldReason(5)!, /implement cap of 1/);
+  assert.deepEqual(widgets.readyQueue, [
+    { issue: 5, readySince: "2026-10-05T00:00:00.000Z" },
+  ]);
+  assert.deepEqual(widgets.lastClaim, {
+    at: "2026-10-09T12:00:00.000Z",
+    issue: 1,
+    runKind: "implement",
+  });
+  assert.deepEqual(status.runModels, [
+    {
+      repository: name,
+      issue: 1,
+      startedAt: "2026-10-09T12:00:00.000Z",
+      provider: "claude-code",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+    },
+  ]);
+  // The existing records keep their exact shapes.
+  assert.deepEqual(Object.keys(status.unresolvedRuns[0]).sort(), [
+    "issue",
+    "limitAt",
+    "phase",
+    "repository",
+    "resultPosted",
+    "runKind",
+    "startedAt",
+  ]);
+  assert.deepEqual(Object.keys(widgets.pass).sort(), [
+    "failingSince",
+    "lastPublication",
+    "lastSettlement",
+  ]);
+  // A later process keeps the latest claim it read back.
+  run.interrupt();
+  run.clock.now = new Date("2026-10-09T12:05:00Z");
+  await run.restart().tick();
+  assert.deepEqual(run.status().repositories[0].lastClaim, widgets.lastClaim);
 });

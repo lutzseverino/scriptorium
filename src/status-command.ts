@@ -32,6 +32,7 @@ import {
   object,
   passHealth,
   pauseCauses,
+  runMark,
   runPhases,
   time,
   type ConfigurationCoverage,
@@ -42,9 +43,11 @@ import {
   type OwnerWaits,
   type PassHealth,
   type RepositoryPause,
+  type RunMark,
   type RunPhase,
   type UnresolvedRun,
 } from "./status.ts";
+import type { ReadyItem } from "./factory.ts";
 import { runKindNames, type RunKindName } from "./factory-configuration.ts";
 import {
   createRegistry,
@@ -59,7 +62,7 @@ import { credentialHealths, type Credentials } from "./credentials.ts";
 export const statusUsage =
   "node src/main.ts status <host configuration> [--json] [--live-usage]";
 
-type Observation = {
+export type Observation = {
   state: "current" | "last-observed" | "unavailable";
   source: string;
   at: string | null;
@@ -693,6 +696,35 @@ export async function readBudget(
   configuration: HostConfiguration,
   ports: Pick<StatusPorts, "now" | "readUsage">,
 ): Promise<LaunchBudget> {
+  return (await observe(configuration, ports)).budget;
+}
+
+// A fact the live view reads from the status file's additive fields, or why
+// it cannot: an earlier status file lacks them.
+export type Fact<T> =
+  { state: "known"; value: T } | { state: "unavailable"; problem: string };
+
+export type ViewRun = UnresolvedRun & { model: Fact<Model> };
+
+// What the live view reads beside the launch budget, from the same reading
+// of the same status file.
+export type ViewFacts = {
+  runs: Fact<ViewRun[]>;
+  repositories: {
+    repository: string;
+    readyQueue: Fact<ReadyItem[]>;
+    lastClaim: Fact<RunMark | null>;
+  }[];
+};
+
+export type Observed = { budget: LaunchBudget; view: ViewFacts };
+
+// The launch budget `status` prints and the live view's facts, from one
+// reading of the host's observations.
+export async function observe(
+  configuration: HostConfiguration,
+  ports: Pick<StatusPorts, "now" | "readUsage">,
+): Promise<Observed> {
   const now = ports.now();
   const observedAt = now.toISOString();
   const workFile = readObservation(configuration.stateDirectory, "status.json");
@@ -1033,13 +1065,117 @@ export async function readBudget(
     ),
   };
   return {
-    ...budget,
-    narrowerModels: narrowerModels(
-      configuration,
-      registry,
-      budget.providers,
-      ports.now(),
-    ),
+    budget: {
+      ...budget,
+      narrowerModels: narrowerModels(
+        configuration,
+        registry,
+        budget.providers,
+        ports.now(),
+      ),
+    },
+    view: readViewFacts(configuration, workFile, entries),
+  };
+}
+
+const unavailableFact = (problem: string) =>
+  ({ state: "unavailable", problem }) as const;
+
+function readyItems(value: unknown): Fact<ReadyItem[]> {
+  if (value === undefined)
+    return unavailableFact("the status file predates the ready queue");
+  if (value === null)
+    return unavailableFact("the pass read none of its issues");
+  const items = Array.isArray(value) ? value.map(object) : null;
+  return items?.every(
+    (item) =>
+      item &&
+      Object.keys(item).sort().join() === "issue,readySince" &&
+      count(item.issue) &&
+      item.issue > 0 &&
+      time(item.readySince),
+  )
+    ? {
+        state: "known",
+        value: items.map((item) => ({
+          issue: item!.issue as number,
+          readySince: item!.readySince as string,
+        })),
+      }
+    : unavailableFact("inconsistent ready queue");
+}
+
+// The run's recorded model, matched by its repository, issue and start.
+function runModel(run: UnresolvedRun, recorded: unknown): Fact<Model> {
+  if (!Array.isArray(recorded))
+    return unavailableFact("the status file predates run models");
+  for (const value of recorded) {
+    const entry = object(value);
+    if (
+      entry?.repository === run.repository &&
+      entry.issue === run.issue &&
+      entry.startedAt === run.startedAt &&
+      typeof entry.provider === "string" &&
+      typeof entry.model === "string" &&
+      typeof entry.effort === "string"
+    )
+      return {
+        state: "known",
+        value: {
+          provider: entry.provider,
+          model: entry.model,
+          effort: entry.effort,
+        },
+      };
+  }
+  return unavailableFact("no recorded model");
+}
+
+// The live view's facts: every unresolved run with its model, and each
+// repository's ready queue and latest claim. Like coverage, they establish
+// nothing while the status file is missing, unreadable or inconsistent.
+function readViewFacts(
+  configuration: HostConfiguration,
+  work: ReturnType<typeof readObservation>,
+  entries: Map<string, CoverageEntry> | null,
+): ViewFacts {
+  const problem =
+    work.observation.problem ??
+    "missing, legacy or inconsistent coverage observation";
+  const recorded = work.data?.unresolvedRuns;
+  const runs = Array.isArray(recorded) ? recorded.map(unresolvedRun) : null;
+  return {
+    runs:
+      entries && runs?.every((run) => run !== null)
+        ? {
+            state: "known",
+            value: (runs as UnresolvedRun[]).map((run) => ({
+              ...run,
+              model: runModel(run, work.data!.runModels),
+            })),
+          }
+        : unavailableFact(
+            entries ? "missing or inconsistent unresolved runs" : problem,
+          ),
+    repositories: configuration.repositories.map((repository) => {
+      const entry = entries?.get(repository)?.recorded;
+      const claim = entry && runMark(entry.lastClaim);
+      return {
+        repository,
+        readyQueue: entry
+          ? readyItems(entry.readyQueue)
+          : unavailableFact(problem),
+        lastClaim: !entry
+          ? unavailableFact(problem)
+          : claim === undefined
+            ? unavailableFact(
+                entry.lastClaim === undefined
+                  ? "the status file predates the latest claim"
+                  : "inconsistent latest claim",
+              )
+            : { state: "known", value: claim },
+      };
+    }),
   };
 }
 

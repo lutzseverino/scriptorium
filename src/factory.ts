@@ -665,6 +665,87 @@ export function runningCounts(runs: readonly Run[]): RunningCounts {
   return counts;
 }
 
+// A ready issue the pass could pick up now, and when its readiness was last
+// applied.
+export type ReadyItem = { issue: number; readySince: string };
+
+// Each read repository's ready queue after this pass's decisions, oldest
+// readiness first. Admission launches every ready issue it can, so what waits
+// is a fresh implement pickup held only by the shared implement capacity
+// whose authorized routes, as admission resolves them, include one no
+// provider gate denies at the pass's final running counts. Its own or its
+// repository's facts, and provider gates on every route, keep an issue out.
+export function readyQueue(
+  snapshot: Snapshot,
+  decisions: readonly Decision[],
+  models: Models,
+): Map<string, ReadyItem[]> {
+  const running = runningCounts(snapshot.runs).providers;
+  for (const decision of decisions)
+    if (decision.kind === "launch")
+      running.set(decision.provider, (running.get(decision.provider) ?? 0) + 1);
+  const queues = new Map<string, ReadyItem[]>();
+  for (const repository of snapshot.repositories) {
+    const items: ReadyItem[] = [];
+    for (const issue of repository.issues) {
+      if (
+        !issue.ready ||
+        !issue.labels.includes(repository.configuration.labels.ready)
+      )
+        continue;
+      const own = decisions.filter(
+        (decision) =>
+          decision.repository === repository.name &&
+          decision.issue === issue.number,
+      );
+      const waiting = own[0]?.kind === "skip" ? own[0].modelDecision : null;
+      if (
+        !waiting ||
+        waiting.reason !== "shared-capacity" ||
+        waiting.stage !== continuationRules.fresh.stage ||
+        own.some((decision) => decision.kind !== "skip" || decision.hold)
+      )
+        continue;
+      const primary = {
+        model: waiting.primary,
+        selection: waiting.primary.source,
+      };
+      const denied = (model: Model) =>
+        gate(
+          model.provider,
+          running,
+          snapshot,
+          continuationRules.fresh.threshold,
+        );
+      const primaryDenial = denied(primary.model);
+      const claimable =
+        !primaryDenial ||
+        (primaryDenial.kind !== "missing-cap" &&
+          stageAlternatives(
+            waiting.stage,
+            primary,
+            repository.modelPolicy ?? null,
+            snapshot.settings,
+            models,
+          ).some(({ model }) => !denied(model)));
+      if (claimable)
+        items.push({
+          issue: issue.number,
+          readySince: new Date(issue.ready.at).toISOString(),
+        });
+    }
+    queues.set(
+      repository.name,
+      items.sort(
+        (a, b) =>
+          Date.parse(a.readySince) - Date.parse(b.readySince) ||
+          a.issue - b.issue,
+      ),
+    );
+  }
+  return queues;
+}
+
 // Shared by admission and operational status. Exited work is retained even
 // before its ending is observed; only an explicit paused ending is paused.
 export function providerRunCounts(
@@ -1556,7 +1637,7 @@ type Alternative = {
   authorization: "repository-host-default" | "host-alternatives";
 };
 
-// Seam (deferred): stage admission policy; consumers: 1 (admission); extract at 3.
+// Seam (deferred): stage admission policy; consumers: 2 (admission, ready queue); extract at 3.
 function stageAlternatives(
   stage: ModelStage,
   primary: Primary,

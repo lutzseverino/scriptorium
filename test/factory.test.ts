@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   decideFactory,
+  readyQueue,
   type Claim,
   type Decision,
   type Issue,
@@ -4289,3 +4290,131 @@ for (const runKind of [undefined, "triage", "review"] as const)
     });
     assert.ok(!paused.some((d) => d.kind === "stop"));
   });
+
+// The live view's ready queue: what the pass could pick up now, from the
+// pass's own decisions and admission's own route resolution.
+const withAlternative = createRegistry(
+  {
+    "claude-code": { credential: "/claude" },
+    codex: { credential: "/codex" },
+  },
+  {
+    effort: "high",
+    default: "claude-sonnet-5-5",
+    alternatives: { initial: ["gpt-5.5@medium"] },
+  },
+);
+
+// Why admission held the issue: its model decision's reason.
+function waitOf(decisions: Decision[], number: number) {
+  const skip = decisions.find(
+    (decision) => decision.kind === "skip" && decision.issue === number,
+  );
+  return skip?.kind === "skip" ? skip.modelDecision?.reason : undefined;
+}
+
+function queueOf(input: Parameters<typeof snapshot>[0]) {
+  const taken = snapshot(input);
+  const decisions = decideFactory(taken, withAlternative);
+  return {
+    decisions,
+    queue: readyQueue(taken, decisions, withAlternative).get(widgets),
+  };
+}
+
+test("the ready queue holds ready issues waiting only on shared implement capacity, oldest readiness first", () => {
+  const later = issue(2);
+  later.ready = { at: "2026-10-08T00:00:00Z", actor: owner };
+  const { decisions, queue } = queueOf({
+    issues: [
+      issue(1),
+      later,
+      issue(3, ["ready-for-agent"], {
+        blockedBy: [{ number: 9, state: "open" }],
+      }),
+      issue(5),
+      issue(6, ["needs-triage"]),
+    ],
+    settings: { implement: { total: 1 } },
+  });
+  // Launched work is running, not queued.
+  assert.deepEqual(launched(decisions), [`${widgets}#1`]);
+  assert.equal(waitOf(decisions, 5), "shared-capacity");
+  assert.deepEqual(queue, [
+    { issue: 5, readySince: "2026-10-05T00:00:00.000Z" },
+    { issue: 2, readySince: "2026-10-08T00:00:00.000Z" },
+  ]);
+});
+
+test("the ready queue excludes issues held by their own or their repository's facts", () => {
+  const skipping = repository(widgets, [
+    issue(1),
+    issue(2, ["ready-for-agent", "factory:skip"]),
+    issue(3, ["ready-for-agent", "model:unknown-model"]),
+    issue(4, ["ready-for-agent"], {
+      blockedBy: [{ number: 9, state: "open" }],
+    }),
+    issue(5, ["ready-for-agent"], { ready: null }),
+  ]);
+  skipping.configuration.labels.skip = "factory:skip";
+  const { queue } = queueOf({
+    repositories: [skipping],
+    settings: { implement: { total: 1 } },
+  });
+  assert.deepEqual(queue, []);
+  const paused = repository(widgets, [issue(1), issue(2)], {
+    paused: "it has no .scriptorium/Dockerfile",
+  });
+  assert.deepEqual(
+    queueOf({ repositories: [paused], settings: { implement: { total: 1 } } })
+      .queue,
+    [],
+  );
+});
+
+test("the ready queue counts an issue only while one of its authorized routes is claimable", () => {
+  const settings = {
+    implement: { total: 1 },
+    caps: { "claude-code": 1, codex: 1 },
+  };
+  // The primary is at its cap; the authorized alternative is free.
+  assert.deepEqual(queueOf({ issues: [issue(1), issue(2)], settings }).queue, [
+    { issue: 2, readySince: "2026-10-02T00:00:00.000Z" },
+  ]);
+  // Every route is held: by a cap and an owner hold, a usage threshold, or a
+  // usage hold.
+  for (const held of [
+    {
+      owners: {
+        codex: {
+          hold: { since: "2026-10-09T11:00:00Z", used: 92 },
+          reserve: null,
+        },
+      },
+    },
+    { usage: { codex: 92 } },
+    {
+      holds: {
+        codex: {
+          used: 96,
+          at: "2026-10-09T11:00:00Z",
+          since: "2026-10-09T11:00:00Z",
+          until: "2026-10-09T15:00:00Z",
+        },
+      },
+    },
+  ])
+    assert.deepEqual(
+      queueOf({ issues: [issue(1), issue(2)], settings, ...held }).queue,
+      [],
+    );
+  // Without the shared cap, an issue with a claimable route launches on it,
+  // and one whose every route is held waits outside the queue.
+  const open = queueOf({
+    issues: [issue(1), issue(2), issue(3)],
+    settings: { caps: { "claude-code": 1, codex: 1 } },
+  });
+  assert.deepEqual(launched(open.decisions), [`${widgets}#1`, `${widgets}#2`]);
+  assert.equal(waitOf(open.decisions, 3), "provider-denied");
+  assert.deepEqual(open.queue, []);
+});

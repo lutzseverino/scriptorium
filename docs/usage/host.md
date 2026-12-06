@@ -2866,6 +2866,70 @@ Exit status is `0` for an observation (including unavailable facts), `1` for
 invalid or unreadable host configuration, and `2` for malformed arguments.
 Warnings and configuration errors go to stderr, leaving JSON stdout parseable.
 
+## Live view
+
+For a person watching the factory, for example in a terminal left open over
+SSH, the `watch` command shows the same observations as a screen that redraws
+itself:
+
+```sh
+node src/main.ts watch /etc/factory/host.json
+```
+
+It reads the host configuration once, then reads the observations `status`
+reads every `pollSeconds`, the interval the factory's own passes use, until it
+is interrupted. It never reads live usage and has no flags, setting or
+environment variable of its own. Each frame shows:
+
+- **Header:** when the latest pass wrote the status file, how old that
+  observation is, and the refresh interval. An age beyond two intervals is
+  highlighted, since the factory then has not written for a while.
+- **Running:** each unresolved run under its repository, with its run kind,
+  issue, provider, model and effort, a bar of its elapsed time against the time
+  limit, and `OVERDUE` once it passes that limit. A stopping run is marked
+  `stopping`, and an exited run whose result or ending is still pending shows
+  as `publishing` or `settling`.
+- **Ready queue:** per repository, how many ready issues the factory could pick
+  up now, and the oldest one with how long it has waited since its ready label
+  was last applied. The line below shows the host's implement cap when one is
+  configured; a repository at its own implement cap says so.
+- **Providers:** running against cap, a usage bar marked at the drain and pause
+  thresholds (or `usage unknown`), the thresholds and reset, and any owner
+  hold, usage hold, threshold hold, reserve raise or full cap, each with its
+  reason.
+- **Recent activity:** per repository, the latest claim, publication and
+  settlement, each with issue, run kind and time, or `none`.
+- **Problems:** failing passes with their reasons, overdue runs, owner waits
+  with their issue links, providers waiting on an owner's resume, unhealthy or
+  unknown credentials, and every unavailable observation with its cause. It
+  says `none` only when every observation is available and clean.
+
+The ready queue counts a ready-labelled issue only when nothing about the issue
+or its repository holds it and at least one model route admission would
+authorize for it is free of provider gates. Admission launches every such
+issue it can in the same pass, so what remains waits on the shared implement
+cap. An issue held by a blocker, a readiness refusal, parent readiness, a
+model refusal, a skip or hold label or a repository pause is not counted, and
+neither is one whose every authorized route is held by a provider cap, usage
+threshold or owner hold; the provider section shows those holds.
+
+In a terminal, the view uses the alternate screen, redraws each frame in place,
+redraws at once when the terminal is resized, and restores the screen when it
+is interrupted with Ctrl-C or a termination signal. Its colours mark state on
+top of words and glyphs, so every fact also reads without them. When output is
+not a terminal or `TERM` is `dumb`, each refresh appends one complete plain
+frame, separated by a blank line. `NO_COLOR` set to any non-empty value keeps
+the in-place redraw and drops colour. Lines fit the terminal's width, or 80
+columns outside a terminal.
+
+A missing, unreadable or legacy status file shows the affected facts as
+unavailable with the reader's problem, never as an idle factory, and the view
+keeps refreshing. A status file written before the [additive view
+fields](#status-file) shows the ready queue, each run's model and the latest
+claim as unavailable. Exit status is `0` when interrupted, `1` for an invalid or
+unreadable host configuration, and `2` for malformed arguments. The view
+writes nothing but its output and makes no network, provider or usage call.
+
 ## Status file
 
 After every pass the factory replaces `status.json` whole. It lists each
@@ -2882,6 +2946,18 @@ host holds whose ending is not resolved, with the `repository`, `issue`,
 overdue runs are selected from.
 The file's `modelAdmissions` holds the entries shown under
 [`modelAdvice.admissions`](#model-advice), at the pass's `updatedAt`.
+
+Three fields feed the [live view](#live-view) and nothing else; `status`
+ignores them, and files written before them lack them. Each repository entry
+has a `readyQueue`, the ready issues the pass could pick up now as `issue` and
+`readySince`, the time its ready label was last applied, oldest first, or `null`
+when the pass read none of the repository's issues. Each also has a
+`lastClaim`, the latest claim this host made there as `at`, `issue` and
+`runKind`, or `null`; a restarted process keeps the one it reads back. The
+file's `runModels` lists each unresolved run's `repository`, `issue` and
+`startedAt` with the `provider`, `model` and `effort` it runs. These sit beside
+`pass` and `unresolvedRuns` rather than inside them, so those records keep
+their exact shapes.
 It also lists every configured provider in configuration order, even with no
 frontier issue or running work. A repository with active merge relaunches has
 `mergeRelaunches` entries naming each `issue`, `pullRequest` and `headCommit`;
@@ -2950,6 +3026,12 @@ each provider's `observedAt` identifies that observation.
             "url": "https://github.com/acme/widgets/issues/6"
           }
         ]
+      },
+      "readyQueue": [{ "issue": 8, "readySince": "2026-10-09T09:30:00.000Z" }],
+      "lastClaim": {
+        "at": "2026-10-09T11:00:00.000Z",
+        "issue": 4,
+        "runKind": "implement"
       }
     },
     {
@@ -2974,7 +3056,9 @@ each provider's `observedAt` identifies that observation.
         "lastPublication": null,
         "lastSettlement": null
       },
-      "ownerWaits": null
+      "ownerWaits": null,
+      "readyQueue": [],
+      "lastClaim": null
     }
   ],
   "unresolvedRuns": [
@@ -2986,6 +3070,16 @@ each provider's `observedAt` identifies that observation.
       "limitAt": "2026-10-09T15:00:00.000Z",
       "phase": "running",
       "resultPosted": false
+    }
+  ],
+  "runModels": [
+    {
+      "repository": "acme/widgets",
+      "issue": 4,
+      "startedAt": "2026-10-09T11:00:00.000Z",
+      "provider": "claude-code",
+      "model": "claude-sonnet-5-5",
+      "effort": "high"
     }
   ],
   "providers": [

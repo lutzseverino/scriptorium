@@ -71,6 +71,7 @@ import {
   releasedWorkHold,
   pullRequestIdentity,
   providerRunCounts,
+  readyQueue,
   type Claim,
   type Continuation,
   type Decision,
@@ -131,6 +132,7 @@ import { followRunLog, readLogEnd } from "./run-log.ts";
 import { prompt } from "./prompt.ts";
 import {
   hostStatus,
+  readLastClaims,
   readPassHealth,
   unknownPassHealth,
   writeStatus,
@@ -140,6 +142,8 @@ import {
   type PassHealth,
   type PauseCause,
   type RepositoryPause,
+  type RunMark,
+  type RunModel,
   type UnresolvedRun,
 } from "./status.ts";
 import { credentialHealth, readCredentialObservations } from "./credentials.ts";
@@ -385,6 +389,8 @@ export function createHost(
   // Each repository's pass health, which the first pass takes from the
   // status file the previous process wrote.
   let passHealth = new Map<string, PassHealth>();
+  // Each repository's latest claim, for the status file's live view facts.
+  let lastClaims = new Map<string, RunMark>();
   const statusPath = join(configuration.stateDirectory, "status.json");
   const pending = new Set<Promise<void>>();
   const events = createEvents(configuration.stateDirectory);
@@ -1582,6 +1588,7 @@ export function createHost(
     ports.stopSandboxes();
     runner.start();
     passHealth = readPassHealth(statusPath);
+    lastClaims = readLastClaims(statusPath);
     const recovered: HostRun[] = [];
     for (const name of configuration.repositories) {
       const runsDirectory = directory(name).runs;
@@ -2513,6 +2520,7 @@ export function createHost(
       if (held) report(`${pass.name} is held: ${held}`);
     }
     const decisions = decideFactory(snapshot, registry);
+    const queues = readyQueue(snapshot, decisions, registry);
     // Hold comments retry independently; their availability never prevents
     // a time-limit stop or settlement of existing work.
     for (const pass of passes) {
@@ -2567,6 +2575,21 @@ export function createHost(
           decision,
           passes.find((pass) => pass.name === decision.repository)!,
         );
+        if (decision.kind === "claim") {
+          const launch = decisions.find(
+            (next) =>
+              next.kind === "launch" &&
+              next.repository === decision.repository &&
+              next.issue === decision.issue,
+          );
+          lastClaims.set(decision.repository, {
+            at: ports.now().toISOString(),
+            issue: decision.issue,
+            runKind:
+              (launch?.kind === "launch" && launch.continuation.runKind) ||
+              "implement",
+          });
+        }
       } catch (error) {
         const failure = repositoryReason(
           decision.repository,
@@ -2626,6 +2649,8 @@ export function createHost(
                   : null),
               pass: passHealth.get(pass.name)!,
               ownerWaits: pass.ownerWaits,
+              readyQueue: queues.get(pass.name) ?? null,
+              lastClaim: lastClaims.get(pass.name) ?? null,
               publicationHolds: runs.flatMap((run) =>
                 run.repository === pass.name && run.publicationWait
                   ? [
@@ -2649,6 +2674,14 @@ export function createHost(
           configuration.implement,
           unresolvedRuns(),
           credentials,
+          unresolved().map((run): RunModel => ({
+            repository: run.repository,
+            issue: run.issue,
+            startedAt: run.startedAt,
+            provider: run.provider,
+            model: run.model,
+            effort: run.effort,
+          })),
         ),
       );
     } catch (error) {
@@ -2662,28 +2695,28 @@ export function createHost(
   // or exited while publication or ending observation is pending. A restart
   // gives a recovered run an ending before its result is posted, so that
   // run's publication still leaves it unresolved.
-  function unresolvedRuns(): UnresolvedRun[] {
-    return runs.flatMap((run) =>
-      run.exited && run.ended !== null && !publicationPending(run)
-        ? []
-        : [
-            {
-              repository: run.repository,
-              issue: run.issue,
-              runKind: run.continuation.runKind ?? "implement",
-              startedAt: run.startedAt,
-              limitAt: new Date(
-                Date.parse(run.startedAt) + settings.timeLimitMinutes * 60_000,
-              ).toISOString(),
-              phase: run.exited
-                ? "exited"
-                : run.stopped || run.pausing
-                  ? "stopping"
-                  : "running",
-              resultPosted: run.resultPosted === true,
-            },
-          ],
+  function unresolved(): HostRun[] {
+    return runs.filter(
+      (run) => !(run.exited && run.ended !== null && !publicationPending(run)),
     );
+  }
+
+  function unresolvedRuns(): UnresolvedRun[] {
+    return unresolved().map((run) => ({
+      repository: run.repository,
+      issue: run.issue,
+      runKind: run.continuation.runKind ?? "implement",
+      startedAt: run.startedAt,
+      limitAt: new Date(
+        Date.parse(run.startedAt) + settings.timeLimitMinutes * 60_000,
+      ).toISOString(),
+      phase: run.exited
+        ? "exited"
+        : run.stopped || run.pausing
+          ? "stopping"
+          : "running",
+      resultPosted: run.resultPosted === true,
+    }));
   }
 
   // Once a pass has prepared every repository's image, the factory's obsolete

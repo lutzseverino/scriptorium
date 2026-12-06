@@ -9,6 +9,7 @@ import {
   emptyRunKindCounts,
   type Decision,
   type ModelDecision,
+  type ReadyItem,
   type Run,
   type RunKindCounts,
 } from "./factory.ts";
@@ -106,6 +107,14 @@ export type UnresolvedRun = {
   resultPosted: boolean;
 };
 
+// The model an unresolved run runs, beside its record in `unresolvedRuns`,
+// which existing readers accept only with its exact fields.
+export type RunModel = Pick<
+  UnresolvedRun,
+  "repository" | "issue" | "startedAt"
+> &
+  Model;
+
 export type RepositoryStatus = {
   repository: string;
   state: "running" | "paused";
@@ -126,6 +135,11 @@ export type RepositoryStatus = {
   pass: PassHealth;
   // Null without an owner label role or when the pass read no open issues.
   ownerWaits: OwnerWaits | null;
+  // Additive facts for the live view, which earlier status files lack. The
+  // ready issues the pass could pick up now, null when it read no issues.
+  readyQueue?: ReadyItem[] | null;
+  // The latest run the host claimed an issue for, as of this process.
+  lastClaim?: RunMark | null;
 };
 
 export type CapacityCounts = {
@@ -164,6 +178,8 @@ export type Status = {
   modelAdmissions: ModelAdmission[];
   imageStorage?: ImageStorageStatus;
   credentials?: Credentials;
+  // Additive for the live view: each unresolved run's model.
+  runModels?: RunModel[];
 };
 
 type Launch = Extract<Decision, { kind: "launch" }>;
@@ -232,6 +248,8 @@ export function hostStatus(
     pass?: PassHealth;
     ownerWaits?: OwnerWaits | null;
     publicationHolds?: RepositoryStatus["held"];
+    readyQueue?: ReadyItem[] | null;
+    lastClaim?: RunMark | null;
   }[],
   decisions: Decision[],
   providers: ProviderStatus[] = [],
@@ -240,6 +258,7 @@ export function hostStatus(
   limits?: ImplementLimits,
   unresolvedRuns: UnresolvedRun[] = [],
   credentials?: Credentials,
+  runModels?: RunModel[],
 ): Status {
   const counts = runningCounts(runs);
   const names = new Set([
@@ -265,6 +284,7 @@ export function hostStatus(
     modelAdmissions: modelAdmissions(decisions),
     ...(imageStorage && { imageStorage }),
     ...(credentials && { credentials }),
+    ...(runModels && { runModels }),
     repositories: repositories.map(
       ({
         name,
@@ -274,6 +294,8 @@ export function hostStatus(
         pass,
         ownerWaits,
         publicationHolds = [],
+        readyQueue,
+        lastClaim,
       }) => ({
         repository: name,
         ...(paused === null
@@ -321,6 +343,8 @@ export function hostStatus(
         ],
         pass: pass ?? unknownPassHealth,
         ownerWaits: ownerWaits ?? null,
+        ...(readyQueue !== undefined && { readyQueue }),
+        ...(lastClaim !== undefined && { lastClaim }),
       }),
     ),
   };
@@ -336,7 +360,7 @@ export const time = (value: unknown): value is string =>
   typeof value === "string" && Number.isFinite(Date.parse(value));
 const fields = (record: ObjectValue) => Object.keys(record).sort().join();
 
-function runMark(value: unknown): RunMark | null | undefined {
+export function runMark(value: unknown): RunMark | null | undefined {
   if (value === null) return null;
   const record = object(value);
   return record &&
@@ -396,6 +420,26 @@ export function readPassHealth(path: string): Map<string, PassHealth> {
         health.set(entry.repository, pass);
     }
   return health;
+}
+
+// Each repository's latest claim in the status file a previous process
+// wrote; a repository without a readable one establishes nothing.
+export function readLastClaims(path: string): Map<string, RunMark> {
+  const claims = new Map<string, RunMark>();
+  let recorded;
+  try {
+    recorded = JSON.parse(readFileSync(path, "utf8"))?.repositories;
+  } catch {
+    return claims;
+  }
+  if (Array.isArray(recorded))
+    for (const value of recorded) {
+      const entry = object(value);
+      const claim = runMark(entry?.lastClaim);
+      if (claim && typeof entry?.repository === "string")
+        claims.set(entry.repository, claim);
+    }
+  return claims;
 }
 
 // Replaces the file whole, so a reader never sees a partial status.
