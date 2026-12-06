@@ -2900,7 +2900,8 @@ environment variable of its own. Each frame shows:
   reason.
 - **Recent activity:** per repository, the latest claim, publication and
   settlement, each with issue, run kind and time, or `none`.
-- **Problems:** failing passes with their reasons, overdue runs, owner waits
+- **Problems:** failing passes with their reasons, runs overdue as of the
+  frame, as Running marks them, owner waits
   with their issue links, providers waiting on an owner's resume, unhealthy or
   unknown credentials, every unavailable observation with its cause, every
   problem the reader reports with an observation it still uses, such as
@@ -2929,18 +2930,22 @@ reads without them. When output is not a terminal or `TERM` is `dumb`, each
 refresh appends one complete plain frame, separated by a blank line.
 `NO_COLOR` set to any non-empty value does the same in a terminal, because the
 in-place redraw needs escape sequences: the output then holds no escape
-sequence at all. Lines fit the terminal's width, or 80 columns outside a
-terminal.
+sequence at all. There each frame ends at the cursor and its blank separator
+comes before the next frame, so a plain frame has the same rows, and shows the
+same facts, as a redrawn one. Lines fit the terminal's width, or 80 columns
+outside a terminal, counting wide characters such as emoji as two columns.
 
 A frame fits the terminal's height too. When the full frame is taller, it
 first drops its blank lines and footer, then compacts its sections: a run sits
-beside its repository without its time bar, a full provider says `full`
-instead of a line of its own and leaves the threshold numbers to its bar's
-marks, a repository's recent activity takes one line, and an owner wait keeps
-its title beside the issue. If that is still too tall, every section keeps its
-title and first line, Problems keeps every line it can, the other sections
-share the remaining rows, and a cut section ends by saying how many lines a
-taller terminal would show. Recorded text, such as issue titles and pass
+beside its repository without its time bar, the implement cap moves into the
+ready queue's title line, a full provider says `full` instead of a line of its
+own and leaves the threshold numbers to its bar's marks, a repository's recent
+activity runs together without clock times, still naming each issue and run
+kind, and an owner wait keeps its title beside the issue. Next, a repository
+with several owner waits lists their issue numbers on one line with one link to
+its owner label. If that is still too tall, every section keeps its title,
+Problems keeps every line it can, the other sections share the remaining rows,
+and a cut section ends by saying how many lines a taller terminal would show. Recorded text, such as issue titles and pass
 failures, shows its control characters as visible symbols, so it cannot
 change the terminal.
 

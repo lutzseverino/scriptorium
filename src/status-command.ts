@@ -604,9 +604,28 @@ function unresolvedRun(value: unknown): UnresolvedRun | null {
     : null;
 }
 
+// A run is overdue once its limit is at or before `now`.
+export const isOverdue = (run: UnresolvedRun, now: Date) =>
+  Date.parse(run.limitAt) <= now.getTime();
+
+// The overdue runs as of `now`, the earliest limit first.
+export function overdueRuns<Run extends UnresolvedRun>(
+  runs: Run[],
+  now: Date,
+): Run[] {
+  return runs
+    .filter((run) => isOverdue(run, now))
+    .sort(
+      (a, b) =>
+        Date.parse(a.limitAt) - Date.parse(b.limitAt) ||
+        a.repository.localeCompare(b.repository) ||
+        a.issue - b.issue,
+    );
+}
+
 // Health is the last pass's account too, unavailable whenever coverage is
-// and whenever the file does not record it. A run is overdue once its limit
-// is at or before the command's observation.
+// and whenever the file does not record it. Its overdue runs are those as of
+// the command's observation.
 function readHealth(
   configuration: HostConfiguration,
   work: ReturnType<typeof readObservation>,
@@ -639,16 +658,7 @@ function readHealth(
       pass: known ? health.get(repository)!.pass : null,
       ownerWaits: known ? health.get(repository)!.ownerWaits : null,
     })),
-    overdueRuns: known
-      ? runs
-          .filter((run) => Date.parse(run.limitAt) <= now.getTime())
-          .sort(
-            (a, b) =>
-              Date.parse(a.limitAt) - Date.parse(b.limitAt) ||
-              a.repository.localeCompare(b.repository) ||
-              a.issue - b.issue,
-          )
-      : null,
+    overdueRuns: known ? overdueRuns(runs, now) : null,
   };
 }
 

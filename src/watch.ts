@@ -57,18 +57,16 @@ export async function watch(
   const terminal = ports.terminal.isTTY && ports.env.TERM !== "dumb";
   // Redrawing in place takes escape sequences, so only a colour terminal
   // redraws. With NO_COLOR a terminal gets plain frames appended, as outside
-  // one, but sized to its window.
+  // one, but sized to its window: each ends at the cursor, with the blank
+  // line that separates it written before the next, so it has every row a
+  // redrawn frame has.
   const redraw = terminal && !ports.env.NO_COLOR;
   const interval = configuration.pollSeconds * 1000;
   const width = () =>
     terminal ? Math.max(20, ports.terminal.columns() ?? 80) : 80;
-  // An appended frame leaves its blank separator and the cursor's line below
-  // it on screen.
-  const height = () => {
-    const rows = terminal ? ports.terminal.rows?.() : undefined;
-    return rows ? Math.max(1, redraw ? rows : rows - 2) : undefined;
-  };
+  const rows = () => (terminal ? ports.terminal.rows?.() : undefined);
   let last: { observed: Observed | Error; at: Date } | null = null;
+  let appended = false;
   // Each draw renders at the current time, so a resize between reads shows
   // the observation's age and run timings as of the redraw.
   const draw = () => {
@@ -80,23 +78,28 @@ export async function watch(
         : renderFrame(last.observed, {
             now,
             width: width(),
-            height: height(),
+            height: rows(),
             colour: redraw,
             pollSeconds: configuration.pollSeconds,
           })
     ).split("\n");
+    // On screen, a frame taller than the window would scroll its top away.
+    const height = rows();
+    if (height && lines.length > height)
+      lines.splice(
+        height - 1,
+        Infinity,
+        `… ${lines.length - height + 1} more lines; enlarge the terminal to see them`,
+      );
     if (!redraw) {
-      ports.write(`${lines.join("\n")}\n\n`);
+      ports.write(
+        terminal
+          ? `${appended ? "\n\n" : ""}${lines.join("\n")}`
+          : `${lines.join("\n")}\n\n`,
+      );
+      appended = true;
       return;
     }
-    // In place, a frame taller than the screen would scroll its top away.
-    const rows = ports.terminal.rows?.();
-    if (rows && lines.length > rows)
-      lines.splice(
-        rows - 1,
-        Infinity,
-        `… ${lines.length - rows + 1} more lines; enlarge the terminal to see them`,
-      );
     ports.write(
       `${home}${lines.join(`${clearLine}\n`)}${clearLine}${clearBelow}`,
     );
@@ -120,6 +123,8 @@ export async function watch(
   } finally {
     removeResize?.();
     if (redraw) ports.write(leave);
+    // The shell's prompt starts below the last appended frame.
+    else if (terminal && appended) ports.write("\n");
   }
   return 0;
 }

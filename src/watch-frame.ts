@@ -1,12 +1,14 @@
 // The live view's render step: one frame of text from an observation, the
 // current time, the terminal width and whether colour is available. It reads
 // nothing and writes nothing, so tests need no terminal.
-import type {
-  Fact,
-  LaunchBudget,
-  Observation,
-  Observed,
-  ViewRun,
+import {
+  isOverdue,
+  overdueRuns,
+  type Fact,
+  type LaunchBudget,
+  type Observation,
+  type Observed,
+  type ViewRun,
 } from "./status-command.ts";
 
 // The colour set: four hues for state and two weights for hierarchy. Every
@@ -54,30 +56,39 @@ const span = (text: string, ...applied: Style[]): Span => ({
   styles: applied,
 });
 
-// Terminal cells a code point takes: wide East Asian and emoji ranges take
-// two, combining marks none.
+// Terminal cells text takes: wide East Asian characters and characters
+// with emoji presentation take two, as does a pictograph a variation
+// selector asks to show as emoji; combining marks, joiners and selectors
+// take none.
+const wide =
+  /[\p{Emoji_Presentation}\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u;
+// Characters that take no cell: combining marks, the variation selectors
+// among them, zero-width spaces and joiners, and directional marks.
+const combining = /[\p{Mn}\p{Me}]/u;
+const zeroWidth = (character: string) => {
+  const code = character.codePointAt(0)!;
+  return (
+    combining.test(character) ||
+    (code >= 0x200b && code <= 0x200f) ||
+    code === 0x2060
+  );
+};
+const pictograph = /\p{Extended_Pictographic}/u;
 function cells(text: string): number {
   let total = 0;
+  let previous = "";
   for (const character of text) {
-    const code = character.codePointAt(0)!;
-    if (
-      (code >= 0x300 && code <= 0x36f) ||
-      (code >= 0x200b && code <= 0x200f) ||
-      (code >= 0xfe00 && code <= 0xfe0f)
-    )
-      continue;
     total +=
-      (code >= 0x1100 && code <= 0x115f) ||
-      (code >= 0x2e80 && code <= 0xa4cf) ||
-      (code >= 0xac00 && code <= 0xd7a3) ||
-      (code >= 0xf900 && code <= 0xfaff) ||
-      (code >= 0xfe30 && code <= 0xfe4f) ||
-      (code >= 0xff00 && code <= 0xff60) ||
-      (code >= 0xffe0 && code <= 0xffe6) ||
-      (code >= 0x1f300 && code <= 0x1faff) ||
-      (code >= 0x20000 && code <= 0x3fffd)
-        ? 2
-        : 1;
+      character === "\ufe0f" &&
+      pictograph.test(previous) &&
+      !wide.test(previous)
+        ? 1
+        : zeroWidth(character)
+          ? 0
+          : wide.test(character)
+            ? 2
+            : 1;
+    previous = character;
   }
   return total;
 }
@@ -92,11 +103,13 @@ function fit(line: Line, width: number): Line {
   let room = width - 1;
   for (const { text, styles } of line) {
     let taken = "";
+    let previous = "";
     for (const character of text) {
-      const size = cells(character);
+      const size = cells(previous + character) - cells(previous);
       if (size > room) break;
       taken += character;
       room -= size;
+      previous = character;
     }
     kept.push({ text: taken, styles });
     if (taken !== text) {
@@ -194,17 +207,26 @@ export type FrameOptions = {
 };
 
 // Options as each section reads them: compact sections trade detail lines
-// for height.
-type Layout = FrameOptions & { compact: boolean };
+// for height, and tight ones also group a repository's owner waits.
+type Layout = FrameOptions & { compact: boolean; tight: boolean };
 
 type RepositoryRows = { repository: string; rows: Line[] }[];
 
-function section(title: string, count: string, width: number): Line {
-  const head = `${title}${count ? `  ${count}` : ""} `;
-  return [
+// A section's title line: its title, any count and notes, then a rule.
+function section(
+  title: string,
+  count: string,
+  width: number,
+  notes: Span[] = [],
+): Line {
+  const head = [
     span(title, "bold"),
     ...(count ? [span(`  ${count}`, "bold", "cyan")] : []),
-    span(` ${"─".repeat(Math.max(0, width - cells(head)))}`, "dim"),
+    ...notes,
+  ];
+  return [
+    ...head,
+    span(` ${"─".repeat(Math.max(0, width - lineCells(head) - 1))}`, "dim"),
   ];
 }
 
@@ -217,13 +239,15 @@ const unavailableLine = (problem: string): Line => [
 // Rows grouped by repository, in the order given: beside the repository's
 // name, or under it when stacked or when the name would crowd them.
 const stackedIndent = 4;
+const besideName = (nameWidth: number, width: number) =>
+  nameWidth + 4 <= width * 0.4;
 function byRepository(
   entries: RepositoryRows,
   width: number,
   nameWidth: number,
   stacked = false,
 ): Line[] {
-  const inline = !stacked && nameWidth + 4 <= width * 0.4;
+  const inline = !stacked && besideName(nameWidth, width);
   return entries.flatMap(({ repository, rows }) =>
     inline
       ? rows.map((row, index) => [
@@ -266,7 +290,7 @@ function running(
   // Compact rows sit beside their repository's name, without the time bar,
   // when the name leaves the row room.
   const labelWidth = nameWidth(names);
-  const inline = options.compact && labelWidth + 4 <= width * 0.4;
+  const inline = options.compact && besideName(labelWidth, width);
   const rowWidth = inline ? width - labelWidth - 4 : width - stackedIndent;
   const lines = names.map((repository) => {
     const own = runs.value
@@ -297,7 +321,7 @@ function runState(run: ViewRun, now: Date) {
   const limit = Date.parse(run.limitAt) - started;
   const elapsed = duration(now.getTime() - started);
   const fraction = limit > 0 ? (now.getTime() - started) / limit : 1;
-  const overdue = Date.parse(run.limitAt) <= now.getTime();
+  const overdue = isOverdue(run, now);
   const [glyph, style, word]: [string, Style, string | null] = overdue
     ? ["▲", "red", "OVERDUE"]
     : run.phase === "stopping"
@@ -354,7 +378,7 @@ const nameWidth = (names: string[]) =>
 
 function queue(observed: Observed, options: Layout): Line[] {
   const { budget, view } = observed;
-  const { now, width } = options;
+  const { now, width, compact } = options;
   const known = view.repositories.flatMap(({ readyQueue }) =>
     readyQueue.state === "known" ? [readyQueue.value.length] : [],
   );
@@ -417,21 +441,31 @@ function queue(observed: Observed, options: Layout): Line[] {
     repositories[0]?.implement.limit != null &&
       `${repositories[0].implement.limit} per repository`,
   ].filter((part): part is string => typeof part === "string");
+  // A compact frame puts the cap in the section's title line, where its
+  // `full` says what the slot note would.
+  const cap = (label: string): Span[] => [
+    span(label, "dim"),
+    span(
+      limits.join(" · "),
+      ...((host.implement.free === 0 ? ["yellow"] : []) as Style[]),
+    ),
+  ];
   return [
-    section("READY QUEUE", total, width),
+    section(
+      "READY QUEUE",
+      total,
+      width,
+      compact && limits.length ? cap("  implement cap ") : [],
+    ),
     ...byRepository(
       lines,
       width,
       nameWidth(view.repositories.map(({ repository }) => repository)),
     ),
-    ...(limits.length
+    ...(limits.length && !compact
       ? [
           [
-            span("  implement cap  ", "dim"),
-            span(
-              limits.join(" · "),
-              ...((host.implement.free === 0 ? ["yellow"] : []) as Style[]),
-            ),
+            ...cap("  implement cap  "),
             ...(host.implement.free === 0
               ? [span(" · pickups wait for a slot", "yellow")]
               : []),
@@ -602,7 +636,12 @@ function providerLines(
 function activity(observed: Observed, options: Layout): Line[] {
   const { budget, view } = observed;
   const { now, width, compact } = options;
-  // A compact frame puts a repository's three marks on one line.
+  // A compact frame runs a repository's three marks together, without
+  // their clock times, onto as few lines as the width allows.
+  const names = view.repositories.map(({ repository }) => repository);
+  const room = besideName(nameWidth(names), width)
+    ? width - nameWidth(names) - 4
+    : width - stackedIndent;
   const short = (
     verb: string,
     fact: Fact<{ at: string; issue: number; runKind: string } | null>,
@@ -614,8 +653,19 @@ function activity(observed: Observed, options: Layout): Line[] {
         : [
             span(`${verb} `),
             span(`#${fact.value.issue}`, "bold"),
+            span(` ${fact.value.runKind}`),
             span(` ${since(fact.value.at, now)} ago`, "dim"),
           ];
+  const flowed = (parts: Span[][]): Line[] => {
+    const rows: Line[] = [];
+    for (const part of parts) {
+      const current = rows.at(-1);
+      if (current && lineCells(current) + 3 + lineCells(part) <= room)
+        current.push(span(" · ", "dim"), ...part);
+      else rows.push([...part]);
+    }
+    return rows;
+  };
   const mark = (
     verb: string,
     fact: Fact<{ at: string; issue: number; runKind: string } | null>,
@@ -662,28 +712,19 @@ function activity(observed: Observed, options: Layout): Line[] {
     return {
       repository,
       rows: compact
-        ? [
-            marks.flatMap(([verb, fact], index) => [
-              ...(index ? [span(" · ", "dim")] : []),
-              ...short(verb, fact),
-            ]),
-          ]
+        ? flowed(marks.map(([verb, fact]) => short(verb, fact)))
         : marks.map(([verb, fact]) => mark(verb, fact)),
     };
   });
   return [
     section("RECENT ACTIVITY", "", width),
-    ...byRepository(
-      lines,
-      width,
-      nameWidth(view.repositories.map(({ repository }) => repository)),
-    ),
+    ...byRepository(lines, width, nameWidth(names)),
   ];
 }
 
 function problems(observed: Observed, options: Layout): Line[] {
   const { budget, view } = observed;
-  const { now, width, compact } = options;
+  const { now, width, compact, tight } = options;
   const lines: Line[] = [];
   let count = 0;
   const problem = (glyph: string, style: Style, ...rest: Span[]) => {
@@ -723,7 +764,11 @@ function problems(observed: Observed, options: Layout): Line[] {
       );
       if (pass.failure) detail(pass.failure, "dim");
     }
-  for (const run of budget.health.overdueRuns ?? [])
+  // Overdue as of this frame, as running work shows it: the observation's
+  // own list ages between reads. Unavailable runs are a problem below.
+  for (const run of view.runs.state === "known"
+    ? overdueRuns(view.runs.value, now)
+    : [])
     problem(
       "▲",
       "red",
@@ -731,8 +776,32 @@ function problems(observed: Observed, options: Layout): Line[] {
       span(` ${run.runKind} overdue by ${since(run.limitAt, now)}`, "red"),
       span(` · limit ${clock(run.limitAt, now)} · ${run.phase}`, "dim"),
     );
-  for (const { repository, ownerWaits } of budget.health.repositories)
-    for (const issue of ownerWaits?.issues ?? []) {
+  for (const { repository, ownerWaits } of budget.health.repositories) {
+    const issues = ownerWaits?.issues ?? [];
+    // A tight frame lists a repository's several waits on one line, linked
+    // through their label.
+    const labelled = issues[0]?.url.match(/^(.*)\/issues\/\d+$/)?.[1];
+    if (tight && issues.length > 1 && labelled) {
+      count += issues.length - 1;
+      problem(
+        "?",
+        "yellow",
+        span(
+          `${repository}${issues.map(({ number }) => `#${number}`).join(" ")}`,
+          "bold",
+        ),
+        span(" wait on the owner", "yellow"),
+      );
+      lines.push([
+        span("      "),
+        span(
+          `${labelled}/labels/${encodeURIComponent(ownerWaits!.label)}`,
+          "cyan",
+        ),
+      ]);
+      continue;
+    }
+    for (const issue of issues) {
       problem(
         "?",
         "yellow",
@@ -744,6 +813,7 @@ function problems(observed: Observed, options: Layout): Line[] {
       if (!compact) detail(issue.title);
       lines.push([span("      "), span(issue.url, "cyan")]);
     }
+  }
   for (const provider of budget.providers)
     if (provider.ownerHold)
       problem(
@@ -937,8 +1007,8 @@ export function renderFrame(observed: Observed, options: FrameOptions): string {
     span(`rendered ${now.toISOString().slice(11, 19)}Z`, "dim"),
     span(" · Ctrl-C quits", "dim"),
   ];
-  const sections = (compact: boolean) => {
-    const layout: Layout = { ...options, width, compact };
+  const sections = (compact: boolean, tight: boolean): Line[][] => {
+    const layout: Layout = { ...options, width, compact, tight };
     return [
       running(
         view.runs,
@@ -951,19 +1021,27 @@ export function renderFrame(observed: Observed, options: FrameOptions): string {
       problems(observed, layout),
     ];
   };
+  // Each density's sections, built only when a layout first needs them.
+  const once = (make: () => Line[][]) => {
+    let made: Line[][] | undefined;
+    return () => (made ??= make());
+  };
+  const full = once(() => sections(false, false));
+  const compact = once(() => sections(true, false));
+  const tight = once(() => sections(true, true));
   // From the roomiest layout to the tightest, the first that fits.
-  const full = sections(false);
-  const compact = sections(true);
   const spaced = (parts: Line[][]) => parts.flatMap((lines) => [[], ...lines]);
   const layouts: (() => Line[] | null)[] = [
-    () => [...header, ...spaced(full), [], footer],
-    () => [...header, ...full.flat(), footer],
-    () => [...header, ...full.flat()],
-    () => [...header, ...spaced(compact), [], footer],
-    () => [...header, ...spaced(compact)],
-    () => [...header, ...compact.flat()],
+    () => [...header, ...spaced(full()), [], footer],
+    () => [...header, ...full().flat(), footer],
+    () => [...header, ...full().flat()],
+    () => [...header, ...spaced(compact()), [], footer],
+    () => [...header, ...spaced(compact())],
+    () => [...header, ...compact().flat()],
+    () => [...header, ...spaced(tight())],
+    () => [...header, ...tight().flat()],
     () => {
-      const cut = within(compact, (height ?? 0) - header.length);
+      const cut = within(tight(), (height ?? 0) - header.length);
       return cut && [...header, ...cut.flat()];
     },
   ];

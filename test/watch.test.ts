@@ -235,10 +235,15 @@ function sectionOf(text: string, title: string): string[] {
   return lines.slice(start, end === -1 ? undefined : end);
 }
 
+// Terminal cells a line takes: a character with emoji presentation, such as
+// U+23F0, fills two.
+const cellsOf = (line: string) =>
+  [...line].length + (line.match(/\p{Emoji_Presentation}/gu)?.length ?? 0);
+
 function assertFits(text: string, width: number) {
   for (const line of text.replace(escapes, "").split("\n"))
     assert.ok(
-      [...line].length <= width,
+      cellsOf(line) <= width,
       `line wider than ${width}: ${JSON.stringify(line)}`,
     );
 }
@@ -491,6 +496,7 @@ async function run(
     between = () => {},
     args = [setup.path],
     rows = 200,
+    columns = 100,
   }: {
     refreshes?: number;
     isTTY?: boolean;
@@ -498,6 +504,7 @@ async function run(
     between?: (sleep: number) => void;
     args?: string[];
     rows?: number;
+    columns?: number;
   } = {},
 ) {
   const interrupt = new AbortController();
@@ -517,7 +524,7 @@ async function run(
       if (sleeps.length >= refreshes) interrupt.abort();
     },
     interrupt: interrupt.signal,
-    terminal: { isTTY, columns: () => 100, rows: () => rows },
+    terminal: { isTTY, columns: () => columns, rows: () => rows },
     env,
   });
   return { code, output, errors, sleeps };
@@ -592,16 +599,40 @@ test("with NO_COLOR a terminal receives plain frames without a single escape seq
   assert.equal(code, 0);
   // The raw output: no alternate screen, cursor control, erase or colour.
   assert.ok(!output.join("").includes(esc));
-  assert.equal(output.length, 2);
-  for (const text of output) {
-    assert.match(text, /^SCRIPTORIUM live factory/);
-    assert.match(text, /\n\n$/);
-    assertFits(text, 100);
-    // The frame, its blank separator and the cursor's line fit the window.
-    assert.ok(text.split("\n").length - 2 <= 22);
-    assert.match(text, /PROBLEMS {2}4/);
-    assert.match(text, /https:\/\/github.com\/acme\/widgets\/issues\/6/);
+  // Each frame ends at the cursor; a blank line separates it from the next,
+  // and the shell's prompt starts on a line of its own after the last.
+  assert.equal(output.length, 3);
+  assert.equal(output[2], "\n");
+  for (const [index, text] of output.slice(0, 2).entries()) {
+    const frame = index ? text.replace(/^\n\n/, "") : text;
+    assert.match(frame, /^SCRIPTORIUM live factory/);
+    assert.doesNotMatch(frame, /\n$/);
+    assertFits(frame, 100);
+    // The frame fits the window, cursor line included.
+    assert.ok(frame.split("\n").length <= 24);
+    assert.match(frame, /PROBLEMS {2}4/);
+    assert.match(frame, /https:\/\/github.com\/acme\/widgets\/issues\/6/);
   }
+});
+
+test("with NO_COLOR an 80 by 24 terminal shows the same facts as in colour", async (t) => {
+  const setup = await world(t, busy);
+  const coloured = await screen(setup, 80, 24);
+  const { output } = await run(setup, {
+    isTTY: true,
+    rows: 24,
+    columns: 80,
+    refreshes: 1,
+    env: { NO_COLOR: "1" },
+  });
+  assert.deepEqual(
+    output[0]!.split("\n"),
+    coloured.split("\n").map((line) => line.trimEnd()),
+  );
+  assert.match(
+    output[0]!,
+    /codex +● 1\/1 full +▕█+┃┃▏ 93% used.*\n.*✕ owner hold since 13:20Z at 93%.*\n.*■ usage hold at 93%/,
+  );
 });
 
 // One redrawn frame of `setup` in a terminal of `columns` by `rows`.
@@ -658,7 +689,11 @@ test("an 80 by 24 terminal shows every section, problem and owner wait of the bu
   );
   assert.match(
     text,
-    /acme\/widgets +claimed #4 42m ago · published #3 12m ago · settled #3 11m ago/,
+    /acme\/widgets +claimed #4 implement 42m ago · published #3 review 12m ago\n +settled #3 review 11m ago\n +acme\/gadgets +claimed none · published none · settled none/,
+  );
+  assert.match(
+    text,
+    /READY QUEUE {2}2 {2}implement cap host 2\/3 in use · 2 per repository ─/,
   );
   assert.match(
     text,
@@ -957,4 +992,105 @@ test("status and status --json print the same bytes with or without the view's a
     );
     assert.doesNotMatch(withFields, /readyQueue|lastClaim|runModels/);
   }
+});
+
+test("an 80 by 24 terminal keeps every section and every owner wait of a repository with eight", async (t) => {
+  const waits = Array.from({ length: 8 }, (_, index) => ({
+    number: 20 + index,
+    title: `Decide question ${index}`,
+    url: `https://github.com/acme/widgets/issues/${20 + index}`,
+  }));
+  const setup = await world(t, {
+    ...busy,
+    ownerWaits: { [widgets]: { label: "state:owner", issues: waits } },
+  });
+  const text = await screen(setup, 80, 24);
+  assert.ok(text.split("\n").length <= 24, text);
+  assertFits(text, 80);
+  assert.doesNotMatch(text, /more lines?/);
+  assert.match(
+    text,
+    /▲ review +#7 .*OVERDUE\n.*● implement #4 .*\n.*#9 +codex/,
+  );
+  assert.match(text, /acme\/widgets +■■ 2 ready now · oldest #12/);
+  assert.match(text, /codex +● 1\/1 full .* 93% used/);
+  assert.match(text, /claimed #4 implement 42m ago/);
+  assert.match(sectionOf(text, "PROBLEMS")[0]!, /^PROBLEMS {2}11 /);
+  assert.match(
+    text,
+    /\? acme\/widgets#20 #21 #22 #23 #24 #25 #26 #27 wait on the owner\n +https:\/\/github.com\/acme\/widgets\/labels\/state%3Aowner\n/,
+  );
+  assert.match(text, /✕ acme\/gadgets pass failing .*\n +acme\/gadgets#10/);
+  assert.match(text, /\? codex waits on the owner's resume/);
+  // A terminal with room lists each wait with its title and link.
+  const roomy = await screen(setup, 80, 60);
+  for (const { number, title, url } of waits)
+    assert.match(
+      roomy,
+      new RegExp(
+        `acme/widgets#${number} waits on the owner\\n +${title}\\n +${url}\\n`,
+      ),
+    );
+});
+
+test("problems list a run as overdue whenever running work shows it so", async (t) => {
+  // Clean at its 14:30 observation, due at 14:31, redrawn at 14:32.
+  const setup = await world(t, { runs: [{ startedAt: ago(239) }] });
+  const observed = await observe(setup.configuration, { now: () => now });
+  const at = (minutes: number) =>
+    renderFrame(observed, {
+      now: new Date(now.getTime() + minutes * 60_000),
+      width: 80,
+      colour: false,
+      pollSeconds: 300,
+    });
+  assert.match(at(0), /PROBLEMS {2}0 ─+\n {2}✓ none/);
+  const later = at(2);
+  assert.match(sectionOf(later, "RUNNING").join("\n"), /4h01m OVERDUE/);
+  assert.match(
+    sectionOf(later, "PROBLEMS").join("\n"),
+    /^PROBLEMS {2}1 ─+\n {2}▲ acme\/widgets#4 implement overdue by 1m · limit 14:31Z/,
+  );
+});
+
+test("wide characters in recorded text keep lines within the width", async (t) => {
+  const setup = await world(t, {
+    ...busy,
+    pass: {
+      [gadgets]: {
+        failingSince: ago(35),
+        failure: "\u23f0".repeat(45),
+        lastPublication: null,
+        lastSettlement: null,
+      },
+    },
+  });
+  for (const width of [80, 120]) {
+    const text = await frame(setup, { width });
+    assert.match(text, /\u23f0{20}/);
+    assertFits(text, width);
+  }
+  assertFits(await screen(setup, 80, 24), 80);
+});
+
+test("a frame that fits its full layout builds no compact one", async (t) => {
+  const setup = await world(t, busy);
+  const observed = await observe(setup.configuration, { now: () => now });
+  // Each layout the renderer builds reads the repositories' facts again.
+  const reads = (height?: number) => {
+    let count = 0;
+    const view = new Proxy(observed.view, {
+      get(target, property, receiver) {
+        if (property === "repositories") count++;
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    renderFrame(
+      { ...observed, view },
+      { now, width: 80, height, colour: false, pollSeconds: 300 },
+    );
+    return count;
+  };
+  assert.equal(reads(200), reads());
+  assert.ok(reads() < reads(24), `${reads()} reads, ${reads(24)} compacted`);
 });
