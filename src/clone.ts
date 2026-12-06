@@ -53,14 +53,21 @@ export async function readRunCloneBranch(
       await git(clone, [
         "--git-dir",
         gitDirectory,
-        "rev-parse",
-        "--symbolic-full-name",
-        "--verify",
+        "symbolic-ref",
+        "--quiet",
         "HEAD",
       ])
-    ).trim();
+    ).replace(/\n$/, "");
     const prefix = "refs/heads/";
-    return ref.startsWith(prefix) ? ref.slice(prefix.length) || null : null;
+    if (!ref.startsWith(prefix) || ref.length === prefix.length) return null;
+    await git(clone, [
+      "--git-dir",
+      gitDirectory,
+      "rev-parse",
+      "--verify",
+      "HEAD^{commit}",
+    ]);
+    return ref.slice(prefix.length);
   } catch {
     return null;
   }

@@ -1229,7 +1229,8 @@ function continuationExclusions(
 }
 
 // A launch can name several PRs and can write to a branch without naming a
-// PR at all. Triage has no PR delivery path, but it can reuse a checkout.
+// PR at all. Triage has no PR delivery path, but it can acquire a published
+// run branch or reuse a retained checkout.
 function pullRequestExclusion(
   { repository, issue, launch, own, kind }: Admission,
   checkoutBranch: string | undefined,
@@ -1238,8 +1239,7 @@ function pullRequestExclusion(
   const { skippedPullRequests } = repository;
   const skip = labels.skip;
   const triage = launch.runKind === "triage";
-  if (skip === undefined || (triage && checkoutBranch === undefined))
-    return null;
+  if (skip === undefined) return null;
   if (skippedPullRequests === null) return "PR skip labels could not be read";
   // Snapshot callers without a separate label read use the PR inventory.
   const skipped =
@@ -1252,11 +1252,10 @@ function pullRequestExclusion(
   if (skipped.length === 0) return null;
 
   const numbers = new Set<number>();
-  const branches = new Set<string>();
+  const branches = new Set([runBranch(issue.number)]);
   if (checkoutBranch !== undefined) branches.add(checkoutBranch);
   if (!triage) {
     for (const number of own) numbers.add(number);
-    branches.add(runBranch(issue.number));
     for (const target of [
       issue.pullRequest?.target,
       launch.target,

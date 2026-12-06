@@ -10155,6 +10155,46 @@ for (const config of skipConfigurations) {
     );
   });
 
+  test(`restart holds a retained branch with a trailing non-breaking space, v${config.version}`, async (t) => {
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [{ number: 4, labels: [config.labels.ready] }],
+      },
+      remotes: { [skipRepository]: skipRemote(t, config) },
+    });
+    await run.tick();
+    assert.equal(run.launched.length, 1);
+    const checkout = run.launched[0].options.cwd!;
+    const expectedBranch = "factory/issue-4";
+    const otherBranch = `${expectedBranch}\u00a0`;
+    git(checkout, ["switch", "--quiet", "-c", otherBranch]);
+    assert.equal(
+      git(checkout, ["symbolic-ref", "HEAD"]),
+      `refs/heads/${otherBranch}\n`,
+    );
+    run.interrupt();
+    const restarted = run.restart();
+
+    const decisions = await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    assert.ok(
+      decisions.some(
+        (decision) =>
+          decision.kind === "skip" &&
+          decision.issue === 4 &&
+          decision.reason.includes(
+            `on ${otherBranch}, expected ${expectedBranch}`,
+          ),
+      ),
+    );
+
+    git(checkout, ["switch", "--quiet", expectedBranch]);
+    const [launch] = launchesOf(await restarted.tick());
+    assert.equal(run.launched.length, 2);
+    assert.equal(run.launched[1].options.cwd, checkout);
+    assert.equal(launch?.continuation.relaunch, true);
+  });
+
   test(`restart holds when the retained clone's branch cannot be read, v${config.version}`, async (t) => {
     const run = host(t, {
       repositories: {
@@ -10191,6 +10231,45 @@ for (const config of skipConfigurations) {
     writeFileSync(head, original);
     const [launch] = launchesOf(await restarted.tick());
     assert.equal(run.launched.length, 2, run.reports.join("\n"));
+    assert.equal(run.launched[1].options.cwd, checkout);
+    assert.equal(launch?.continuation.relaunch, true);
+  });
+
+  test(`restart holds a retained branch whose commit is missing, v${config.version}`, async (t) => {
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [{ number: 4, labels: [config.labels.ready] }],
+      },
+      remotes: { [skipRepository]: skipRemote(t, config) },
+    });
+    await run.tick();
+    assert.equal(run.launched.length, 1);
+    const checkout = run.launched[0].options.cwd!;
+    const ref = "refs/heads/factory/issue-4";
+    const refPath = join(checkout, ".git", ref);
+    const original = readFileSync(refPath, "utf8");
+    run.interrupt();
+    writeFileSync(refPath, `${"f".repeat(40)}\n`);
+    assert.equal(git(checkout, ["symbolic-ref", "HEAD"]), `${ref}\n`);
+    assert.throws(() =>
+      git(checkout, ["rev-parse", "--verify", "HEAD^{commit}"]),
+    );
+    const restarted = run.restart();
+
+    const decisions = await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    assert.ok(
+      decisions.some(
+        (decision) =>
+          decision.kind === "skip" &&
+          decision.issue === 4 &&
+          decision.reason.includes("retained clone's branch could not be read"),
+      ),
+    );
+
+    writeFileSync(refPath, original);
+    const [launch] = launchesOf(await restarted.tick());
+    assert.equal(run.launched.length, 2);
     assert.equal(run.launched[1].options.cwd, checkout);
     assert.equal(launch?.continuation.relaunch, true);
   });
@@ -10592,6 +10671,45 @@ test("a fork PR's skip label does not hold a same-named branch in the served rep
   await run.tick();
   assert.equal(run.launched.length, 1);
   assert.equal(invocation(run.launched[0].options.prompt), "/implement #4");
+});
+
+test("fresh triage checks the PR on its published run branch before claiming", async (t) => {
+  const bare = skipRemote(t, kindsConventions);
+  const pr = { ...publishedPR(bare), body: "Part of #4" };
+  const run = host(t, {
+    repositories: {
+      [skipRepository]: [
+        { number: 4, labels: ["state:triage"] },
+        {
+          number: pr.number,
+          isPullRequest: true,
+          labels: [skipLabel],
+          branchPullRequests: [pr],
+        },
+      ],
+    },
+    remotes: { [skipRepository]: bare },
+  });
+
+  const decisions = await run.tick();
+  assert.equal(run.launched.length, 0);
+  assert.deepEqual(run.github.find(skipRepository, 4).labels, ["state:triage"]);
+  assert.ok(
+    decisions.some(
+      (decision) =>
+        decision.kind === "skip" &&
+        decision.issue === 4 &&
+        decision.reason.includes(`PR #${pr.number}`) &&
+        decision.reason.includes(skipLabel),
+    ),
+  );
+
+  run.github.find(skipRepository, pr.number).labels = [];
+  await run.tick();
+  assert.equal(run.launched.length, 1);
+  const { cwd, prompt } = run.launched[0].options;
+  assert.equal(invocation(prompt), "/triage #4");
+  assert.equal(git(cwd!, ["rev-parse", "HEAD"]).trim(), pr.headCommit);
 });
 
 for (const skipAtRestart of [false, true])
