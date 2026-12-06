@@ -32,6 +32,7 @@ import {
   object,
   passHealth,
   pauseCauses,
+  runMark,
   runPhases,
   time,
   type ConfigurationCoverage,
@@ -42,9 +43,11 @@ import {
   type OwnerWaits,
   type PassHealth,
   type RepositoryPause,
+  type RunMark,
   type RunPhase,
   type UnresolvedRun,
 } from "./status.ts";
+import type { ReadyItem } from "./factory.ts";
 import { runKindNames, type RunKindName } from "./factory-configuration.ts";
 import {
   createRegistry,
@@ -59,7 +62,7 @@ import { credentialHealths, type Credentials } from "./credentials.ts";
 export const statusUsage =
   "node src/main.ts status <host configuration> [--json] [--live-usage]";
 
-type Observation = {
+export type Observation = {
   state: "current" | "last-observed" | "unavailable";
   source: string;
   at: string | null;
@@ -591,13 +594,33 @@ function unresolvedRun(value: unknown): UnresolvedRun | null {
     : null;
 }
 
+// A run is overdue once its limit is at or before `now`.
+export const isOverdue = (run: UnresolvedRun, now: Date) =>
+  Date.parse(run.limitAt) <= now.getTime();
+
+// The overdue runs as of `now`, the earliest limit first.
+export function overdueRuns<Run extends UnresolvedRun>(
+  runs: Run[],
+  now: Date,
+): Run[] {
+  return runs
+    .filter((run) => isOverdue(run, now))
+    .sort(
+      (a, b) =>
+        Date.parse(a.limitAt) - Date.parse(b.limitAt) ||
+        a.repository.localeCompare(b.repository) ||
+        a.issue - b.issue,
+    );
+}
+
 // Health is the last pass's account too, unavailable whenever coverage is
-// and whenever the file does not record it. A run is overdue once its limit
-// is at or before the command's observation.
+// and whenever the file does not record it. Its overdue runs are those as of
+// the command's observation.
 function readHealth(
   configuration: HostConfiguration,
   work: ReturnType<typeof readObservation>,
   entries: Map<string, CoverageEntry> | null,
+  runs: UnresolvedRun[] | null,
   now: Date,
 ): Health {
   const health = new Map<
@@ -610,15 +633,8 @@ function readHealth(
     if (pass && waits !== undefined)
       health.set(repository, { pass, ownerWaits: waits });
   }
-  const recordedRuns = work.data?.unresolvedRuns;
-  const runs = Array.isArray(recordedRuns)
-    ? recordedRuns.map(unresolvedRun)
-    : [];
   const known =
-    entries !== null &&
-    health.size === entries.size &&
-    Array.isArray(recordedRuns) &&
-    runs.every((run) => run !== null);
+    entries !== null && health.size === entries.size && runs !== null;
   return {
     observation: known
       ? { ...work.observation, at: work.data!.updatedAt as string }
@@ -632,16 +648,7 @@ function readHealth(
       pass: known ? health.get(repository)!.pass : null,
       ownerWaits: known ? health.get(repository)!.ownerWaits : null,
     })),
-    overdueRuns: known
-      ? (runs as UnresolvedRun[])
-          .filter((run) => Date.parse(run.limitAt) <= now.getTime())
-          .sort(
-            (a, b) =>
-              Date.parse(a.limitAt) - Date.parse(b.limitAt) ||
-              a.repository.localeCompare(b.repository) ||
-              a.issue - b.issue,
-          )
-      : null,
+    overdueRuns: known ? overdueRuns(runs, now) : null,
   };
 }
 
@@ -693,9 +700,39 @@ export async function readBudget(
   configuration: HostConfiguration,
   ports: Pick<StatusPorts, "now" | "readUsage">,
 ): Promise<LaunchBudget> {
+  return (await observe(configuration, ports)).budget;
+}
+
+export type Fact<T> =
+  { state: "known"; value: T } | { state: "unavailable"; problem: string };
+
+export type ViewRun = UnresolvedRun & { model: Fact<Model> };
+
+export type ViewFacts = {
+  runs: Fact<ViewRun[]>;
+  repositories: {
+    repository: string;
+    readyQueue: Fact<ReadyItem[]>;
+    lastClaim: Fact<RunMark | null>;
+  }[];
+};
+
+export type Observed = { budget: LaunchBudget; view: ViewFacts };
+
+// The launch budget `status` prints and the live view's facts, from one
+// reading of the host's observations.
+export async function observe(
+  configuration: HostConfiguration,
+  ports: Pick<StatusPorts, "now" | "readUsage">,
+): Promise<Observed> {
   const now = ports.now();
   const observedAt = now.toISOString();
   const workFile = readObservation(configuration.stateDirectory, "status.json");
+  const storedRuns = workFile.data?.unresolvedRuns;
+  const decoded = Array.isArray(storedRuns)
+    ? storedRuns.map(unresolvedRun)
+    : null;
+  const runs = decoded?.every((run) => run !== null) ? decoded : null;
   const usageFile = readObservation(configuration.stateDirectory, "usage.json");
   const ownerFile = readObservation(configuration.stateDirectory, "owner.json");
   const checkpoint = readObservation(
@@ -717,7 +754,7 @@ export async function readBudget(
     capacity: readCapacity(configuration, workFile, pending, now),
     coverage: readCoverage(configuration, workFile, entries),
     modelAdvice: readModelAdvice(configuration, workFile, pending, entries),
-    health: readHealth(configuration, workFile, entries, now),
+    health: readHealth(configuration, workFile, entries, runs, now),
     credentials: readCredentials(configuration, workFile, now),
     models: registry.modelFacts,
     providers: await Promise.all(
@@ -1033,13 +1070,111 @@ export async function readBudget(
     ),
   };
   return {
-    ...budget,
-    narrowerModels: narrowerModels(
-      configuration,
-      registry,
-      budget.providers,
-      ports.now(),
-    ),
+    budget: {
+      ...budget,
+      narrowerModels: narrowerModels(
+        configuration,
+        registry,
+        budget.providers,
+        ports.now(),
+      ),
+    },
+    view: readViewFacts(configuration, workFile, entries, runs),
+  };
+}
+
+const unavailableFact = (problem: string) =>
+  ({ state: "unavailable", problem }) as const;
+
+function readyItems(value: unknown): Fact<ReadyItem[]> {
+  if (value === undefined)
+    return unavailableFact("the status file predates the ready queue");
+  if (value === null)
+    return unavailableFact("the pass read none of its issues");
+  if (!Array.isArray(value)) return unavailableFact("inconsistent ready queue");
+  const items: ReadyItem[] = [];
+  for (const raw of value) {
+    const item = object(raw);
+    if (
+      !item ||
+      Object.keys(item).sort().join() !== "issue,readySince" ||
+      !count(item.issue) ||
+      item.issue === 0 ||
+      !time(item.readySince)
+    )
+      return unavailableFact("inconsistent ready queue");
+    items.push({ issue: item.issue, readySince: item.readySince });
+  }
+  return { state: "known", value: items };
+}
+
+// The run's recorded model, matched by its repository, issue and start.
+function runModel(run: UnresolvedRun, recorded: unknown): Fact<Model> {
+  if (!Array.isArray(recorded))
+    return unavailableFact("the status file predates run models");
+  for (const value of recorded) {
+    const entry = object(value);
+    if (
+      entry?.repository === run.repository &&
+      entry.issue === run.issue &&
+      entry.startedAt === run.startedAt &&
+      typeof entry.provider === "string" &&
+      typeof entry.model === "string" &&
+      typeof entry.effort === "string"
+    )
+      return {
+        state: "known",
+        value: {
+          provider: entry.provider,
+          model: entry.model,
+          effort: entry.effort,
+        },
+      };
+  }
+  return unavailableFact("no recorded model");
+}
+
+function readViewFacts(
+  configuration: HostConfiguration,
+  work: ReturnType<typeof readObservation>,
+  entries: Map<string, CoverageEntry> | null,
+  runs: UnresolvedRun[] | null,
+): ViewFacts {
+  const problem =
+    work.observation.problem ??
+    "missing, legacy or inconsistent coverage observation";
+  return {
+    runs:
+      entries && runs
+        ? {
+            state: "known",
+            value: runs.map((run) => ({
+              ...run,
+              model: runModel(run, work.data!.runModels),
+            })),
+          }
+        : unavailableFact(
+            entries ? "missing or inconsistent unresolved runs" : problem,
+          ),
+    repositories: configuration.repositories.map((repository) => {
+      const entry = entries?.get(repository)?.recorded;
+      const claim = entry && runMark(entry.lastClaim);
+      const missing = !entry
+        ? problem
+        : entry.lastClaim === undefined
+          ? "the status file predates the latest claim"
+          : "inconsistent latest claim";
+      return {
+        repository,
+        readyQueue: entry
+          ? readyItems(entry.readyQueue)
+          : unavailableFact(problem),
+        lastClaim:
+          claim === undefined
+            ? unavailableFact(missing)
+            : { state: "known", value: claim },
+      };
+    }),
   };
 }
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   decideFactory,
+  readyQueue,
   type Claim,
   type Decision,
   type Issue,
@@ -4324,3 +4325,74 @@ for (const runKind of [undefined, "triage", "review"] as const)
     });
     assert.ok(!paused.some((d) => d.kind === "stop"));
   });
+
+const withAlternative = createRegistry(
+  { "claude-code": { credential: "/claude" }, codex: { credential: "/codex" } },
+  {
+    effort: "high",
+    default: "claude-sonnet-5-5",
+    alternatives: { initial: ["gpt-5.5@medium"] },
+  },
+);
+
+test("the ready queue reflects the pass's final implement slots and authorized routes", () => {
+  const issues = [issue(1), issue(5), issue(2)];
+  const review = run(7, {
+    repository: "acme/gadgets",
+    continuation: { runKind: "review" },
+  });
+  const heldAt = "2026-10-09T11:00:00Z";
+  const caps = { "claude-code": 1, codex: 1 };
+  const shared = {
+    issues,
+    runs: [review],
+    settings: { caps, implement: { total: 1 } },
+  };
+  const skipping = repository(widgets, [
+    issue(1),
+    issue(2, ["ready-for-agent", "factory:skip"]),
+    issue(3, ["ready-for-agent", "model:unknown-model"]),
+    issue(4, ["ready-for-agent"], {
+      blockedBy: [{ number: 9, state: "open" }],
+    }),
+    issue(5, ["ready-for-agent"], { ready: null }),
+  ]);
+  skipping.configuration.labels.skip = "factory:skip";
+  const paused = repository(widgets, issues, { paused: "no sandbox image" });
+  const owners = {
+    codex: { hold: { since: heldAt, used: 92 }, reserve: null },
+  };
+  const hold = {
+    used: 96,
+    at: heldAt,
+    since: heldAt,
+    until: "2026-10-09T15:00:00Z",
+  };
+  const cases: [Parameters<typeof snapshot>[0], boolean, number[]][] = [
+    [{ issues, settings: { implement: { total: 1 } } }, false, []],
+    [{ issues, settings: { implement: { perRepository: 1 } } }, false, []],
+    [shared, true, [2, 5]],
+    [{ ...shared, usage: { codex: 92 } }, true, []],
+    [{ ...shared, owners }, true, []],
+    [{ ...shared, holds: { codex: hold } }, true, []],
+    [{ repositories: [skipping] }, true, []],
+    [{ repositories: [paused] }, true, []],
+  ];
+  for (const [input, freeSlot, expected] of cases) {
+    const taken = snapshot(input);
+    const decisions = decideFactory(taken, withAlternative);
+    // Drop launches when simulating a free slot at the pass's final counts.
+    const final = freeSlot
+      ? decisions.filter((decision) => decision.kind !== "launch")
+      : decisions;
+    const queue = readyQueue(taken, final, withAlternative).get(widgets);
+    assert.deepEqual(
+      queue,
+      expected.map((issue) => ({
+        issue,
+        readySince: `2026-10-0${issue}T00:00:00.000Z`,
+      })),
+      JSON.stringify(input),
+    );
+  }
+});

@@ -2918,6 +2918,30 @@ Exit status is `0` for an observation (including unavailable facts), `1` for
 invalid or unreadable host configuration, and `2` for malformed arguments.
 Warnings and configuration errors go to stderr, leaving JSON stdout parseable.
 
+## Live view
+
+Leave the read-only view open in an SSH terminal with
+`node src/main.ts watch /etc/factory/host.json`. It reads the same observations
+as `status` every `pollSeconds` and makes no live usage or network calls.
+
+The header shows the observation time and age. The sections show running work
+with elapsed times, ready counts and the oldest wait, provider caps and usage
+thresholds and holds, recent claims, publications and settlements, and problems
+with owner-wait links. A queue counts only issues that pass their own and
+repository gates, have room under both implement limits, and have a claimable
+authorized model route at the pass's final counts. Waiting age starts at the
+last readiness event.
+
+Each section reserves a header and count. Detail rows go to runs, providers,
+the queue, activity and problems in that order. Headers show the number of
+omitted rows, and long text ends in an ellipsis. Missing or older observations
+show affected facts as unavailable and the view keeps refreshing.
+
+The terminal redraws in place, including on resize, and restores the screen on
+interrupt. `NO_COLOR`, `TERM=dumb` and redirected output append plain frames.
+Exit status is `0` on interrupt, `1` for invalid or unreadable configuration
+and `2` for malformed arguments.
+
 ## Status file
 
 After every pass the factory replaces `status.json` whole. It lists each
@@ -2934,6 +2958,14 @@ host holds whose ending is not resolved, with the `repository`, `issue`,
 overdue runs are selected from.
 The file's `modelAdmissions` holds the entries shown under
 [`modelAdvice.admissions`](#model-advice), at the pass's `updatedAt`.
+
+The [live view](#live-view) reads each repository's `readyQueue` (entries with
+`issue` and `readySince`, oldest first, or `null` if issues could not be read)
+and `lastClaim` (`at`, `issue` and `runKind`, or `null`). The top-level
+`runModels` records `repository`, `issue`, `startedAt`, `provider`, `model`
+and `effort` for each unresolved run. A restart recovers the latest claim.
+These additive fields preserve the shapes read by `status`.
+
 It also lists every configured provider in configuration order, even with no
 frontier issue or running work. A repository with active merge relaunches has
 `mergeRelaunches` entries naming each `issue`, `pullRequest` and `headCommit`;

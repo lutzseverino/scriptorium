@@ -2,7 +2,8 @@
 // repository the host configuration lists until it is stopped, and
 // `node src/main.ts resume <host configuration> <provider>` queues the owner's
 // resume request for it. `status <host configuration> [--json]` reads the
-// operational observations without serving repositories. `results --author
+// operational observations without serving repositories, and `watch <host
+// configuration>` redraws them for a person until interrupted. `results --author
 // <account>` reads terminal result facts from tracker comments on stdin.
 import { join } from "node:path";
 import { execFile } from "node:child_process";
@@ -19,6 +20,7 @@ import { pruneSandboxCache, retainSandboxImages } from "./image-retention.ts";
 import { resume, resumeUsage } from "./resume.ts";
 import { status, statusUsage } from "./status-command.ts";
 import { terminalResults, terminalResultsUsage } from "./terminal-results.ts";
+import { watch, watchUsage } from "./watch.ts";
 import {
   buildSandboxImage,
   docker,
@@ -28,6 +30,49 @@ import {
 import { runEntryPoint } from "./runner.ts";
 
 const command = process.argv[2];
+if (command === "watch") {
+  const interrupt = new AbortController();
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.once(signal, () => interrupt.abort());
+  let failed: Error | null = null;
+  const outputFailed = (error: Error) => {
+    failed ??= error;
+    interrupt.abort();
+  };
+  process.stdout.on("error", outputFailed);
+  let lastWrite: Promise<void> | undefined;
+  const code = await watch(process.argv.slice(3), {
+    now: () => new Date(),
+    write: (text) => {
+      if (!failed)
+        lastWrite = new Promise((resolve) => {
+          process.stdout.write(text, (error) => {
+            if (error) outputFailed(error);
+            resolve();
+          });
+        });
+    },
+    error: (line) => console.error(line),
+    sleep: (milliseconds, signal) =>
+      sleep(milliseconds, undefined, { signal }).catch(() => {}),
+    interrupt: interrupt.signal,
+    terminal: {
+      isTTY: process.stdout.isTTY === true,
+      columns: () => process.stdout.columns,
+      rows: () => process.stdout.rows,
+      onResize(listener) {
+        process.stdout.on("resize", listener);
+        return () => process.stdout.off("resize", listener);
+      },
+    },
+    env: process.env,
+  });
+  // Drain queued output before exiting on an interrupt.
+  await lastWrite;
+  if (failed)
+    console.error(`Could not write the view: ${(failed as Error).message}`);
+  process.exit(failed ? 1 : code);
+}
 if (command === "results" || command === "status" || command === "resume") {
   const args = process.argv.slice(3);
   let output = "";
@@ -77,7 +122,7 @@ if (command === "results" || command === "status" || command === "resume") {
 const path = command;
 if (process.argv.length !== 3) {
   console.error(
-    `Usage: node src/main.ts <host configuration>\n   or: ${resumeUsage}\n   or: ${statusUsage}\n   or: ${terminalResultsUsage}`,
+    `Usage: node src/main.ts <host configuration>\n   or: ${resumeUsage}\n   or: ${statusUsage}\n   or: ${watchUsage}\n   or: ${terminalResultsUsage}`,
   );
   process.exit(2);
 }

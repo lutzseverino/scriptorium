@@ -9,6 +9,7 @@ import {
   emptyRunKindCounts,
   type Decision,
   type ModelDecision,
+  type ReadyItem,
   type Run,
   type RunKindCounts,
 } from "./factory.ts";
@@ -106,6 +107,13 @@ export type UnresolvedRun = {
   resultPosted: boolean;
 };
 
+// Additive model data beside the exact `unresolvedRuns` record.
+export type RunModel = Pick<
+  UnresolvedRun,
+  "repository" | "issue" | "startedAt"
+> &
+  Model;
+
 export type RepositoryStatus = {
   repository: string;
   state: "running" | "paused";
@@ -126,6 +134,10 @@ export type RepositoryStatus = {
   pass: PassHealth;
   // Null without an owner label role or when the pass read no open issues.
   ownerWaits: OwnerWaits | null;
+  // Ready after this pass, or null when it read no issues.
+  readyQueue?: ReadyItem[] | null;
+  // The latest run the host claimed an issue for, as of this process.
+  lastClaim?: RunMark | null;
 };
 
 export type CapacityCounts = {
@@ -164,6 +176,8 @@ export type Status = {
   modelAdmissions: ModelAdmission[];
   imageStorage?: ImageStorageStatus;
   credentials?: Credentials;
+  // Additive for the live view: each unresolved run's model.
+  runModels?: RunModel[];
 };
 
 type Launch = Extract<Decision, { kind: "launch" }>;
@@ -232,6 +246,8 @@ export function hostStatus(
     pass?: PassHealth;
     ownerWaits?: OwnerWaits | null;
     publicationHolds?: RepositoryStatus["held"];
+    readyQueue?: ReadyItem[] | null;
+    lastClaim?: RunMark | null;
   }[],
   decisions: Decision[],
   providers: ProviderStatus[] = [],
@@ -240,6 +256,7 @@ export function hostStatus(
   limits?: ImplementLimits,
   unresolvedRuns: UnresolvedRun[] = [],
   credentials?: Credentials,
+  runModels?: RunModel[],
 ): Status {
   const counts = runningCounts(runs);
   const names = new Set([
@@ -265,6 +282,7 @@ export function hostStatus(
     modelAdmissions: modelAdmissions(decisions),
     ...(imageStorage && { imageStorage }),
     ...(credentials && { credentials }),
+    ...(runModels && { runModels }),
     repositories: repositories.map(
       ({
         name,
@@ -274,6 +292,8 @@ export function hostStatus(
         pass,
         ownerWaits,
         publicationHolds = [],
+        readyQueue,
+        lastClaim,
       }) => ({
         repository: name,
         ...(paused === null
@@ -321,6 +341,8 @@ export function hostStatus(
         ],
         pass: pass ?? unknownPassHealth,
         ownerWaits: ownerWaits ?? null,
+        ...(readyQueue !== undefined && { readyQueue }),
+        ...(lastClaim !== undefined && { lastClaim }),
       }),
     ),
   };
@@ -336,7 +358,7 @@ export const time = (value: unknown): value is string =>
   typeof value === "string" && Number.isFinite(Date.parse(value));
 const fields = (record: ObjectValue) => Object.keys(record).sort().join();
 
-function runMark(value: unknown): RunMark | null | undefined {
+export function runMark(value: unknown): RunMark | null | undefined {
   if (value === null) return null;
   const record = object(value);
   return record &&
@@ -378,24 +400,31 @@ export function passHealth(value: unknown): PassHealth | null {
     : null;
 }
 
-// Each repository's pass health in the status file a previous process
-// wrote; a repository without a readable entry establishes nothing.
-export function readPassHealth(path: string): Map<string, PassHealth> {
-  const health = new Map<string, PassHealth>();
-  let recorded;
+// Recover pass health and latest claims from one read of the previous status file.
+export function readRecorded(path: string): {
+  passHealth: Map<string, PassHealth>;
+  lastClaims: Map<string, RunMark>;
+} {
+  const recorded = {
+    passHealth: new Map<string, PassHealth>(),
+    lastClaims: new Map<string, RunMark>(),
+  };
+  let repositories;
   try {
-    recorded = JSON.parse(readFileSync(path, "utf8"))?.repositories;
+    repositories = JSON.parse(readFileSync(path, "utf8"))?.repositories;
   } catch {
-    return health;
+    return recorded;
   }
-  if (Array.isArray(recorded))
-    for (const value of recorded) {
+  if (Array.isArray(repositories))
+    for (const value of repositories) {
       const entry = object(value);
-      const pass = passHealth(entry?.pass);
-      if (pass && typeof entry?.repository === "string")
-        health.set(entry.repository, pass);
+      if (typeof entry?.repository !== "string") continue;
+      const pass = passHealth(entry.pass);
+      if (pass) recorded.passHealth.set(entry.repository, pass);
+      const claim = runMark(entry.lastClaim);
+      if (claim) recorded.lastClaims.set(entry.repository, claim);
     }
-  return health;
+  return recorded;
 }
 
 // Replaces the file whole, so a reader never sees a partial status.

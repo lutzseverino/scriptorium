@@ -11,8 +11,8 @@ immediately, with no legacy-directory reading window.
 
 - [Host installation and configuration](host.md): starting the process, the
   host configuration schema, the agent CLIs and models it runs, the token command's
-  contract, redaction, the state directory, sandbox image retention, and the
-  status file.
+  contract, redaction, the state directory, sandbox image retention, the
+  status file, and the live terminal view of it.
 - [Repository factory configuration](factory-configuration.md): repository
   labels, model label prefix, enabled run kinds, trusted contract result, pauses, and protection.
 - [Sandbox image contract](sandbox-image.md): repository toolchain requirements,
