@@ -34,6 +34,7 @@ import {
 import {
   readContractMode,
   contractEvidence,
+  latestCommentDeletion,
   ContractPublicationHold,
 } from "./contract-protocol.ts";
 import type { PullRequestState } from "./run-ending.ts";
@@ -148,52 +149,6 @@ export function repositoryPlatform(
     state: linked.state,
   });
 
-  // Postern's authenticated fallback for a GitHub fact its neutral comment
-  // port does not expose. A deletion newer than the validator's result is a
-  // change it has not evaluated.
-  // https://docs.github.com/en/graphql/reference/issues#commentdeletedevent
-  async function latestCommentDeletion(number: number): Promise<string | null> {
-    const [owner, name] = path.split("/");
-    const response = await access.request({
-      method: "POST",
-      path: "/graphql",
-      body: {
-        query: `query FactoryCommentDeletions($owner: String!, $name: String!, $number: Int!) {
-          repository(owner: $owner, name: $name) {
-            issue(number: $number) {
-              timelineItems(last: 1, itemTypes: [COMMENT_DELETED_EVENT]) {
-                nodes { ... on CommentDeletedEvent { createdAt } }
-              }
-            }
-          }
-        }`,
-        variables: { owner, name, number },
-      },
-    });
-    const result = response.data as {
-      errors?: unknown;
-      data?: {
-        repository?: {
-          issue?: { timelineItems?: { nodes?: { createdAt?: unknown }[] } };
-        };
-      };
-    } | null;
-    const nodes = result?.data?.repository?.issue?.timelineItems?.nodes;
-    if (
-      result?.errors ||
-      !Array.isArray(nodes) ||
-      nodes.length > 1 ||
-      (nodes.length === 1 &&
-        (typeof nodes[0]?.createdAt !== "string" ||
-          !Number.isFinite(Date.parse(nodes[0].createdAt))))
-    )
-      throw new PlatformError(
-        "invalidResponse",
-        "Comment deletion history could not be read",
-      );
-    return nodes.length === 0 ? null : (nodes[0].createdAt as string);
-  }
-
   // The login of the repository's owner when that owner is a user, and
   // nothing for an organization or another platform. A read that fails
   // rejects, so nobody is guessed.
@@ -291,7 +246,7 @@ export function repositoryPlatform(
       }
       const latestDeletion =
         connection.repository.platform === "github"
-          ? await latestCommentDeletion(number)
+          ? await latestCommentDeletion(connection, number)
           : undefined;
       const mode = await readContractMode(connection);
       const snapshot =

@@ -1471,18 +1471,166 @@ for (const savedEvidence of [false, true])
     );
     assert.deepEqual(s.fixture.comments, [legacy, fresh]);
     assert.equal(s.fixture.issue.labels.includes("state:ready"), false);
-
-    await s.connection.issueTracker.updateComment(
-      legacy.id,
-      legacy.body + "\nEdited",
-    );
-    await assert.rejects(
-      s.platform().postResult(4, requested, s.resume()),
-      /Legacy evidence was deleted or edited/,
-    );
-    assert.equal(s.fixture.comments.length, 2);
-    assert.equal(s.fixture.issue.labels.includes("state:ready"), false);
   });
+
+for (const savedEvidence of [false, true])
+  for (const restore of [false, true])
+    test(`restart stops edited prepared evidence with ${savedEvidence ? "saved" : "unconfirmed"} evidence and a ${restore ? "restored" : "changed"} body`, async () => {
+      const s = setup();
+      s.fixture.controls.mode = "prepared";
+      const requested = post();
+      const legacy = await s.connection.issueTracker.createComment(
+        4,
+        requested.comment,
+      );
+      s.resume().save({
+        mode: "prepared",
+        evidenceIntent: { body: legacy.body, after: 0, deletion: null },
+        ...(savedEvidence && {
+          evidence: {
+            id: legacy.id,
+            nodeId: legacy.nodeId!,
+            body: legacy.body,
+            edit: s.fixture.edits[legacy.nodeId!],
+            url: legacy.url,
+          },
+        }),
+      });
+      await s.connection.issueTracker.updateComment(
+        legacy.id,
+        legacy.body + "\nEdited",
+      );
+      if (restore)
+        await s.connection.issueTracker.updateComment(legacy.id, legacy.body);
+      await assert.rejects(
+        s.platform().postResult(4, requested, s.resume()),
+        ContractPublicationHold,
+      );
+
+      const fresh = await s.connection.issueTracker.createComment(
+        4,
+        `✅ **Fresh brief**\n\n${brief}\n\n**Seams:** No trigger`,
+      );
+      s.fixture.controls.selectedComment = fresh.id;
+      const comments = structuredClone(s.fixture.comments);
+      const edits = structuredClone(s.fixture.edits);
+      const checkpoint = structuredClone(s.checkpoint);
+      const writes = s.fixture.writes.length;
+      const { controls } = s.fixture;
+      for (const [description, override] of [
+        ["absent notice", { missingResult: true }],
+        ["untrusted author", { noticeAuthor: "other-bot" }],
+        ["no selected source", { result: { ...noSource } }],
+        ["old source", { selectedComment: legacy.id }],
+        ["invalid brief", { result: { status: "needs-attention" } }],
+        [
+          "wrong revision",
+          { result: { revision: `sha256:${"0".repeat(64)}` } },
+        ],
+        ["wrong contract kind", { result: { kind: "implementation ticket" } }],
+        [
+          "stale evaluation",
+          { result: { evaluatedAt: s.fixture.edits[legacy.nodeId!].editedAt } },
+        ],
+      ] as const) {
+        const previous = { ...controls };
+        Object.assign(controls, override);
+        await assert.rejects(
+          s.platform().postResult(4, requested, s.resume()),
+          ContractPublicationHold,
+          description,
+        );
+        Object.assign(controls, previous);
+      }
+      const intakeBody = s.fixture.issue.body;
+      s.fixture.issue.body = directTicket;
+      for (const editTime of ["2026-10-08T02:00:00Z", "2026-10-08T03:00:00Z"]) {
+        s.fixture.issue.bodyEditTime = editTime;
+        await assert.rejects(
+          s.platform().postResult(4, requested, s.resume()),
+          ContractPublicationHold,
+          `a direct body appeared at ${editTime}`,
+        );
+      }
+      s.fixture.issue.body = intakeBody;
+      s.fixture.issue.bodyEditTime = null;
+      if (!savedEvidence) {
+        controls.deletion = "deleted-after-intent";
+        await assert.rejects(
+          s.platform().postResult(4, requested, s.resume()),
+          ContractPublicationHold,
+          "the unconfirmed evidence's deletion frontier changed",
+        );
+        controls.deletion = null;
+      }
+      const readinessRemoval = {
+        id: s.fixture.changes.length + 1,
+        label: "state:ready",
+        action: "removed" as const,
+        actor: { login: "owner", bot: false },
+        time: restore ? "2026-10-08T03:00:00Z" : "2026-10-08T02:00:00Z",
+      };
+      s.fixture.changes.push(readinessRemoval);
+      await assert.rejects(
+        s.platform().postResult(4, requested, s.resume()),
+        ContractPublicationHold,
+        "an owner removed readiness at or after the evaluation",
+      );
+      // Canon removes a superseded grant while publishing the fresh notice.
+      readinessRemoval.actor = { login: controls.noticeAuthor, bot: true };
+      s.fixture.controls.seams = restore;
+      for (let resume = 0; resume < 2; resume++)
+        await assert.rejects(
+          s.platform().postResult(4, requested, s.resume()),
+          ContractPublicationStop,
+        );
+      assert.deepEqual(s.fixture.comments, comments);
+      assert.deepEqual(s.fixture.edits, edits);
+      assert.deepEqual(s.checkpoint, checkpoint);
+      assert.deepEqual(s.fixture.writes.slice(writes), []);
+      assert.ok(s.fixture.issue.labels.includes("state:triage"));
+      assert.ok(!s.fixture.issue.labels.includes("state:ready"));
+    });
+
+test("edited prepared evidence stays held when another brief appears during notice verification", async () => {
+  const s = setup();
+  s.fixture.controls.mode = "prepared";
+  const tracker = s.connection.issueTracker;
+  const requested = post();
+  const old = await tracker.createComment(4, requested.comment);
+  s.resume().save({
+    mode: "prepared",
+    evidence: {
+      id: old.id,
+      nodeId: old.nodeId!,
+      body: old.body,
+      edit: s.fixture.edits[old.nodeId!],
+      url: old.url,
+    },
+  });
+  await tracker.updateComment(old.id, old.body + "\nEdited");
+  const replacementBrief = `${brief}\n\n**Seams:** No trigger`;
+  const fresh = await tracker.createComment(
+    4,
+    `✅ **Fresh brief**\n\n${replacementBrief}`,
+  );
+  s.fixture.controls.selectedComment = fresh.id;
+  s.fixture.evaluate();
+  s.fixture.controls.evaluation = false;
+  const readIssue = tracker.issue;
+  tracker.issue = async (number) => {
+    tracker.issue = readIssue;
+    await tracker.createComment(4, `✅ **Newer brief**\n\n${replacementBrief}`);
+    return readIssue(number);
+  };
+
+  await assert.rejects(
+    s.platform().postResult(4, requested, s.resume()),
+    ContractPublicationHold,
+  );
+  assert.equal(s.fixture.comments.length, 3);
+  assert.ok(!s.fixture.issue.labels.includes("state:ready"));
+});
 
 test("prepared publication completes the handshake under v3 base-v1 results", async () => {
   const s = setup();

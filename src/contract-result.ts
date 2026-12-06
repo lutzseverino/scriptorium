@@ -23,6 +23,7 @@ import {
   ContractPublicationStop,
   hold,
   contractObservation,
+  latestCommentDeletion,
   digest,
   hash,
   markedRun,
@@ -284,14 +285,16 @@ export function preparedContractNotice(
   return preparedNoticeForEvidence(posted, evidence);
 }
 
-// Unpublished evidence has no platform identity. A replacement must have
-// arrived after the rejected snapshot and have its own current notice.
+// The replacement must have a valid notice of its own. For posted evidence,
+// authenticate its edit and check the replacement against the current issue.
 export async function preparedReplacementNotice(
   connection: ConnectionWithLinkAdditions,
   configuration: PlatformConventions,
   number: number,
   comments: Comment[],
-  after: number,
+  prior:
+    | { after: number }
+    | { editedEvidence: (replacement: Comment) => Promise<string | null> },
 ) {
   const posted = requirePreparedProtocol(comments, configuration);
   const source = posted?.result.source;
@@ -299,13 +302,26 @@ export async function preparedReplacementNotice(
     !posted ||
     !record(source) ||
     source.type !== "comment" ||
-    !["awaiting-review", "approved"].includes(String(posted.result.status))
+    typeof source.id !== "string" ||
+    ("editedEvidence" in prior &&
+      posted.result.kind !== "triaged Agent Brief") ||
+    (posted.result.status !== "awaiting-review" &&
+      posted.result.status !== "approved")
   )
     return null;
   const replacement = comments.find(
-    (comment) => comment.id > after && String(comment.id) === source.id,
+    (comment) =>
+      (!("after" in prior) || comment.id > prior.after) &&
+      String(comment.id) === source.id,
   );
   if (!replacement) return null;
+  const notice = preparedNoticeForEvidence(posted, replacement);
+  if (!notice) return null;
+  const evaluatedAt = Date.parse(String(posted.result.evaluatedAt));
+  if ("editedEvidence" in prior) {
+    const editedAt = await prior.editedEvidence(replacement);
+    if (!editedAt || !(evaluatedAt > Date.parse(editedAt))) return null;
+  }
   if (posted.verdict) {
     const grant = await currentGrantNotice(
       connection,
@@ -314,8 +330,53 @@ export async function preparedReplacementNotice(
       comments,
     );
     if (!grant?.current) return null;
+  } else if ("editedEvidence" in prior) {
+    const tracker = connection.issueTracker;
+    const [issue, labelChanges, latestDeletion, edits] = await Promise.all([
+      tracker.issue(number),
+      tracker.labelChanges(number),
+      latestCommentDeletion(connection, number),
+      sourceEdits(connection, [replacement.nodeId]),
+    ]);
+    const updatedAt =
+      edits[replacement.nodeId!].editedAt ?? replacement.createdAt;
+    if (
+      updatedAt !== replacement.updatedAt ||
+      !(evaluatedAt > Date.parse(updatedAt)) ||
+      !legacyNoticeCurrent(
+        {
+          comments,
+          bodyEditTime: issue.bodyEditTime,
+          latestDeletion,
+          // Canon can remove a superseded grant while writing this notice.
+          labelChanges: labelChanges.filter(
+            (change) =>
+              !(
+                change.label === configuration.labels.ready &&
+                change.action === "removed" &&
+                sameLogin(
+                  change.actor?.login,
+                  configuration.contractResult.author,
+                )
+              ),
+          ),
+        },
+        configuration.labels,
+        posted.comment,
+        source.id,
+        evaluatedAt,
+        { includeEvaluationSecond: true },
+      )
+    )
+      return null;
   }
-  return preparedNoticeForEvidence(posted, replacement);
+  // Both protocol checks rely on the same discussion used to find the notice.
+  if (
+    "editedEvidence" in prior &&
+    !same(comments, await connection.issueTracker.comments(number))
+  )
+    return null;
+  return notice;
 }
 
 function preparedNoticeForEvidence(
@@ -735,32 +796,20 @@ export function contractResultHold(
       "the platform reports no body edit or comment deletion times, so the validator's latest contract result cannot be shown current",
       "serve the repository from a platform that reports both",
     );
-  const at = Date.parse(posted.comment.updatedAt);
-  const newer = (time: string | null) => time !== null && Date.parse(time) > at;
-  const factoryLabels = new Set(
-    configured(labels, (role) => !role.readiness).map((label) =>
-      label.toLowerCase(),
-    ),
-  );
-  const stale =
-    newer(facts.bodyEditTime) ||
-    newer(facts.latestDeletion) ||
-    facts.comments.some(
-      (comment) =>
-        comment.id !== posted.comment.id &&
-        (String(comment.id) === (result.source as { id?: string })?.id ||
-          !isFactoryComment(comment)) &&
-        newer(comment.updatedAt),
-    ) ||
-    facts.labelChanges.some(
-      (change) =>
-        !factoryLabels.has(change.label.toLowerCase()) && newer(change.time),
-    );
   const waits: ReadinessHold = {
     reason: `waits: the issue changed after the validator's latest contract result at ${posted.comment.updatedAt}; the validator's next result decides it`,
     waiting: true,
   };
-  if (stale) return waits;
+  if (
+    !legacyNoticeCurrent(
+      facts,
+      labels,
+      posted.comment,
+      (result.source as { id?: string } | null)?.id,
+      Date.parse(posted.comment.updatedAt),
+    )
+  )
+    return waits;
 
   if (
     result.status !== "approved" ||
@@ -800,6 +849,46 @@ export function contractResultHold(
     return comment && sameTime(comment.updatedAt) ? null : waits;
   }
   return unreadableSource;
+}
+
+function legacyNoticeCurrent(
+  facts: Pick<
+    ContractReadinessFacts,
+    "comments" | "bodyEditTime" | "latestDeletion" | "labelChanges"
+  >,
+  labels: PlatformConventions["labels"],
+  notice: Comment,
+  sourceId: string | undefined,
+  at: number,
+  { includeEvaluationSecond = false } = {},
+): boolean {
+  if (facts.bodyEditTime === undefined || facts.latestDeletion === undefined)
+    return false;
+  const newer = (time: string | null) => {
+    if (time === null) return false;
+    const changedAt = Date.parse(time);
+    // Platform timestamps in the same second cannot prove event order.
+    return changedAt > at || (includeEvaluationSecond && changedAt === at);
+  };
+  const factoryLabels = new Set(
+    configured(labels, (role) => !role.readiness).map((label) =>
+      label.toLowerCase(),
+    ),
+  );
+  return !(
+    newer(facts.bodyEditTime) ||
+    newer(facts.latestDeletion) ||
+    facts.comments.some(
+      (comment) =>
+        comment.id !== notice.id &&
+        (String(comment.id) === sourceId || !isFactoryComment(comment)) &&
+        newer(comment.updatedAt),
+    ) ||
+    facts.labelChanges.some(
+      (change) =>
+        !factoryLabels.has(change.label.toLowerCase()) && newer(change.time),
+    )
+  );
 }
 
 // A missing event grants no launch authority. Only a current authenticated

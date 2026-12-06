@@ -160,6 +160,8 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
     fail: "",
     bodyEditor: "factory[bot]",
     missingResult: false,
+    noticeAuthor: "github-actions[bot]",
+    selectedComment: undefined as number | undefined,
     originalHistory: true,
     deletion: null as string | null,
     before: undefined as (() => void) | undefined,
@@ -179,7 +181,7 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
     ({
       id: 99999,
       nodeId: "FEEDBACK",
-      author: { login: "github-actions[bot]", bot: true },
+      author: { login: controls.noticeAuthor, bot: true },
       body: `<!-- repo-canon:issue-contract-feedback -->\n<!-- repo-canon:issue-contract-state ${JSON.stringify(state)} -->`,
       createdAt: "2026-10-08T01:00:00Z",
       updatedAt: "2026-10-08T02:00:00Z",
@@ -259,9 +261,10 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
     if (!controls.evaluation) return;
     if (controls.direct) return decide(event);
     if (controls.mode === "prepared") {
-      const evidence = comments.find(
-        (c) =>
-          c.body.includes("## Agent Brief") && !c.body.includes('"phases":'),
+      const evidence = comments.find((c) =>
+        controls.selectedComment === undefined
+          ? c.body.includes("## Agent Brief") && !c.body.includes('"phases":')
+          : c.id === controls.selectedComment,
       );
       const ready = changes.findLast((c) => c.label === "state:ready");
       const kind = "triaged Agent Brief";

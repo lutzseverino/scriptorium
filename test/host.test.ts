@@ -15496,6 +15496,7 @@ async function preparedNotice(
   protocol.controls.mode = "prepared";
   protocol.controls.seams = seams;
   protocol.controls.result = result;
+  let tracker: ConnectionWithLinkAdditions["issueTracker"] | undefined;
   const run = host(t, {
     repositories: { "acme/widgets": [{ number: 4, labels: ["state:triage"] }] },
     remotes: {
@@ -15506,6 +15507,7 @@ async function preparedNotice(
     },
     wrapConnection(connection) {
       const wrapped = protocol.wrap(connection);
+      tracker = wrapped.issueTracker;
       return {
         ...wrapped,
         issueTracker: {
@@ -15526,12 +15528,78 @@ async function preparedNotice(
     body: bodyBrief,
   });
   await run.drain();
-  return { protocol, run };
+  assert.ok(tracker);
+  return { protocol, run, tracker };
 }
 const publicationComment = (protocol: ReturnType<typeof contractFixture>) =>
   protocol.comments.find((c) => c.body.includes('"phases":'))!.body;
 const dispatches = (protocol: ReturnType<typeof contractFixture>) =>
   protocol.writes.filter((write) => write === "dispatch").length;
+
+for (const savedEvidence of [false, true])
+  for (const restore of [false, true])
+    test(`host restart releases edited prepared evidence with ${savedEvidence ? "saved" : "unconfirmed"} evidence and a ${restore ? "restored" : "changed"} body`, async (t) => {
+      const { protocol, run, tracker } = await preparedNotice(t, {
+        status: "needs-attention",
+        source: null,
+        revision: null,
+      });
+      if (!savedEvidence) protocol.controls.fail = "after-comment";
+      await run.tick();
+      const retained = recordOf(run.state, 4, 1);
+      assert.equal(retained.settled, false);
+      assert.equal(Boolean(retained.publication.evidence), savedEvidence);
+      assert.ok(retained.publication.evidenceIntent);
+      const old = structuredClone(
+        protocol.comments.find((c) => c.body.includes("## Agent Brief"))!,
+      );
+      await tracker.updateComment(old.id, old.body + "\nEdited");
+      if (restore) await tracker.updateComment(old.id, old.body);
+      const evidence = structuredClone(
+        protocol.comments.find((c) => c.id === old.id)!,
+      );
+      const edit = structuredClone(protocol.edits[old.nodeId!]);
+      const waiting = run.restart();
+      await waiting.tick();
+      assert.ok(protocol.issue.labels.includes("factory:running"));
+      assert.equal(recordOf(run.state, 4, 1).settled, false);
+
+      const fresh = await tracker.createComment(
+        4,
+        `✅ **Fresh brief**\n\n${bodyBrief}`,
+      );
+      protocol.controls.result = {};
+      protocol.controls.selectedComment = fresh.id;
+      const active = run.restart();
+      await active.tick();
+      const stopped = recordOf(run.state, 4, 1);
+      assert.equal(stopped.result.outcome, "stop");
+      assert.equal(stopped.result.state, "state:triage");
+      assert.equal(stopped.resultPosted, true);
+      assert.equal(stopped.settled, true);
+      assert.deepEqual(stopped.publication, retained.publication);
+      assert.deepEqual(stopped.provenance, retained.provenance);
+      assert.ok(protocol.issue.labels.includes("state:triage"));
+      assert.ok(!protocol.issue.labels.includes("factory:running"));
+      assert.ok(!protocol.issue.labels.includes("state:ready"));
+      assert.ok(
+        !protocol.changes.some((change) => change.label === "state:ready"),
+      );
+      assert.deepEqual(run.status().unresolvedRuns, []);
+      assert.equal(run.status().providers[0].retained, 0);
+      assert.match(
+        publicationComment(protocol),
+        /selects a fresh brief after edited evidence was held/,
+      );
+      assert.deepEqual(
+        protocol.comments.filter((c) => c.body.includes("## Agent Brief")),
+        [evidence, fresh],
+      );
+      assert.deepEqual(protocol.edits[old.nodeId!], edit);
+      await run.restart().tick();
+      assert.deepEqual(recordOf(run.state, 4, 1), stopped);
+      assert.equal(run.launched.length, 1);
+    });
 
 for (const arrival of ["before", "at", "after"] as const)
   test(`prepared publication resumes when a notice arrives ${arrival} the wait bound`, async (t) => {
