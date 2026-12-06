@@ -897,7 +897,7 @@ export function createHost(
       });
       const released = transition(labels, "release").remove;
       if (released.some((label) => issue.labels.includes(label))) {
-        await platform.transition(run.issue, "release");
+        await platform.transition(run.issue, "release", issue.labels);
         issue.labels = issue.labels.filter(
           (label) => !released.includes(label),
         );
@@ -1260,7 +1260,9 @@ export function createHost(
               run.result.outcome === "stop" &&
                 !(consolidated && !consolidatedAcceptance)
                 ? (resume) =>
-                    stopProjection(pass, repository, issue, resume, run)
+                    stopProjection(pass, repository, issue, resume, {
+                      previous: run,
+                    })
                 : undefined,
             );
             if (consolidated && !consolidatedAcceptance) {
@@ -1469,7 +1471,7 @@ export function createHost(
       ) {
         // A prior release may have failed after recording its continuation.
         // No host run owns this claim; finish releasing it before pickup.
-        await platform.transition(number, "release");
+        await platform.transition(number, "release", issue.labels);
         const released = transition(labels, "release").remove;
         issue.labels = issue.labels.filter(
           (label) => !released.includes(label),
@@ -2167,10 +2169,19 @@ export function createHost(
     repository: Repository,
     issue: Issue,
     resume: InputResume | undefined,
-    previous?: HostRun,
-    notify = false,
+    {
+      previous,
+      notify,
+      observed,
+    }: {
+      previous?: HostRun;
+      notify?: true;
+      observed?: true;
+    } = {},
   ): Promise<StopProjection> {
-    const current = await pass.platform!.refreshIssue(issue, ports.now());
+    const current = observed
+      ? issue
+      : await pass.platform!.refreshIssue(issue, ports.now());
     if (!current)
       return {
         facts: {
@@ -2398,15 +2409,15 @@ export function createHost(
           previous?.result &&
           !("invalid" in previous.result) &&
           previous.result.outcome === "stop";
+        const checkingStop = issue && (previous || !issue.continuation);
+        const current =
+          issue && checkingStop && !stopping && !isStopped(issue.labels, labels)
+            ? await platform.refreshIssue(issue, ports.now())
+            : issue;
         if (
           issue &&
-          (previous || !issue.continuation) &&
-          (stopping ||
-            isStopped(issue.labels, labels) ||
-            isStopped(
-              (await platform.refreshIssue(issue, ports.now()))?.labels ?? [],
-              labels,
-            ))
+          checkingStop &&
+          (stopping || isStopped(current?.labels ?? [], labels))
         ) {
           const since = previous?.pullRequestSince ?? issue.continuation?.since;
           const observation = await platform.pullRequestObservation(
@@ -2455,10 +2466,17 @@ export function createHost(
               },
               undefined,
               (resume) =>
-                stopProjection(pass, pass.read!, issue, resume, previous, true),
+                stopProjection(pass, pass.read!, issue, resume, {
+                  previous,
+                  notify: true,
+                }),
             );
         }
-        await platform.transition(decision.issue, "release");
+        await platform.transition(
+          decision.issue,
+          "release",
+          current?.labels ?? issue?.labels,
+        );
         forget(decision, !issue);
         return;
       }
@@ -2619,8 +2637,15 @@ export function createHost(
             issue.number,
             holds,
             issue.continuation
-              ? (resume) => stopProjection(pass, pass.read!, issue, resume)
+              ? (resume, observed) =>
+                  stopProjection(pass, pass.read!, issue, resume, { observed })
               : undefined,
+            // A worker or its retained result may have changed the issue
+            // since inventory. Read again before reconciling its record.
+            !runs.some(
+              (run) =>
+                run.repository === pass.name && run.issue === issue.number,
+            ),
           );
         } catch (error) {
           report(

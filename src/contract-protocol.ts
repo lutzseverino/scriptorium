@@ -687,9 +687,13 @@ export function contractEvidence(
       if (!originalRoles.get(comment.nodeId!)) ids.add(String(comment.id));
     return ids;
   };
-  return async (number: number, comments: Comment[]): Promise<Set<string>> => {
+  return async (
+    number: number,
+    comments: Comment[],
+    readMode = () => readContractMode(connection),
+  ): Promise<Set<string>> => {
     const ids = contractEvidenceIds(comments, result);
-    const mode = await readContractMode(connection);
+    const mode = await readMode();
     if (mode.mode === "prepared") return protectOriginalRoles(comments, ids);
     const legacy = mode.receipt.issues.find(
       (entry) => entry.number === number,

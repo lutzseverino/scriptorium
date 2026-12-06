@@ -4421,12 +4421,7 @@ test("the repository's skip label holds fresh attempts without factory label wri
   assert.equal(run.launched.length, 0);
   assert.deepEqual(
     run.github.labels.get("acme/widgets"),
-    new Set([
-      "factory:running",
-      "factory:failed",
-      "factory:needs-input",
-      "factory:paused",
-    ]),
+    new Set(["factory:running", "factory:paused"]),
   );
   assert.deepEqual(
     run.events.filter((event) => event !== "stop sandboxes"),
@@ -8825,7 +8820,7 @@ for (const failedLabel of [
     assert.equal(run.launched.length, 0);
   });
 
-test("a needs-input removal resumes an orphan PR after failed claim release and restart", async (t) => {
+test("a needs-input removal resumes an orphan PR after partial claim release and restart", async (t) => {
   const bare = remote(t, factoryFiles);
   const pr = publishedPR(bare);
   const run = host(t, {
@@ -8833,27 +8828,41 @@ test("a needs-input removal resumes an orphan PR after failed claim release and 
       "acme/widgets": [
         {
           number: 4,
-          labels: ["ready-for-agent", "factory:running", "factory:needs-input"],
+          labels: [
+            "ready-for-agent",
+            "factory:running",
+            "factory:paused",
+            "factory:needs-input",
+          ],
           branchPullRequests: [pr],
         },
       ],
     },
     remotes: { "acme/widgets": bare },
   });
-  const key = "acme/widgets#4 factory:running";
+  const key = "acme/widgets#4 factory:paused";
   run.github.failedRemovals.set(
     key,
     new PlatformError("unavailable", "temporary claim release failure"),
   );
   await run.tick();
   const issue = run.github.find("acme/widgets", 4);
-  assert.ok(issue.labels.includes("factory:running"));
+  assert.ok(!issue.labels.includes("factory:running"));
+  assert.ok(issue.labels.includes("factory:paused"));
   run.github.failedRemovals.delete(key);
   issue.labels = issue.labels.filter(
     (label) => label !== "factory:needs-input",
   );
   const restarted = run.restart();
   await restarted.tick();
+  assert.ok(!issue.labels.includes("factory:paused"));
+  assert.equal(
+    run.github.calls.filter(
+      ([, operation, , label]) =>
+        operation === "removeLabel" && label === "factory:running",
+    ).length,
+    1,
+  );
   assert.equal(run.launched.length, 1);
   assert.match(
     run.launched[0].options.prompt!,
@@ -11078,7 +11087,7 @@ test("one host preserves version 2 conventions beside version 3 triage, implemen
   assert.equal(triage.options.agent.name, "codex");
   assert.deepEqual(
     run.github.labels.get("acme/legacy"),
-    new Set(["working", "broken", "question", "waiting"]),
+    new Set(["working", "broken", "waiting"]),
   );
   assert.deepEqual(run.github.find("acme/legacy", 6).labels, [
     "queued",
@@ -11359,6 +11368,119 @@ for (const answered of [false, true])
     assert.equal(actions(issue).length, 1);
     assert.equal(leadOf(runComment(issue)), "### 🔄 Reviewing");
   });
+
+test("steady stopped continuations reuse pass observations before reconciling holds", async (t) => {
+  const repository = "acme/widgets";
+  const issues = [4, 5, 6].map((number) => {
+    const body =
+      '### 👤 Stopped\n\n<!-- scriptorium:run {"phases":{"implement":{"state":"stopped","waits":"state:owner"}},"phase":"implement","resume":{"pullRequests":[]}} -->';
+    const at = "2026-10-04T00:00:00Z";
+    return {
+      number,
+      labels: ["state:owner"],
+      comments: [body],
+      discussion: [
+        {
+          id: number * 10000 + 1,
+          nodeId: `IC_${number}`,
+          author: { login: "factory[bot]", bot: true },
+          body,
+          createdAt: at,
+          updatedAt: at,
+          url: `https://platform.test/comment/${number}`,
+        },
+      ],
+    };
+  });
+  const requests: string[] = [];
+  const base = `/repos/${repository}`;
+  const run = host(t, {
+    repositories: { [repository]: issues },
+    remotes: { [repository]: remote(t, kindsFiles) },
+    configuration: { actionRequestJournalConsumed: true },
+    wrapConnection(connection, options) {
+      const { issueTracker } = connect(
+        `https://github.com/${repository}`,
+        options,
+      );
+      return {
+        ...connection,
+        issueTracker: {
+          ...connection.issueTracker,
+          async comments(number) {
+            await issueTracker.comments(number);
+            return connection.issueTracker.comments(number);
+          },
+          issue: issueTracker.issue,
+        },
+      };
+    },
+  });
+  t.mock.method(globalThis, "fetch", async (input: URL, init: RequestInit) => {
+    if (input.pathname !== "/graphql") {
+      requests.push(input.pathname);
+      return Response.json([]);
+    }
+    const { query, variables } = JSON.parse(String(init.body));
+    assert.match(query, /^query PosternIssue\(/);
+    const { number } = variables;
+    requests.push(`PosternIssue ${number}`);
+    const issue = run.github.find(repository, number);
+    const page = (nodes: object[]) => ({
+      nodes,
+      pageInfo: { hasNextPage: false, endCursor: null },
+    });
+    const node = {
+      number,
+      fullDatabaseId: String(number),
+      id: `I_${number}`,
+      url: `https://github.com/${repository}/issues/${number}`,
+      state: issue.state,
+      title: `Issue ${number}`,
+      body: "",
+      createdAt: issue.createdAt,
+      lastEditedAt: null,
+      author: { __typename: "User", login: "owner" },
+      labels: page(issue.labels.map((name) => ({ name }))),
+      parent: null,
+      subIssues: page([]),
+      blockedBy: page(
+        issue.blockedBy.map((blocker) => ({
+          ...blocker,
+          repository: { nameWithOwner: repository },
+        })),
+      ),
+      timelineItems: { nodes: [] },
+    };
+    return Response.json({ data: { repository: { issue: node } } });
+  });
+
+  for (let pass = 0; pass < 2; pass++) {
+    await run.tick();
+    assert.deepEqual(
+      requests.splice(0),
+      issues.map(({ number }) => `${base}/issues/${number}/comments`),
+    );
+    for (const { number, comments } of issues) {
+      assert.equal(
+        runComment(run.github.find(repository, number)),
+        comments[0],
+      );
+    }
+    assert.equal(run.launched.length, 0);
+    assert.ok(
+      !run.github.calls.some(([, operation]) => operation === "removeLabel"),
+    );
+  }
+
+  const answered = run.github.find(repository, 4);
+  answered.labels = ["state:ready"];
+  answered.blockedBy = [{ number: 70, state: "OPEN" }];
+  await run.tick();
+  assert.equal(leadOf(runComment(answered)), "### ⏸️ Paused: blocked by #70");
+  assert.ok(requests.includes("PosternIssue 4"));
+  assert.equal(run.launched.length, 0);
+});
 
 test("answering a stop during release keeps its continuation without announcing the wait", async (t) => {
   const bare = remote(t, kindsFiles);

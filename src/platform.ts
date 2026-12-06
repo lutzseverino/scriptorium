@@ -26,6 +26,7 @@ import {
   type CommentPublication,
   passContinuation,
   isRunComment,
+  type CommentObservation,
 } from "./run-comment.ts";
 import {
   publishContract,
@@ -122,11 +123,18 @@ export function repositoryPlatform(
   const { labels } = configuration;
   const { issueTracker, pullRequests, access } = connection;
   const path = connection.repository.path;
-  const evidenceIds = contractEvidence(
+  // The host constructs one platform per repository pass. Publication uses
+  // its own fresh mode comparisons.
+  let mode: ReturnType<typeof readContractMode> | undefined;
+  const passMode = () => (mode ??= readContractMode(connection));
+  const readEvidence = contractEvidence(
     connection,
     configuration.contractResult,
     isRunComment,
   );
+  const evidenceIds = (number: number, comments: Comment[], fresh?: true) =>
+    readEvidence(number, comments, fresh ? undefined : passMode);
+  const continuationObservations = new Map<number, CommentObservation>();
   const comments = issueComments(
     issueTracker,
     configuration,
@@ -248,7 +256,7 @@ export function repositoryPlatform(
         connection.repository.platform === "github"
           ? await latestCommentDeletion(connection, number)
           : undefined;
-      const mode = await readContractMode(connection);
+      const mode = await passMode();
       const snapshot =
         mode.mode === "body"
           ? await bodyContractFacts(
@@ -307,6 +315,7 @@ export function repositoryPlatform(
     comments?: Comment[],
     worked = false,
   ): Promise<{ continuation?: InputResume; grantVerdict?: true }> {
+    continuationObservations.delete(number);
     if (!comments && (worked || isStopped(labels, configuration.labels)))
       try {
         comments = await issueTracker.comments(number);
@@ -315,11 +324,9 @@ export function repositoryPlatform(
       }
     if (!comments) return {};
     try {
-      const continuation = passContinuation(
-        comments,
-        configuration,
-        await evidenceIds(number, comments),
-      );
+      const evidence = await evidenceIds(number, comments);
+      continuationObservations.set(number, { comments, evidence });
+      const continuation = passContinuation(comments, configuration, evidence);
       return continuation
         ? {
             continuation,
@@ -403,10 +410,16 @@ export function repositoryPlatform(
   // Adds the new state label before removing the old ones, so a write that
   // fails part way never leaves a claimed issue without a state label for a
   // pass to pick it up again.
-  async function transition(issue: number, step: Transition) {
+  async function transition(
+    issue: number,
+    step: Transition,
+    currentLabels?: string[],
+  ) {
     const { add, remove: old } = labelTransition(labels, step);
     if (add !== null) await issueTracker.addLabels(issue, [add]);
-    for (const label of old) await remove(issue, label);
+    for (const label of old)
+      if (step !== "release" || currentLabels?.includes(label) !== false)
+        await remove(issue, label);
   }
 
   async function candidates(
@@ -618,7 +631,13 @@ export function repositoryPlatform(
 
     // The labels only the factory writes. An existing label is left as it is.
     async createStateLabels(): Promise<void> {
-      for (const { role, name, color } of provisioned(labels))
+      const stateLabels = provisioned(labels);
+      if (!stateLabels.length) return;
+      const existing = new Set(
+        (await issueTracker.labels()).map(({ name }) => name.toLowerCase()),
+      );
+      for (const { role, name, color } of stateLabels) {
+        if (existing.has(name.toLowerCase())) continue;
         try {
           await issueTracker.createLabel({
             name,
@@ -626,9 +645,15 @@ export function repositoryPlatform(
             description: `Factory state: ${role}`,
           });
         } catch (error) {
-          if (!(error instanceof PlatformError && error.reason === "rejected"))
+          if (
+            !(error instanceof PlatformError && error.reason === "rejected") ||
+            !(await issueTracker.labels()).some(
+              (label) => label.name.toLowerCase() === name.toLowerCase(),
+            )
+          )
             throw error;
         }
+      }
     },
 
     // Postern has no PR listing/draft/label port. Read the inventory through
@@ -1047,7 +1072,24 @@ export function repositoryPlatform(
       await transition(issue, "closed");
     },
 
-    reconcileHolds: comments.reconcileHolds,
+    async reconcileHolds(
+      issue: number,
+      holds: Parameters<typeof comments.reconcileHolds>[1],
+      projectStop?: Parameters<typeof comments.reconcileHolds>[2],
+      useObservation = true,
+    ) {
+      try {
+        await comments.reconcileHolds(
+          issue,
+          holds,
+          projectStop,
+          useObservation ? continuationObservations.get(issue) : undefined,
+          useObservation ? undefined : true,
+        );
+      } finally {
+        continuationObservations.delete(issue);
+      }
+    },
 
     // The run, action and parent-close comments' one writer.
     comments,

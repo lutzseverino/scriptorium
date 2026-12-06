@@ -16,6 +16,62 @@ const resources = new Set([
   "source_import",
 ]);
 
+// Only fixed method and route names reach diagnostics. URL segments and
+// query parameters can contain branch names, labels or credentials.
+const repositoryEndpoints: [RegExp, string][] = [
+  [/^$/, ""],
+  [
+    /^\/git\/ref\/heads\/repo-canon\/issue-contracts$/,
+    "/git/ref/heads/repo-canon/issue-contracts",
+  ],
+  [/^\/git\/ref\/heads\/.+$/, "/git/ref/heads/:branch"],
+  [/^\/git\/ref\/tags\/.+$/, "/git/ref/tags/:tag"],
+  [/^\/git\/tags\/[^/]+$/, "/git/tags/:sha"],
+  [
+    /^\/contents\/\.github\/issue-contracts\.json$/,
+    "/contents/.github/issue-contracts.json",
+  ],
+  [/^\/contents\/cutoff\.json$/, "/contents/cutoff.json"],
+  [/^\/contents\/.+$/, "/contents/:path"],
+  [/^\/commits$/, "/commits"],
+  [/^\/commits\/[^/]+\/check-runs$/, "/commits/:ref/check-runs"],
+  [/^\/commits\/[^/]+\/status$/, "/commits/:ref/status"],
+  [/^\/labels$/, "/labels"],
+  [/^\/labels\/[^/]+$/, "/labels/:label"],
+  [/^\/issues$/, "/issues"],
+  [/^\/issues\/\d+$/, "/issues/:number"],
+  [/^\/issues\/\d+\/comments$/, "/issues/:number/comments"],
+  [/^\/issues\/comments\/\d+$/, "/issues/comments/:id"],
+  [/^\/issues\/\d+\/events$/, "/issues/:number/events"],
+  [/^\/issues\/\d+\/labels$/, "/issues/:number/labels"],
+  [/^\/issues\/\d+\/labels\/[^/]+$/, "/issues/:number/labels/:label"],
+  [/^\/pulls$/, "/pulls"],
+  [/^\/pulls\/\d+$/, "/pulls/:number"],
+  [/^\/pulls\/\d+\/reviews$/, "/pulls/:number/reviews"],
+  [/^\/pulls\/\d+\/merge$/, "/pulls/:number/merge"],
+  [/^\/collaborators\/[^/]+\/permission$/, "/collaborators/:login/permission"],
+  [/^\/dispatches$/, "/dispatches"],
+  [/^\/releases$/, "/releases"],
+  [/^\/releases\/tags\/.+$/, "/releases/tags/:tag"],
+];
+const methods = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]);
+
+function safeEndpoint(method: string, pathname: string): string {
+  if (!methods.has(method)) return unavailable;
+  if (
+    pathname === "/graphql" ||
+    pathname === "/rate_limit" ||
+    pathname === "/user"
+  )
+    return `${method} ${pathname}`;
+  const repositoryPath = /^\/repos\/[^/]+\/[^/]+(.*)$/.exec(pathname);
+  if (!repositoryPath) return unavailable;
+  const route = repositoryEndpoints.find(([pattern]) =>
+    pattern.test(repositoryPath[1]),
+  );
+  return `${method} /repos/:owner/:repo${route?.[1] ?? "/:path"}`;
+}
+
 function nonnegativeInteger(value: string | null): number | undefined {
   if (value === null || !/^\d+$/.test(value)) return;
   const number = Number(value);
@@ -167,6 +223,7 @@ export function createGitHubQuotaObservation(report: (line: string) => void) {
       const method =
         init?.method ?? (input instanceof Request ? input.method : "GET");
       const request = `${method} ${url.pathname}`;
+      const endpoint = safeEndpoint(method, url.pathname);
       const operation = operations.getStore();
       const responses =
         operation?.repository === repository ? operation.responses : undefined;
@@ -192,6 +249,7 @@ export function createGitHubQuotaObservation(report: (line: string) => void) {
           event: "exchange",
           pass: scope?.id ?? unavailable,
           repository,
+          endpoint,
           status,
           ...quota,
           graphqlCost: cost ?? unavailable,

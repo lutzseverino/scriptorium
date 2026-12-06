@@ -40,8 +40,12 @@ type Answer = { status: number; data?: unknown };
 function github(
   answer: (request: string, body: any) => Answer | undefined,
   token = "ghs_widgets",
+  repository = "acme/widgets",
 ) {
+  const base = `/repos/${repository}`;
   const requests: string[] = [];
+  const modeRequests: string[] = [];
+  const modeAnswers = new Map<string, Answer>();
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -52,38 +56,35 @@ function github(
     // Existing platform fixtures use a verified pre-cutoff repository. Body
     // protocol transport is exercised by the dedicated publication fixture.
     const modeRead =
-      request === "GET /repos/acme/widgets"
+      request === `GET ${base}`
         ? { default_branch: "main" }
-        : request === "GET /repos/acme/widgets/git/ref/heads/main"
+        : request === `GET ${base}/git/ref/heads/main`
           ? { object: { sha: "a".repeat(40) } }
           : undefined;
-    if (modeRead)
-      return new Response(JSON.stringify(modeRead), { status: 200 });
-    if (
-      request ===
-      "GET /repos/acme/widgets/contents/.github/issue-contracts.json"
-    )
-      return new Response(JSON.stringify({ message: "Not found" }), {
-        status: 404,
-      });
-    requests.push(request);
+    const modeAnswer =
+      modeAnswers.get(request) ??
+      (modeRead && { status: 200, data: modeRead }) ??
+      (request === `GET ${base}/contents/.github/issue-contracts.json`
+        ? { status: 404, data: { message: "Not found" } }
+        : undefined);
+    (modeAnswer ? modeRequests : requests).push(request);
     assert.equal(
       new Headers(init?.headers).get("authorization"),
       `Bearer ${token}`,
     );
-    const answered = answer(request, body);
+    const answered = modeAnswer ?? answer(request, body);
     assert.ok(answered, `GitHub has an answer for ${request}`);
     return new Response(
       answered.data === undefined ? null : JSON.stringify(answered.data),
       { status: answered.status },
     );
   };
-  const connection = connect("https://github.com/acme/widgets.git", {
+  const connection = connect(`https://github.com/${repository}.git`, {
     credential: () => token,
     relationshipSections,
     fetch,
   });
-  return { requests, connection };
+  return { requests, connection, modeRequests, modeAnswers };
 }
 
 const page = (nodes: unknown[]) => ({
@@ -131,6 +132,121 @@ function labeled(id: number, actor: unknown, at: string, label = labels.ready) {
 }
 
 const user = (login: string) => ({ login, type: "User" });
+
+test("contract result and evidence share one mode read per repository pass", async () => {
+  const answer = (request: string): Answer | undefined => {
+    if (request === "PosternIssues") {
+      return {
+        status: 200,
+        data: { data: { repository: { issues: page([issueNode(4)]) } } },
+      };
+    }
+    if (request.endsWith("/events"))
+      return {
+        status: 200,
+        data: [labeled(1, user("owner"), "2026-10-09T12:00:00Z")],
+      };
+    if (request.endsWith("/comments")) return { status: 200, data: [] };
+    if (request === "FactoryCommentDeletions")
+      return {
+        status: 200,
+        data: { data: { repository: { issue: { timelineItems: page([]) } } } },
+      };
+    if (request.endsWith("/collaborators/owner/permission"))
+      return { status: 200, data: { permission: "admin" } };
+    if (request === "PosternIssue")
+      return {
+        status: 200,
+        data: { data: { repository: { issue: issueNode(4) } } },
+      };
+    if (request === "ContractSourceEdits")
+      return {
+        status: 200,
+        data: {
+          data: {
+            nodes: [
+              {
+                id: "I_4",
+                lastEditedAt: null,
+                userContentEdits: { nodes: [] },
+              },
+            ],
+          },
+        },
+      };
+    if (request.endsWith("/git/ref/heads/repo-canon/issue-contracts"))
+      return { status: 200, data: { object: { sha: "c".repeat(40) } } };
+    if (request.endsWith("/commits")) return { status: 200, data: [] };
+  };
+  const api = github(answer);
+  const other = github(answer, "ghs_gadgets", "acme/gadgets");
+  const first = repositoryPlatform(api.connection, configuration);
+  const second = repositoryPlatform(other.connection, configuration);
+  const at = new Date("2026-10-09T12:01:00Z");
+  await Promise.all([
+    first.readIssues(at),
+    first.readIssues(at),
+    second.readIssues(at),
+  ]);
+  await first.readIssues(at);
+  assert.equal(api.modeRequests.length, 3);
+  assert.equal(other.modeRequests.length, 3);
+
+  const modeFile =
+    "GET /repos/acme/widgets/contents/.github/issue-contracts.json";
+  const file = (value: object): Answer => {
+    const bytes = Buffer.from(JSON.stringify(value));
+    return {
+      status: 200,
+      data: {
+        type: "file",
+        encoding: "base64",
+        sha: "d".repeat(40),
+        size: bytes.length,
+        content: bytes.toString("base64"),
+      },
+    };
+  };
+  api.modeAnswers.set(modeFile, file({ mode: "body", cutoff: "b".repeat(40) }));
+  api.modeAnswers.set(
+    "GET /repos/acme/widgets/contents/cutoff.json",
+    file({
+      format: "repo-canon/issue-contract-cutoff/v1",
+      repository: "acme/widgets",
+      complete: true,
+      publicationFrozen: true,
+      release: "v0.24.0",
+      sha: "a".repeat(40),
+      epoch: "2026-10-08T00:00:00Z",
+      issues: [],
+    }),
+  );
+  const next = repositoryPlatform(api.connection, configuration);
+  await Promise.all([next.readIssues(at), next.readIssues(at)]);
+  assert.equal(api.modeRequests.length, 7);
+  assert.equal(
+    api.requests.filter((request) => request === "ContractSourceEdits").length,
+    2,
+  );
+  assert.equal(
+    api.requests.filter((request) =>
+      request.endsWith("/git/ref/heads/repo-canon/issue-contracts"),
+    ).length,
+    2,
+  );
+
+  api.modeAnswers.set(modeFile, {
+    status: 403,
+    data: { message: "Access forbidden" },
+  });
+  const refused = repositoryPlatform(api.connection, configuration);
+  const [unreadable] = await refused.readIssues(at);
+  assert.match(
+    unreadable.contractHold?.reason ?? "",
+    /could not be read this pass/,
+  );
+  assert.equal(api.modeRequests.length, 10);
+});
 
 test("native cross-repository parent references retain the platform's open and closed state without reading the parent", async () => {
   const { connection, requests } = github((request) => {
@@ -1654,31 +1770,47 @@ test("link history distinguishes unsupported, empty, unknown-time and failed rea
 });
 
 test("existing state labels are left as they are, and another refusal fails the pass", async () => {
-  const existing = github(() => ({
-    status: 422,
-    data: {
-      message: "Validation Failed",
-      errors: [{ code: "already_exists" }],
-    },
-  }));
-  await repositoryPlatform(
-    existing.connection,
-    configuration,
-  ).createStateLabels();
-  assert.deepEqual(existing.requests, [
-    "POST /repos/acme/widgets/labels",
-    "POST /repos/acme/widgets/labels",
-    "POST /repos/acme/widgets/labels",
+  const known = new Set([labels.running, labels.paused, labels.failed]);
+  const label = (name: string) => ({ name, color: "000000", description: "" });
+  let forbidden = false;
+  const api = github((request, body) => {
+    if (request.startsWith("GET"))
+      return { status: 200, data: [...known].map(label) };
+    if (forbidden)
+      return {
+        status: 403,
+        data: { message: "Resource not accessible by integration" },
+      };
+    if (known.has(body.name))
+      return { status: 422, data: { errors: [{ code: "already_exists" }] } };
+    known.add(body.name);
+    return { status: 201, data: body };
+  });
+  const provision = (settings = configuration) =>
+    repositoryPlatform(api.connection, settings).createStateLabels();
+  await provision();
+  assert.deepEqual(api.requests.splice(0), [
+    "GET /repos/acme/widgets/labels",
     "POST /repos/acme/widgets/labels",
   ]);
-  const forbidden = github(() => ({
-    status: 403,
-    data: { message: "Resource not accessible by integration" },
-  }));
-  await assert.rejects(
-    repositoryPlatform(forbidden.connection, configuration).createStateLabels(),
-    { name: "PlatformError", reason: "forbidden" },
-  );
+  await provision();
+  assert.deepEqual(api.requests.splice(0), ["GET /repos/acme/widgets/labels"]);
+
+  known.delete(labels.paused);
+  forbidden = true;
+  await assert.rejects(provision(), {
+    name: "PlatformError",
+    reason: "forbidden",
+  });
+  assert.ok(!known.has(labels.paused));
+  forbidden = false;
+  await provision();
+  assert.ok(known.has(labels.paused));
+  await provision({
+    ...configuration,
+    labels: { ...labels, running: "worker:running" },
+  });
+  assert.ok(known.has("worker:running"));
 });
 
 test("removing a label the issue lacks succeeds, and a new state label is added before old ones are removed", async () => {
@@ -1693,6 +1825,22 @@ test("removing a label the issue lacks succeeds, and a new state label is added 
   assert.deepEqual(requests, [
     "POST /repos/acme/widgets/issues/4/labels",
     "DELETE /repos/acme/widgets/issues/4/labels/factory%3Arunning",
+    "DELETE /repos/acme/widgets/issues/4/labels/factory%3Apaused",
+  ]);
+});
+
+test("releasing an observed issue removes only the claim labels still present", async () => {
+  const { connection, requests } = github(() => ({ status: 204 }));
+  await repositoryPlatform(connection, configuration).transition(4, "release", [
+    labels.paused,
+  ]);
+  for (let pass = 0; pass < 2; pass++)
+    await repositoryPlatform(connection, configuration).transition(
+      4,
+      "release",
+      [labels.needsInput],
+    );
+  assert.deepEqual(requests, [
     "DELETE /repos/acme/widgets/issues/4/labels/factory%3Apaused",
   ]);
 });
