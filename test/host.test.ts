@@ -11393,34 +11393,66 @@ test("steady stopped continuations reuse pass observations before reconciling ho
     };
   });
   const requests: string[] = [];
-  t.mock.method(globalThis, "fetch", async (input: URL) => {
-    requests.push(input.pathname);
-    return Response.json([]);
-  });
   const base = `/repos/${repository}`;
   const run = host(t, {
     repositories: { [repository]: issues },
     remotes: { [repository]: remote(t, kindsFiles) },
     configuration: { actionRequestJournalConsumed: true },
     wrapConnection(connection, options) {
-      const { access } = connect(`https://github.com/${repository}`, options);
+      const { issueTracker } = connect(
+        `https://github.com/${repository}`,
+        options,
+      );
       return {
         ...connection,
         issueTracker: {
           ...connection.issueTracker,
           async comments(number) {
-            await access.requestPages({
-              path: `${base}/issues/${number}/comments`,
-            });
+            await issueTracker.comments(number);
             return connection.issueTracker.comments(number);
           },
-          async issue(number) {
-            await access.request({ path: `${base}/issues/${number}` });
-            return connection.issueTracker.issue(number);
-          },
+          issue: issueTracker.issue,
         },
       };
     },
+  });
+  t.mock.method(globalThis, "fetch", async (input: URL, init: RequestInit) => {
+    if (input.pathname !== "/graphql") {
+      requests.push(input.pathname);
+      return Response.json([]);
+    }
+    const { query, variables } = JSON.parse(String(init.body));
+    assert.match(query, /^query PosternIssue\(/);
+    const { number } = variables;
+    requests.push(`PosternIssue ${number}`);
+    const issue = run.github.find(repository, number);
+    const page = (nodes: object[]) => ({
+      nodes,
+      pageInfo: { hasNextPage: false, endCursor: null },
+    });
+    const node = {
+      number,
+      fullDatabaseId: String(number),
+      id: `I_${number}`,
+      url: `https://github.com/${repository}/issues/${number}`,
+      state: issue.state,
+      title: `Issue ${number}`,
+      body: "",
+      createdAt: issue.createdAt,
+      lastEditedAt: null,
+      author: { __typename: "User", login: "owner" },
+      labels: page(issue.labels.map((name) => ({ name }))),
+      parent: null,
+      subIssues: page([]),
+      blockedBy: page(
+        issue.blockedBy.map((blocker) => ({
+          ...blocker,
+          repository: { nameWithOwner: repository },
+        })),
+      ),
+      timelineItems: { nodes: [] },
+    };
+    return Response.json({ data: { repository: { issue: node } } });
   });
 
   for (let pass = 0; pass < 2; pass++) {
@@ -11446,7 +11478,7 @@ test("steady stopped continuations reuse pass observations before reconciling ho
   answered.blockedBy = [{ number: 70, state: "OPEN" }];
   await run.tick();
   assert.equal(leadOf(runComment(answered)), "### ⏸️ Paused: blocked by #70");
-  assert.ok(requests.includes(`${base}/issues/4`));
+  assert.ok(requests.includes("PosternIssue 4"));
   assert.equal(run.launched.length, 0);
 });
 

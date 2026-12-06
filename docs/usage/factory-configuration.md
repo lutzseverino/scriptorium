@@ -346,8 +346,9 @@ writes it, what it excludes and how the factory's transitions change it.
 | `hold`, `releaseHold`                           | 2, 3     | The repository                               | The repository's holds, as below.                                                  |
 | `priorityHigh`, `priorityNormal`, `priorityLow` | 3        | People, or a run's result                    | Priority first: high, normal (also no label), low; then finishing before starting. |
 
-The factory creates or updates only the labels it writes, with the colours
-above, on every pass. Priority uses the configured label names; an omitted
+On each pass, the factory checks the repository's label inventory and creates
+missing factory state labels with the colours above. It preserves existing
+label colours and descriptions. Priority uses the configured label names; an omitted
 priority role names no label. Pickup orders work by priority first, then work
 that finishes an open PR the factory owns before work that starts, as the
 [host's queue](host.md) describes. Within one priority and group, pickup keeps
@@ -454,10 +455,10 @@ compatibility window. For example, `"prompt": "{skillPrefix}ship #{issue}"` beco
 Label names and the model label prefix must be non-empty strings without
 leading or trailing whitespace. All configured label names, including the
 optional skip, release-hold and hold labels, must be distinct, ignoring case, so a state label can
-never write readiness or the skip label. The factory creates
-or updates the four state labels (running, failed, needs input and paused) with
-its state descriptions and colors on every pass, leaving the ready, skip, release-hold
-and hold labels to the repository.
+never write readiness or the skip label. On each pass, the factory creates any
+missing running, failed, needs-input or paused labels using its state
+descriptions and colours. The repository manages the ready, skip, release-hold
+and hold labels.
 
 When `labels.skip` is configured, an issue carrying that label stays outside
 factory triage, fresh pickup, retry, resume and merge or review continuations.
