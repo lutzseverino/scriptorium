@@ -1016,7 +1016,9 @@ export function createHost(
             await platform.readSkippedPullRequests();
         } catch (error) {
           repository.skippedPullRequests = null;
-          report(`${name} skipped pull request read failed: ${error}`);
+          report(
+            `${name} skipped pull request read failed: ${platformFailureDetail(error)}`,
+          );
         }
       }
       for (const run of runs.filter(

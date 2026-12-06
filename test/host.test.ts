@@ -9887,6 +9887,17 @@ for (const read of [
     query: "FactoryHoldIssues",
   },
   { diagnostic: "its platform reads failed", files: factoryFiles, query: null },
+  {
+    diagnostic: "skipped pull request read failed",
+    files: {
+      ...factoryFiles,
+      ".scriptorium/config.json": JSON.stringify({
+        ...conventions,
+        labels: { ...conventions.labels, skip: "manual-delivery" },
+      }),
+    },
+    query: "FactorySkippedPullRequests",
+  },
 ]) {
   for (const { reason, remaining, detail } of [
     {
