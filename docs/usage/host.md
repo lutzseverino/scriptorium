@@ -250,8 +250,10 @@ does not authorize publication or a live host edit.
    Review issues and PRs carrying the configured
    [skip label](factory-configuration.md#label-roles), including closed, unmerged
    PRs on branches that may be reused. A skipped issue can release a paused
-   or interrupted claim, and skipped PRs can hold writer and review launches
-   that target the PR or reuse its branch. An already running writer continues.
+   or interrupted claim. A skipped PR on the factory branch or the retained
+   checkout branch can hold triage, writer and review launches. A skipped PR
+   can also hold a writer or reviewer that targets it. An already running
+   writer continues.
 5. Check consumers of the [GitHub quota diagnostics](#github-quota-accounting).
    The existing quota-hold line now appends `resource`, `reset` and
    `requestId`. Transport failure diagnostics report a reason and the HTTP
