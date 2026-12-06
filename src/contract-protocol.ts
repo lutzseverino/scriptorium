@@ -149,7 +149,12 @@ export async function contractFile<T>(
     const bytes = Buffer.from(data.content, "base64");
     if (bytes.length !== data.size)
       return hold(`Truncated contract storage ${path}`);
-    return { value: JSON.parse(bytes.toString("utf8")) as T, sha: data.sha };
+    try {
+      return { value: JSON.parse(bytes.toString("utf8")) as T, sha: data.sha };
+    } catch {
+      // The parser can quote file contents in diagnostics.
+      throw new SyntaxError("Invalid JSON in contract storage");
+    }
   } catch (error) {
     if (error instanceof PlatformError && error.reason === "notFound")
       return null;

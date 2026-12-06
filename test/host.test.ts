@@ -20,6 +20,7 @@ import { test, type TestContext } from "node:test";
 import type { RunOptions, RunResult } from "@ai-hero/sandcastle";
 import type { DockerOptions } from "@ai-hero/sandcastle/sandboxes/docker";
 import {
+  connect,
   PlatformError,
   type Account,
   type Comment,
@@ -1263,6 +1264,7 @@ function host(
   }: {
     wrapConnection?: (
       connection: ConnectionWithLinkAdditions,
+      options: ConnectOptions,
     ) => ConnectionWithLinkAdditions;
     repositories: Record<string, IssueSpec[]>;
     remotes: Record<string, string>;
@@ -1380,7 +1382,7 @@ function host(
           "No platform adapter serves the remote on host git.example.test.",
         );
       const connection = github.connect(name, options);
-      return wrapConnection ? wrapConnection(connection) : connection;
+      return wrapConnection ? wrapConnection(connection, options) : connection;
     },
     git: async (_token, cwd, args) => {
       gitCalls.push({ cwd, args });
@@ -3505,7 +3507,7 @@ test("a failed write stops only its repository's decisions for the pass", async 
   ]);
   assert.ok(
     run.reports.includes(
-      "acme/widgets#4 claim failed, so acme/widgets waits for the next pass: PlatformError: the platform refused the edit",
+      "acme/widgets#4 claim failed, so acme/widgets waits for the next pass: forbidden",
     ),
     run.reports.join("\n"),
   );
@@ -5533,6 +5535,119 @@ test("a cross-repository parent holds pickup with a comment and status reason un
   assert.match(
     child.comments.join("\n"),
     /Resolved: this reason no longer holds the issue/,
+  );
+});
+
+test("host passes use the Postern fetch hook across token refresh and interruption", async (t) => {
+  const repository = "acme/widgets";
+  const firstToken = "synthetic-first-host-token";
+  const nextToken = "synthetic-refreshed-host-token";
+  const credentials: (string | null)[] = [];
+  const inFlight = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let interrupt = false;
+  let observeNext = true;
+  const run = host(t, {
+    repositories: { [repository]: [] },
+    remotes: { [repository]: remote(t, factoryFiles) },
+    tokens: { [repository]: firstToken },
+    wrapConnection(connection, options) {
+      const real = connect(`https://github.com/${repository}`, options);
+      return {
+        ...connection,
+        issueTracker: {
+          ...connection.issueTracker,
+          async issues(...args) {
+            if (observeNext) {
+              observeNext = false;
+              await real.access.requestPages({
+                path: `/repos/${repository}/issues`,
+              });
+            }
+            return connection.issueTracker.issues(...args);
+          },
+        },
+      };
+    },
+  });
+  t.mock.method(globalThis, "fetch", async (input: URL, init: RequestInit) => {
+    assert.equal(input.pathname, `/repos/${repository}/issues`);
+    credentials.push(new Headers(init.headers).get("authorization"));
+    if (interrupt) {
+      inFlight.resolve();
+      await resume.promise;
+    }
+    return Response.json([], {
+      headers: input.searchParams.has("page")
+        ? {}
+        : {
+            link: `<https://api.github.com${input.pathname}?page=2>; rel="next"`,
+            "x-ratelimit-resource": "core",
+            "x-ratelimit-remaining": "42",
+          },
+    });
+  });
+  await run.tick();
+  run.tokens[repository] = nextToken;
+  run.clock.now = new Date(run.clock.now.getTime() + 61 * 60_000);
+  observeNext = true;
+  await run.tick();
+  assert.deepEqual(
+    credentials,
+    [firstToken, firstToken, nextToken, nextToken].map(
+      (token) => `Bearer ${token}`,
+    ),
+  );
+  function entries() {
+    return run.reports
+      .filter((line) => line.startsWith("GitHub quota {"))
+      .map((line) => JSON.parse(line.slice("GitHub quota ".length)));
+  }
+  const completed = entries().filter((entry) => entry.event === "pass-end");
+  assert.equal(completed.length, 2);
+  assert.notEqual(completed[0].pass, completed[1].pass);
+  for (const { pass, attempted, observed, outcome } of completed) {
+    assert.equal(outcome, "completed");
+    assert.equal(attempted, 2);
+    assert.equal(observed, 2);
+    const exchanges = entries().filter(
+      (entry) => entry.event === "exchange" && entry.pass === pass,
+    );
+    assert.equal(exchanges.length, 2);
+    assert.ok(
+      exchanges.every(
+        (entry) =>
+          entry.role === "host" &&
+          entry.installation === "unavailable" &&
+          entry.repository === repository,
+      ),
+    );
+  }
+  assert.doesNotMatch(
+    run.reports.join("\n"),
+    /synthetic-(first|refreshed)-host-token/,
+  );
+
+  interrupt = true;
+  observeNext = true;
+  const tick = run.tick();
+  await inFlight.promise;
+  try {
+    run.interrupt();
+    const ended = entries()
+      .filter((entry) => entry.event === "pass-end")
+      .at(-1);
+    assert.equal(ended.outcome, "interrupted");
+    assert.equal(ended.incomplete, true);
+    assert.equal(ended.attempted, 1);
+    assert.equal(ended.observed, 0);
+  } finally {
+    resume.resolve();
+    await tick;
+  }
+  assert.equal(
+    entries().filter((entry) => entry.event === "pass-end").length,
+    3,
   );
 });
 
@@ -7610,16 +7725,18 @@ test("a failed closed-issue label removal is rediscovered after restart without 
   const failure = "acme/widgets#4 factory:needs-input";
   run.github.failedRemovals.set(
     failure,
-    new PlatformError("unavailable", "temporary label write failure"),
+    new PlatformError("unavailable", "temporary label write failure", {
+      status: 503,
+    }),
   );
   await run.tick();
   assert.deepEqual(run.github.find("acme/widgets", 4).labels, [
     "factory:needs-input",
     "factory:failed",
   ]);
-  assert.ok(
-    run.reports.some((line) => line.includes("temporary label write failure")),
-  );
+  const log = run.reports.join("\n");
+  assert.match(log, /its platform reads failed: unavailable \(HTTP 503\)/);
+  assert.doesNotMatch(log, /temporary label write failure/);
   run.github.failedRemovals.delete(failure);
   const restarted = run.restart();
   await restarted.tick();
@@ -9612,6 +9729,195 @@ const kindsFiles = {
   ".scriptorium/config.json": JSON.stringify(kindsConventions),
 };
 
+for (const read of [
+  {
+    diagnostic: "release hold read failed",
+    files: releaseHoldFiles,
+    query: "FactoryReleaseHold",
+  },
+  {
+    diagnostic: "gate read failed",
+    files: kindsFiles,
+    query: "FactoryGatedPullRequests",
+  },
+  {
+    diagnostic: "factory hold read failed",
+    files: factoryHoldFiles,
+    query: "FactoryHoldIssues",
+  },
+  { diagnostic: "its platform reads failed", files: factoryFiles, query: null },
+]) {
+  for (const { reason, remaining, detail } of [
+    {
+      reason: "forbidden",
+      remaining: "42",
+      detail: "Resource not accessible by integration",
+    },
+    {
+      reason: "rateLimited",
+      remaining: "0",
+      detail: "API rate limit exceeded",
+    },
+  ] as const)
+    test(`a ${reason} platform failure omits response-body text from the host log (${read.diagnostic})`, async (t) => {
+      const repository = "acme/widgets";
+      const bodyMarker = "synthetic-platform-failure-body-token";
+      const message = `${detail}: ${bodyMarker}`;
+      const requests: string[] = [];
+      let failure: unknown;
+      async function capture<T>(request: () => Promise<T>): Promise<T> {
+        try {
+          return await request();
+        } catch (error) {
+          failure = error;
+          throw error;
+        }
+      }
+      const run = host(t, {
+        repositories: {
+          [repository]:
+            read.query === "FactoryHoldIssues" ? [{ number: 4 }] : [],
+        },
+        remotes: { [repository]: remote(t, read.files) },
+        wrapConnection(connection, options) {
+          const real = connect(`https://github.com/${repository}`, options);
+          return {
+            ...connection,
+            issueTracker: {
+              ...connection.issueTracker,
+              issues:
+                read.query === null
+                  ? () => capture(() => real.issueTracker.issues())
+                  : connection.issueTracker.issues,
+            },
+            access: {
+              ...connection.access,
+              async request(request) {
+                const query = (request.body as { query?: string } | undefined)
+                  ?.query;
+                if (request.path === "/rate_limit")
+                  return real.access.request(request);
+                if (
+                  read.query !== null &&
+                  query?.startsWith(`query ${read.query}(`)
+                )
+                  return capture(() => real.access.request(request));
+                return connection.access.request(request);
+              },
+            },
+          };
+        },
+      });
+      t.mock.method(globalThis, "fetch", async (url: URL) => {
+        requests.push(url.pathname);
+        if (url.pathname === "/rate_limit")
+          return Response.json({ resources: { core: { remaining: 42 } } });
+        assert.equal(url.pathname, "/graphql");
+        return Response.json(
+          { message },
+          {
+            status: 403,
+            headers: {
+              "x-ratelimit-resource": "graphql",
+              "x-ratelimit-remaining": remaining,
+              "x-ratelimit-reset": "1791547320",
+              "x-github-request-id": "failing-id",
+            },
+          },
+        );
+      });
+
+      await run.tick();
+      assert.ok(failure instanceof PlatformError);
+      assert.equal(failure.reason, reason);
+      assert.equal(failure.platformMessage, message);
+      assert.ok(failure.message.endsWith(message));
+      assert.equal(run.launched.length, 0);
+      if (reason === "rateLimited") {
+        assert.match(
+          run.reports.join("\n"),
+          /quota held until 2026-10-09T12:02:00\.000Z: GitHub rate limit resource=graphql .*requestId=failing-id/,
+        );
+        await run.tick();
+        assert.deepEqual(requests, ["/graphql", "/rate_limit"]);
+      } else {
+        assert.deepEqual(requests, ["/graphql"]);
+        assert.doesNotMatch(run.reports.join("\n"), /quota held until/);
+      }
+
+      const log = run.reports.join("\n");
+      assert.ok(
+        !log.includes(bodyMarker) && !log.includes(detail),
+        "the entire host log omits the response message",
+      );
+      // A quota hold supersedes the platform-read pause before it is reported.
+      if (read.query === null && reason === "rateLimited") {
+        assert.match(log, /is paused: GitHub rate limit; quota held until/);
+      } else {
+        assert.match(
+          log,
+          new RegExp(`${read.diagnostic}: ${reason} \\(HTTP 403\\)`),
+        );
+      }
+    });
+}
+
+test("an unreadable GitHub contract file pauses platform reads without exposing its contents", async (t) => {
+  const repository = "acme/widgets";
+  const path = `/repos/${repository}/contents/.github/issue-contracts.json`;
+  const run = host(t, {
+    repositories: { [repository]: [{ number: 4 }] },
+    remotes: { [repository]: remote(t, factoryFiles) },
+    wrapConnection(connection, options) {
+      const real = connect(`https://github.com/${repository}`, options);
+      return {
+        ...connection,
+        access: {
+          ...connection.access,
+          request: (request) =>
+            request.path.startsWith(`${path}?`)
+              ? real.access.request(request)
+              : connection.access.request(request),
+        },
+      };
+    },
+  });
+  let contents = "Draft";
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    assert.equal(url.pathname, path);
+    return Response.json({
+      type: "file",
+      encoding: "base64",
+      sha: "b".repeat(40),
+      content: Buffer.from(contents).toString("base64"),
+      size: Buffer.byteLength(contents),
+    });
+  });
+
+  await run.tick();
+  const reason =
+    "its platform reads failed: SyntaxError: Invalid JSON in contract storage";
+  const { state, cause, reason: savedReason } = run.status().repositories[0];
+  assert.deepEqual(
+    {
+      journal: run.reports.find((line) => line.includes("is paused:")),
+      pause: { state, cause, reason: savedReason },
+    },
+    {
+      journal: `${repository} is paused: ${reason}`,
+      pause: { state: "paused", cause: "host", reason },
+    },
+  );
+  assert.ok(!run.reports.join("\n").includes(contents));
+  assert.ok(!JSON.stringify(run.status()).includes(contents));
+  assert.equal(run.launched.length, 0);
+
+  contents = JSON.stringify({ mode: "prepared" });
+  await run.tick();
+  assert.equal(run.status().repositories[0].state, "running");
+  assert.equal(run.launched.length, 1);
+});
+
 for (const scenario of [
   "unchanged",
   "pushed",
@@ -11022,14 +11328,12 @@ test("a finding write that fails transiently holds the result comment until a la
       comment.includes("scriptorium:run-result"),
     ),
   );
-  assert.ok(
-    run.reports.some((line) =>
-      /acme\/widgets#4 findings are not all filed; a later pass retries them: .*The platform did not answer/.test(
-        line,
-      ),
-    ),
-    run.reports.join("\n"),
+  const log = run.reports.join("\n");
+  assert.match(
+    log,
+    /^acme\/widgets#4 findings are not all filed; a later pass retries them: unavailable$/m,
   );
+  assert.doesNotMatch(log, /The platform did not answer/);
   const { provenance, findingRecords } = recordOf(run.state, 4, 1);
   const savedBody = `Retry twice.\n\n<!-- scriptorium:filing-run {"run":"${provenance.id}"} -->\n<!-- repo-canon:run {"format":"repo-canon/run/v1","run":"${provenance.id}"} -->`;
   assert.deepEqual(findingRecords, [
@@ -12650,11 +12954,17 @@ for (const [boundary, error] of [
         run.reports.filter(
           (line) =>
             line.startsWith("acme/widgets#4 standalone result post failed") &&
-            line.includes("post unavailable"),
+            line.endsWith(
+              error instanceof PlatformError
+                ? ": unavailable"
+                : ": Error: post unavailable",
+            ),
         ).length,
         1,
         run.reports.join("\n"),
       );
+      if (error instanceof PlatformError)
+        assert.doesNotMatch(run.reports.join("\n"), /post unavailable/);
       const landed = standaloneResults();
       assert.equal(landed.length, boundary === "label write" ? 1 : 0);
       assert.ok(!failing.labels.includes("factory:needs-input"));
@@ -12737,9 +13047,9 @@ for (const reason of ["rateLimited", "unauthenticated", "forbidden"] as const)
       run.github.quotas["acme/widgets"] = { remaining: 5000 };
       run.clock.now = new Date(reset);
     } else {
-      assert.match(
+      assert.equal(
         healthOf(run).repositories[0].pass.failure,
-        /^its platform reads failed: .*result label refused/,
+        `its platform reads failed: ${reason}`,
       );
     }
 
@@ -12754,12 +13064,17 @@ for (const reason of ["rateLimited", "unauthenticated", "forbidden"] as const)
     assert.deepEqual(standaloneResults(), landed);
   });
 
-for (const [failure, error] of [
+for (const [failure, error, diagnostic] of [
   [
     "PlatformError unavailable",
     () => new PlatformError("unavailable", "report unavailable"),
+    "unavailable",
   ],
-  ["a plain Error", () => new Error("report unavailable")],
+  [
+    "a plain Error",
+    () => new Error("report unavailable"),
+    "Error: report unavailable",
+  ],
 ] as const)
   for (const recovery of ["pass", "restart"] as const)
     test(`a terminal report write failing with ${failure} stays with its run while siblings settle and work starts, recovering on a later ${recovery}`, async (t) => {
@@ -12844,8 +13159,8 @@ for (const [failure, error] of [
       assert.equal(
         run.reports.filter(
           (line) =>
-            line.startsWith("acme/widgets#4 ") &&
-            line.includes("report unavailable"),
+            line ===
+            `acme/widgets#4 Terminal report was not written; a later pass retries it: ${diagnostic}`,
         ).length,
         1,
         run.reports.join("\n"),
@@ -12903,9 +13218,9 @@ for (const reason of ["unauthenticated", "forbidden"] as const)
     failReport = true;
     await run.tick();
     assert.equal(run.status().repositories[0].state, "paused");
-    assert.match(
+    assert.equal(
       healthOf(run).repositories[0].pass.failure,
-      /^its platform reads failed: .*report refused/,
+      `its platform reads failed: ${reason}`,
     );
     assert.ok(recordOf(run.state, 4, 1).resultLink);
     assert.equal(recordOf(run.state, 4, 1).resultPosted, undefined);
@@ -14088,11 +14403,13 @@ for (const checkpoint of ["mode", "none", "stop", "unreadable"] as const)
       assert.equal(run.status().repositories[0].state, "running");
       assert.equal(healthOf(run).repositories[0].pass.failure, undefined);
       assert.ok(
-        run.reports.some((line) =>
-          /acme\/widgets#4 standalone result post failed.*Shared repository mode read unavailable/.test(
-            line,
-          ),
+        run.reports.includes(
+          "acme/widgets#4 standalone result post failed. A later pass will retry it: unavailable",
         ),
+      );
+      assert.doesNotMatch(
+        run.reports.join("\n"),
+        /Shared repository mode read unavailable/,
       );
     }
     unavailable = false;
@@ -15772,9 +16089,9 @@ test("a decision that fails during a pass fails only its repository's pass, with
   await run.tick();
   const [widgets, gadgets] = healthOf(run).repositories;
   assert.equal(widgets.pass.failingSince, "2026-10-09T12:00:00.000Z");
-  assert.match(
+  assert.equal(
     widgets.pass.failure,
-    /^acme\/widgets#4 claim failed, so acme\/widgets waits for the next pass: .*labels unavailable/,
+    "acme/widgets#4 claim failed, so acme/widgets waits for the next pass: unavailable",
   );
   assert.ok(run.reports.includes(widgets.pass.failure), run.reports.join("\n"));
   assert.deepEqual(gadgets.pass, passing);
@@ -16214,7 +16531,7 @@ test("only a repository naming this host as its runner gets deliveries, under th
     configuration: {
       runner: { repositories: ["acme/widgets"], tokenCommand: ["unused"] },
     },
-    wrapConnection: runnerReads,
+    wrapConnection: (connection) => runnerReads(connection),
   });
   await run.tick();
   await run.drain();
