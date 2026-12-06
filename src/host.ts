@@ -523,7 +523,7 @@ export function createHost(
       record(run);
     } catch (error) {
       report(
-        `${run.repository}#${run.issue} quota pause notice waits: ${error}`,
+        `${run.repository}#${run.issue} quota pause notice waits: ${platformFailureDetail(error)}`,
       );
     }
   }
@@ -780,20 +780,27 @@ export function createHost(
           validator: pass.configuration.contractResult.author,
         });
       } catch (error) {
-        report(`${name} runner delivery waits for a later pass: ${error}`);
+        report(
+          `${name} runner delivery waits for a later pass: ${platformFailureDetail(error)}`,
+        );
       }
     try {
       await platform.createStateLabels();
     } catch (error) {
       if (pass.paused === null)
-        pause(`its state labels could not be created: ${error}`, "host");
+        pause(
+          `its state labels could not be created: ${platformFailureDetail(error)}`,
+          "host",
+        );
     }
     if (pass.configuration.labels.releaseHold !== undefined) {
       try {
         pass.releaseHold = await platform.readReleaseHold();
       } catch (error) {
         pass.releaseHold = null;
-        report(`${name} relaunch waits: release hold read failed: ${error}`);
+        report(
+          `${name} relaunch waits: release hold read failed: ${platformFailureDetail(error)}`,
+        );
       }
     }
     if (pass.configuration.labels.hold !== undefined) {
@@ -801,12 +808,9 @@ export function createHost(
         pass.factoryHold = await platform.readHold();
       } catch (error) {
         pass.factoryHold = null;
-        // Postern's error message can include the response body.
-        const detail =
-          error instanceof PlatformError
-            ? `${error.reason}${error.status === undefined ? "" : ` (HTTP ${error.status})`}`
-            : "unavailable";
-        report(`${name} factory hold read failed: ${detail}`);
+        report(
+          `${name} factory hold read failed: ${platformFailureDetail(error, "unavailable")}`,
+        );
       }
     }
     // A review stopped at a gate resumes once no gate label remains.
@@ -818,7 +822,7 @@ export function createHost(
         pass.gated = await platform.readGated();
       } catch (error) {
         pass.gated = null;
-        report(`${name} gate read failed: ${error}`);
+        report(`${name} gate read failed: ${platformFailureDetail(error)}`);
       }
     }
     // Persist before settlement or launch decisions: a later clear read must
@@ -1046,7 +1050,7 @@ export function createHost(
             } catch (error) {
               record(run);
               report(
-                `${name}#${run.issue} findings are not all filed; a later pass retries them: ${error}`,
+                `${name}#${run.issue} findings are not all filed; a later pass retries them: ${platformFailureDetail(error)}`,
               );
               continue;
             }
@@ -1138,7 +1142,7 @@ export function createHost(
               } else {
                 if (repositoryWide(error)) throw error;
                 report(
-                  `${name}#${run.issue} standalone result post failed. A later pass will retry it: ${error}`,
+                  `${name}#${run.issue} standalone result post failed. A later pass will retry it: ${platformFailureDetail(error)}`,
                 );
                 continue;
               }
@@ -1150,7 +1154,7 @@ export function createHost(
             } catch (error) {
               if (repositoryWide(error)) throw error;
               report(
-                `${name}#${run.issue} publication wait report failed; a later pass retries it: ${error}`,
+                `${name}#${run.issue} publication wait report failed; a later pass retries it: ${platformFailureDetail(error)}`,
               );
             }
             continue;
@@ -1239,7 +1243,7 @@ export function createHost(
             const reason =
               error instanceof CommentPublicationHold
                 ? `Publication held: ${error.message}`
-                : `Terminal report was not written; a later pass retries it: ${error}`;
+                : `Terminal report was not written; a later pass retries it: ${platformFailureDetail(error)}`;
             report(`${name}#${run.issue} ${reason}`);
             if (error instanceof CommentPublicationHold)
               await tell(pass, issue, {
@@ -1283,7 +1287,10 @@ export function createHost(
         )
           removeRunClone({ repository: name, issue: number });
     } catch (error) {
-      pause(`its platform reads failed: ${error}`, "host");
+      pause(
+        `its platform reads failed: ${platformFailureDetail(error)}`,
+        "host",
+      );
     } finally {
       if (observedIssues && owner !== undefined)
         pass.ownerWaits = {
@@ -1363,7 +1370,7 @@ export function createHost(
         refused:
           error instanceof PlatformError && error.reason === "unsupported"
             ? `its remote is on no platform the factory serves: ${error.message}`
-            : `its platform connection failed: ${error}`,
+            : `its platform connection failed: ${platformFailureDetail(error)}`,
       };
     }
     const { platform } = connection.repository;
@@ -2116,7 +2123,7 @@ export function createHost(
       if (action || update.final || update.resume || update.result?.terminal)
         throw error;
       report(
-        `${pass.name}#${issue.number} run comment was not written; a later write retries it: ${error}`,
+        `${pass.name}#${issue.number} run comment was not written; a later write retries it: ${platformFailureDetail(error)}`,
       );
     }
   }
@@ -2570,7 +2577,7 @@ export function createHost(
           );
         } catch (error) {
           report(
-            `${pass.name}#${issue.number} hold comments failed; reconciliation retries next pass: ${error}`,
+            `${pass.name}#${issue.number} hold comments failed; reconciliation retries next pass: ${platformFailureDetail(error)}`,
           );
         }
       }
@@ -2592,7 +2599,7 @@ export function createHost(
       } catch (error) {
         const failure = repositoryReason(
           decision.repository,
-          `${decision.repository}#${decision.issue} ${decision.kind} failed, so ${decision.repository} waits for the next pass: ${error}`,
+          `${decision.repository}#${decision.issue} ${decision.kind} failed, so ${decision.repository} waits for the next pass: ${platformFailureDetail(error)}`,
         );
         stopped.set(decision.repository, failure);
         report(failure);
@@ -2749,6 +2756,14 @@ export function createHost(
   }
 
   return { tick, interrupt, drain, refreshTokens, report };
+}
+
+// Postern can include a response body in its error message. Format the
+// diagnostic at the host boundary, after quota and refusal handling see it.
+function platformFailureDetail(error: unknown, fallback?: string): string {
+  if (!(error instanceof PlatformError)) return fallback ?? String(error);
+  if (error.status === undefined) return error.reason;
+  return `${error.reason} (HTTP ${error.status})`;
 }
 
 // Whether a failure describes the repository's shared quota or credential
