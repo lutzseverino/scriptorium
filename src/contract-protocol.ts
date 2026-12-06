@@ -281,6 +281,55 @@ export async function sourceEdits(
   return edits;
 }
 
+// Postern's authenticated fallback for a GitHub fact its neutral comment
+// port does not expose. A deletion newer than the validator's result is a
+// change it has not evaluated.
+// https://docs.github.com/en/graphql/reference/issues#commentdeletedevent
+export async function latestCommentDeletion(
+  connection: Connection,
+  number: number,
+): Promise<string | null> {
+  const [owner, name] = connection.repository.path.split("/");
+  const response = await connection.access.request({
+    method: "POST",
+    path: "/graphql",
+    body: {
+      query: `query FactoryCommentDeletions($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          issue(number: $number) {
+            timelineItems(last: 1, itemTypes: [COMMENT_DELETED_EVENT]) {
+              nodes { ... on CommentDeletedEvent { createdAt } }
+            }
+          }
+        }
+      }`,
+      variables: { owner, name, number },
+    },
+  });
+  const result = response.data as {
+    errors?: unknown;
+    data?: {
+      repository?: {
+        issue?: { timelineItems?: { nodes?: { createdAt?: unknown }[] } };
+      };
+    };
+  } | null;
+  const nodes = result?.data?.repository?.issue?.timelineItems?.nodes;
+  if (
+    result?.errors ||
+    !Array.isArray(nodes) ||
+    nodes.length > 1 ||
+    (nodes.length === 1 &&
+      (typeof nodes[0]?.createdAt !== "string" ||
+        !Number.isFinite(Date.parse(nodes[0].createdAt))))
+  )
+    throw new PlatformError(
+      "invalidResponse",
+      "Comment deletion history could not be read",
+    );
+  return nodes.length === 0 ? null : (nodes[0].createdAt as string);
+}
+
 export async function commentDeletionIdentity(
   connection: Connection,
   number: number,
@@ -548,6 +597,62 @@ export function contractEvidenceIds(
   return ids;
 }
 
+// An edited comment can only be matched to its publication intent by its
+// authenticated creation body.
+export async function originalCommentBodies(
+  connection: Connection,
+  comments: Comment[],
+): Promise<Map<string, string>> {
+  const originals = new Map<string, string>();
+  for (let offset = 0; offset < comments.length; offset += 50) {
+    const batch = comments.slice(offset, offset + 50);
+    if (batch.some((comment) => !comment.nodeId))
+      return hold("Original report role has no platform identity");
+    const response = await request(connection, {
+      method: "POST",
+      path: "/graphql",
+      body: {
+        query: `query FactoryOriginalCommentRoles($ids:[ID!]!) { nodes(ids:$ids) { ... on IssueComment { id body lastEditedAt includesCreatedEdit userContentEdits(last:1) { nodes { diff deletedAt } } } } }`,
+        variables: { ids: batch.map((comment) => comment.nodeId) },
+      },
+    });
+    const nodes =
+      object(response) && !response.errors && object(response.data)
+        ? response.data.nodes
+        : null;
+    if (!Array.isArray(nodes) || nodes.length !== batch.length)
+      return hold("Original report role history is unavailable");
+    const seen = new Set<string>();
+    for (const node of nodes) {
+      if (!object(node) || !text(node.id) || seen.has(node.id))
+        return hold("Original report role history is incomplete");
+      const comment = batch.find((entry) => entry.nodeId === node.id);
+      if (!comment || !time(node.lastEditedAt))
+        return hold("Original report role history has conflicting identities");
+      seen.add(node.id);
+      const oldest =
+        object(node.userContentEdits) &&
+        Array.isArray(node.userContentEdits.nodes)
+          ? node.userContentEdits.nodes[0]
+          : null;
+      const original =
+        node.lastEditedAt === null
+          ? node.body
+          : node.includesCreatedEdit === true &&
+              object(oldest) &&
+              !oldest.deletedAt
+            ? oldest.diff
+            : null;
+      if (typeof original !== "string")
+        return hold(
+          "Original report role cannot be verified; recover complete authenticated creation history before adopting an edited comment",
+        );
+      originals.set(node.id, original);
+    }
+  }
+  return originals;
+}
+
 // Evidence keeps its immutable role after Canon invalidates its authorization
 // or a later publication replaces the current proof. Read all retained ledger
 // revisions, pinned to one tip, and cache that history only until the tip moves.
@@ -572,54 +677,12 @@ export function contractEvidence(
     const unknown = candidates.filter(
       (comment) => !comment.nodeId || !originalRoles.has(comment.nodeId),
     );
-    for (let offset = 0; offset < unknown.length; offset += 50) {
-      const batch = unknown.slice(offset, offset + 50);
-      if (batch.some((comment) => !comment.nodeId))
-        return hold("Original report role has no platform identity");
-      const response = await request(connection, {
-        method: "POST",
-        path: "/graphql",
-        body: {
-          query: `query FactoryOriginalCommentRoles($ids:[ID!]!) { nodes(ids:$ids) { ... on IssueComment { id body lastEditedAt includesCreatedEdit userContentEdits(last:1) { nodes { diff deletedAt } } } } }`,
-          variables: { ids: batch.map((comment) => comment.nodeId) },
-        },
-      });
-      const nodes =
-        object(response) && !response.errors && object(response.data)
-          ? response.data.nodes
-          : null;
-      if (!Array.isArray(nodes) || nodes.length !== batch.length)
-        return hold("Original report role history is unavailable");
-      const seen = new Set<string>();
-      for (const node of nodes) {
-        if (!object(node) || !text(node.id) || seen.has(node.id))
-          return hold("Original report role history is incomplete");
-        const comment = batch.find((entry) => entry.nodeId === node.id);
-        if (!comment || !time(node.lastEditedAt))
-          return hold(
-            "Original report role history has conflicting identities",
-          );
-        seen.add(node.id);
-        const oldest =
-          object(node.userContentEdits) &&
-          Array.isArray(node.userContentEdits.nodes)
-            ? node.userContentEdits.nodes[0]
-            : null;
-        const original =
-          node.lastEditedAt === null
-            ? node.body
-            : node.includesCreatedEdit === true &&
-                object(oldest) &&
-                !oldest.deletedAt
-              ? oldest.diff
-              : null;
-        if (typeof original !== "string")
-          return hold(
-            "Original report role cannot be verified; recover complete authenticated creation history before adopting an edited comment",
-          );
-        originalRoles.set(node.id, isReport({ ...comment, body: original }));
-      }
-    }
+    const originals = await originalCommentBodies(connection, unknown);
+    for (const comment of unknown)
+      originalRoles.set(
+        comment.nodeId!,
+        isReport({ ...comment, body: originals.get(comment.nodeId!)! }),
+      );
     for (const comment of candidates)
       if (!originalRoles.get(comment.nodeId!)) ids.add(String(comment.id));
     return ids;

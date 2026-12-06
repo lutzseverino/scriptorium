@@ -1471,18 +1471,97 @@ for (const savedEvidence of [false, true])
     );
     assert.deepEqual(s.fixture.comments, [legacy, fresh]);
     assert.equal(s.fixture.issue.labels.includes("state:ready"), false);
-
-    await s.connection.issueTracker.updateComment(
-      legacy.id,
-      legacy.body + "\nEdited",
-    );
-    await assert.rejects(
-      s.platform().postResult(4, requested, s.resume()),
-      /Legacy evidence was deleted or edited/,
-    );
-    assert.equal(s.fixture.comments.length, 2);
-    assert.equal(s.fixture.issue.labels.includes("state:ready"), false);
   });
+
+for (const savedEvidence of [false, true])
+  for (const restore of [false, true])
+    test(`restart stops edited prepared evidence with ${savedEvidence ? "saved" : "unconfirmed"} evidence and a ${restore ? "restored" : "changed"} body`, async () => {
+      const s = setup();
+      s.fixture.controls.mode = "prepared";
+      const requested = post();
+      const legacy = await s.connection.issueTracker.createComment(
+        4,
+        requested.comment,
+      );
+      s.resume().save({
+        mode: "prepared",
+        evidenceIntent: { body: legacy.body, after: 0, deletion: null },
+        ...(savedEvidence && {
+          evidence: {
+            id: legacy.id,
+            nodeId: legacy.nodeId!,
+            body: legacy.body,
+            edit: s.fixture.edits[legacy.nodeId!],
+            url: legacy.url,
+          },
+        }),
+      });
+      await s.connection.issueTracker.updateComment(
+        legacy.id,
+        legacy.body + "\nEdited",
+      );
+      if (restore)
+        await s.connection.issueTracker.updateComment(legacy.id, legacy.body);
+      await assert.rejects(
+        s.platform().postResult(4, requested, s.resume()),
+        ContractPublicationHold,
+      );
+
+      const fresh = await s.connection.issueTracker.createComment(
+        4,
+        `✅ **Fresh brief**\n\n${brief}\n\n**Seams:** No trigger`,
+      );
+      s.fixture.controls.selectedComment = fresh.id;
+      const comments = structuredClone(s.fixture.comments);
+      const edits = structuredClone(s.fixture.edits);
+      const checkpoint = structuredClone(s.checkpoint);
+      const writes = s.fixture.writes.length;
+      const { controls } = s.fixture;
+      for (const [description, override] of [
+        ["absent notice", { missingResult: true }],
+        ["untrusted author", { noticeAuthor: "other-bot" }],
+        ["no selected source", { result: { ...noSource } }],
+        ["old source", { selectedComment: legacy.id }],
+        ["invalid brief", { result: { status: "needs-attention" } }],
+        [
+          "wrong revision",
+          { result: { revision: `sha256:${"0".repeat(64)}` } },
+        ],
+        ["wrong contract kind", { result: { kind: "implementation ticket" } }],
+        [
+          "stale evaluation",
+          { result: { evaluatedAt: s.fixture.edits[legacy.nodeId!].editedAt } },
+        ],
+      ] as const) {
+        const previous = { ...controls };
+        Object.assign(controls, override);
+        await assert.rejects(
+          s.platform().postResult(4, requested, s.resume()),
+          ContractPublicationHold,
+          description,
+        );
+        Object.assign(controls, previous);
+      }
+      s.fixture.issue.bodyEditTime = "2026-10-08T03:00:00Z";
+      await assert.rejects(
+        s.platform().postResult(4, requested, s.resume()),
+        ContractPublicationHold,
+        "issue body changed after the evaluation",
+      );
+      s.fixture.issue.bodyEditTime = null;
+      s.fixture.controls.seams = restore;
+      for (let resume = 0; resume < 2; resume++)
+        await assert.rejects(
+          s.platform().postResult(4, requested, s.resume()),
+          ContractPublicationStop,
+        );
+      assert.deepEqual(s.fixture.comments, comments);
+      assert.deepEqual(s.fixture.edits, edits);
+      assert.deepEqual(s.checkpoint, checkpoint);
+      assert.deepEqual(s.fixture.writes.slice(writes), []);
+      assert.ok(s.fixture.issue.labels.includes("state:triage"));
+      assert.ok(!s.fixture.issue.labels.includes("state:ready"));
+    });
 
 test("prepared publication completes the handshake under v3 base-v1 results", async () => {
   const s = setup();

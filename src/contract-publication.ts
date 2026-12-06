@@ -24,6 +24,7 @@ import {
   ContractPublicationHold,
   hold,
   ledgerBranch,
+  originalCommentBodies,
   readAttestation,
   readContractMode,
   request,
@@ -150,6 +151,7 @@ export async function publishContract(
     });
   if (mode.mode === "prepared") {
     const tracker = connection.issueTracker;
+    const author = post.triage.author;
     const commentsBeforePublication = await tracker.comments(number);
     requirePreparedProtocol(commentsBeforePublication, configuration);
     const restoreTriage = async () => {
@@ -157,20 +159,39 @@ export async function publishContract(
       if (triage && !(await tracker.issue(number)).labels.includes(triage))
         await tracker.addLabels(number, [triage]);
     };
-    if (!state.evidence && state.rejectedCandidateAfter !== undefined) {
+    const rejectedAfter = state.evidence
+      ? undefined
+      : state.rejectedCandidateAfter;
+    if (rejectedAfter !== undefined || state.evidence || state.evidenceIntent) {
       const replacement = await preparedReplacementNotice(
         connection,
         configuration,
         number,
         commentsBeforePublication,
-        state.rejectedCandidateAfter,
+        rejectedAfter !== undefined
+          ? { after: rejectedAfter }
+          : {
+              editedEvidence: (selected) =>
+                preparedEvidenceEdit(
+                  connection,
+                  state,
+                  commentsBeforePublication,
+                  selected,
+                  author,
+                  configuration.contractResult.author,
+                ),
+            },
       );
       if (replacement) {
         if (!same(await readContractMode(connection), mode))
           return hold("Cutoff changed before settling the prepared result");
         await restoreTriage();
+        const held =
+          rejectedAfter === undefined
+            ? "edited evidence"
+            : "the unpublished candidate";
         throw new ContractPublicationStop(
-          `[The configured validator's notice](${replacement.comment.url}) selects a fresh brief after the unpublished candidate was held; publication requests no readiness`,
+          `[The configured validator's notice](${replacement.comment.url}) selects a fresh brief after ${held} was held; publication requests no readiness`,
         );
       }
     }
@@ -191,7 +212,7 @@ export async function publishContract(
       save,
       body,
       post.marker,
-      post.triage.author,
+      author,
       configuration.contractResult,
       async (comments) => {
         try {
@@ -931,6 +952,40 @@ function hasSection(markdown: string, name: string): boolean {
       ).test(line)
     );
   });
+}
+
+// Identify the edited evidence without adopting it into the checkpoint.
+async function preparedEvidenceEdit(
+  connection: ConnectionWithLinkAdditions,
+  state: Publication,
+  comments: Comment[],
+  selected: Comment,
+  author: string,
+  validator: string,
+): Promise<string | null> {
+  const byAuthor = (comment: Comment) =>
+    author
+      ? sameLogin(comment.author?.login, author)
+      : !sameLogin(comment.author?.login, validator);
+  const saved = state.evidence;
+  let evidence;
+  if (saved) {
+    evidence = comments.find(
+      (c) => c.id === saved.id && c.nodeId === saved.nodeId && byAuthor(c),
+    );
+  } else if (state.evidenceIntent) {
+    const { after, body } = state.evidenceIntent;
+    const candidates = comments.filter((c) => c.id > after && byAuthor(c));
+    if (!candidates.some((c) => c.id !== selected.id)) return null;
+    const originals = await originalCommentBodies(connection, candidates);
+    const matches = candidates.filter((c) => originals.get(c.nodeId!) === body);
+    if (matches.length === 1) evidence = matches[0];
+  }
+  if (!evidence || evidence.id === selected.id) return null;
+  const edit = (await sourceEdits(connection, [evidence.nodeId]))[
+    evidence.nodeId!
+  ];
+  return saved && same(edit, saved.edit) ? null : edit.editedAt;
 }
 
 // The same immutable evidence path serves legacy briefs and body attestations.
