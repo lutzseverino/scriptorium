@@ -183,7 +183,7 @@ export const labelRoles = {
     excludes: [
       {
         precedence: 1,
-        from: ["fresh"],
+        from: ["triage", "fresh", "retry", "resume"],
         reason: (label) =>
           `labelled \`${label}\`; delivered outside the factory`,
       },

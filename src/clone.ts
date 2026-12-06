@@ -11,6 +11,7 @@ import {
   appendFile,
   cp,
   copyFile,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -32,6 +33,45 @@ export type Git = (
 export type GitOptions = { local?: boolean };
 
 export type Recovery = { branch: string; head: string; worktree?: string };
+
+// Read the branch prepareRunClone would reuse. A missing Git directory means
+// preparation creates a checkout. An unreadable or detached HEAD holds reuse.
+export async function readRunCloneBranch(
+  git: Git,
+  clone: string,
+): Promise<string | null | undefined> {
+  const gitDirectory = join(clone, ".git");
+  try {
+    await lstat(gitDirectory);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? undefined
+      : null;
+  }
+  try {
+    const ref = (
+      await git(clone, [
+        "--git-dir",
+        gitDirectory,
+        "symbolic-ref",
+        "--quiet",
+        "HEAD",
+      ])
+    ).replace(/\n$/, "");
+    const prefix = "refs/heads/";
+    if (!ref.startsWith(prefix) || ref.length === prefix.length) return null;
+    await git(clone, [
+      "--git-dir",
+      gitDirectory,
+      "rev-parse",
+      "--verify",
+      "HEAD^{commit}",
+    ]);
+    return ref.slice(prefix.length);
+  } catch {
+    return null;
+  }
+}
 
 // Read local identities without checking out, cleaning, pushing or changing
 // the branch. This also works when a killed launcher returned no metadata.

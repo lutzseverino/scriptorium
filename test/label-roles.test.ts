@@ -149,7 +149,6 @@ test("labels exclude their continuations in one precedence", () => {
   // A claim's own labels never exclude its continuing work.
   for (const continuing of ["retry", "merge", "resume"] as const)
     assert.equal(reason(["busy", "resting"], continuing), null);
-  assert.equal(reason(["manual"], "retry"), null);
   // A merge relaunch keeps version 2's own wording and precedence.
   assert.equal(
     reason(["manual", "stuck", "grilling"], "merge"),
@@ -165,6 +164,23 @@ test("labels exclude their continuations in one precedence", () => {
     exclusionReason(["question"], v2, "resume"),
     "labelled question; answer the question and remove the label to run it again",
   );
+});
+
+test("the configured skip label excludes every continuation", () => {
+  for (const continuing of [
+    "triage",
+    "fresh",
+    "retry",
+    "resume",
+    "merge",
+  ] as const) {
+    assert.equal(exclusionReason(["factory:skip"], v3, continuing), null);
+    assert.match(
+      exclusionReason(["manual"], v3, continuing) ?? "",
+      /^labelled `?manual`?; delivered outside the factory$/,
+      continuing,
+    );
+  }
 });
 
 test("a carried label excludes every continuation with its own quiet reason", () => {
