@@ -234,7 +234,7 @@ does not authorize publication or a live host edit.
    configured providers and `models.allowed`, and check each candidate's own
    effective effort. An inherited primary uses its stage's chain. On a
    single-provider host, keep every default, preference and alternative on
-   that provider; requested diversity remains best effort.
+   that provider and leave `runKinds.review.differentProvider` unset.
 3. Review each repository's existing [model policy](#repository-model-policy).
    `wait` declines the outage/diversity chain; `host-default` authorizes the
    stage default and its ordered alternatives. An absent policy uses opted-in
@@ -672,15 +672,19 @@ holds, readiness, and shared implement capacity still gate work on any provider.
 ### Provider diversity
 
 When the repository's configuration sets
-`runKinds.review.differentProvider`, a review compares its chosen provider
-with the provider of the implement attempt that produced the PR, including a
-retry or a hand-back. A launchable primary on a different provider satisfies the
-request. If the primary shares the implementing provider or cannot launch, the
-factory considers authorized alternatives on different providers first. When
-none can launch, any launchable authorized same-provider choice can satisfy
-admission, and the run records diversity as unavailable. A review pinned to a
-label reports the actual provider comparison. A chain alone does not request
-diversity.
+`runKinds.review.differentProvider`, every review launch requires a provider
+different from the implement attempt that produced the PR, including a retry
+or a hand-back. The comparison applies to the primary, authorized alternatives
+in order, pace stand-ins, label pins and recorded relaunches. A recorded
+relaunch keeps its model and waits if that model fails the comparison.
+
+The review waits when the implementing provider is unknown or when every
+authorized choice fails admission. The decision, status and run comment give
+the implementing provider when known and explain each candidate's denial.
+If the review stage can only select the implementing provider, the wait
+identifies that stage as a configuration problem. For example, a review
+that selects the issue label waits this way if the label names the
+implementing provider. Leave the request unset on single-provider hosts.
 
 ### Migrating from the original #191 selection
 
@@ -699,9 +703,11 @@ For example, configure `review: ["codex/gpt-5.5@high"]` under `models.alternativ
 when the review primary uses Claude Code and Codex is configured and allowed.
 If review inherits `models.default`, its chain still comes from `review`.
 Each candidate resolves its own explicit effort, metadata override, or host
-effort, in that order. On a single-provider host, keep every selection within
-that provider. Review can still run independently and reports requested
-provider diversity as unavailable when it runs on the implementing provider.
+effort, in that order. Strict [provider diversity](#provider-diversity)
+replaces the best-effort behavior. On a single-provider host, keep every
+selection within that provider and leave `runKinds.review.differentProvider`
+unset so reviews can run. On hosts that request diversity, verify that each
+review stage authorizes a different-provider choice for the PRs it reviews.
 
 A repository with `fallback: "host-default"` uses the stage's host default
 followed by its alternatives. A repository with `fallback: "wait"` declines
@@ -744,10 +750,10 @@ unknown, never spare, without a fresh reading or without such a window. The
 
 The stand-in step applies to an available fresh host default. It takes the first
 directly declared broader model whose provider can launch now and has fresh
-spare usage, while respecting requested review diversity. Otherwise the host
-default runs. Repository `wait` leaves this pace decision available on a host
-default. The stand-in resolves effort from its own metadata override, then
-`models.effort`.
+spare usage, while respecting requested review diversity. If no stand-in
+qualifies, the host default runs when it meets the diversity requirement.
+Repository `wait` leaves this pace decision available on a host default. The
+stand-in resolves effort from its own metadata override, then `models.effort`.
 
 The run record keeps the chosen identity and reason in `standIn`, and the run
 comment shows the usage and elapsed percentages. Historical records can also

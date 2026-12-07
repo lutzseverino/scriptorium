@@ -144,7 +144,7 @@ names every run kind and label role, including the optional carried state:
 | `modelLabelPrefix`                  | As in version 2.                                                                                                                                                            |
 | `runKinds.<kind>.skill`             | The kind's skill name as a non-empty trimmed string, without the provider's invocation prefix.                                                                              |
 | `runKinds.<kind>.arguments`         | A string of skill arguments. Every `{issue}` expands to the issue number and every `{pullRequest}` to the PR number the run works on; triage has no PR and refuses it.      |
-| `runKinds.review.differentProvider` | Optional boolean: whether review asks for a provider other than its implement attempt's; see [provider diversity](host.md#provider-diversity).                              |
+| `runKinds.review.differentProvider` | Optional boolean that requires review to run on a different provider from its implement attempt. See [provider diversity](host.md#provider-diversity).                      |
 | `comments`                          | As in version 2; see [comment templates](#comment-templates).                                                                                                               |
 | `checkCommand`                      | As in version 2; see [check command](#check-command).                                                                                                                       |
 

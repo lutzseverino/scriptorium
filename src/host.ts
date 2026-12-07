@@ -2049,7 +2049,6 @@ export function createHost(
       effort: decision.effort,
       selection: decision.selection,
       ...(decision.standIn && { standIn: decision.standIn }),
-      ...(decision.diversity && { diversity: decision.diversity }),
       ...(decision.modelDecision && { modelDecision: decision.modelDecision }),
       ...(mergeRelaunchHeads.length && { mergeRelaunchHeads }),
       holdObserved: observeHolds(holdObserved, pass),
@@ -2085,10 +2084,6 @@ export function createHost(
     }
     runs.push(run);
     cloneUsers.add(run);
-    if (decision.diversity === "unavailable")
-      report(
-        `${repository}#${issue} review runs on ${run.provider}, the provider of the implement attempt it reviews: provider diversity was unavailable`,
-      );
     run.finished = ports
       .launch(run.provider, {
         model: run.model,

@@ -335,22 +335,22 @@ test("all stages that select the issue label run it or wait", () => {
     ],
   ];
   for (const [stage, details] of cases) {
-    const launch = launchOf(
-      decide({
-        ...base,
-        ...details,
-        usage: { codex: weekly(20), "claude-code": weekly(30) },
-      }),
-    );
+    const decisions = decide({
+      ...base,
+      ...details,
+      usage: { codex: weekly(20), "claude-code": weekly(30) },
+    });
+    const launch = launchOf(decisions);
+    if (stage === "review") {
+      assert.equal(launch, undefined);
+      assert.equal(skipOf(decisions)?.hold, holdKeys.configuration);
+      assert.match(skipOf(decisions)?.reason ?? "", /runKinds\.review stage/);
+      continue;
+    }
     assert.equal(launch?.selection, "issue-label", stage);
     assert.equal(launch?.model, "gpt-narrow", stage);
     assert.equal(launch?.effort, "low", stage);
     assert.equal(launch?.standIn, undefined, stage);
-    assert.equal(
-      launch?.diversity,
-      stage === "review" ? "unavailable" : undefined,
-      stage,
-    );
     const held = decide({
       ...base,
       ...details,
@@ -377,7 +377,7 @@ test("all stages that select the issue label run it or wait", () => {
     }),
   );
   assert.equal(different?.selection, "issue-label");
-  assert.equal(different?.diversity, undefined);
+  assert.equal(different?.modelDecision?.diversity?.outcome, "satisfied");
 });
 
 test("spare usage stands in a broader model and resolves that model's effort", () => {
@@ -646,6 +646,9 @@ test("host-default pace can satisfy review diversity under wait and preserves di
   );
   assert.equal(same?.model, "gpt-narrow");
   assert.equal(same?.selection, "host-default");
+  assert.deepEqual(same?.modelDecision?.paceDeclined, [
+    { broader: "claude-code/claude-broad", kind: "implemented the change" },
+  ]);
   const other = launchOf(
     decide({
       ...base,
@@ -655,7 +658,20 @@ test("host-default pace can satisfy review diversity under wait and preserves di
   );
   assert.equal(other?.model, "claude-broad");
   assert.equal(other?.selection, "stand-in");
-  assert.equal(other?.diversity, undefined);
+  assert.equal(other?.modelDecision?.diversity?.outcome, "satisfied");
+  const drainedPace = decide({
+    ...base,
+    runs: [ended({ provider: "codex", model: "gpt-narrow" }, true)],
+    usage: { codex: weekly(20), "claude-code": weekly(85) },
+  });
+  assert.equal(launchOf(drainedPace), undefined);
+  assert.deepEqual(skipOf(drainedPace)?.modelDecision?.paceDeclined, [
+    {
+      broader: "claude-code/claude-broad",
+      kind: "cannot launch",
+      reason: "claude-code usage 85% is at or above the 80% drain threshold",
+    },
+  ]);
   // A named review preference can still use the host review default for diversity.
   const diverse = launchOf(
     decide({
@@ -2171,44 +2187,60 @@ test("review prefers authorized diversity while healthy and respects the actual 
   });
   assert.equal(launchOf(decide(base))?.model, "gpt-primary");
   assert.equal(launchOf(decide(base))?.modelDecision?.diversity, undefined);
-  const unavailable = launchOf(
-    decide({ ...requested, usage: { "claude-code": weekly(80) } }),
+  const drained = decide({
+    ...requested,
+    usage: { "claude-code": weekly(80) },
+  });
+  assert.equal(launchOf(drained), undefined);
+  assert.match(skipOf(drained)?.reason ?? "", /implementing provider codex/);
+  assert.deepEqual(skipOf(drained)?.modelDecision?.diversity, {
+    implementedBy: "codex",
+    outcome: "waiting",
+  });
+  assert.deepEqual(
+    skipOf(drained)?.modelDecision?.declined.map(({ model, denial }) => [
+      model.model,
+      denial.kind,
+    ]),
+    [
+      ["gpt-review-same", "review-diversity"],
+      ["claude-review", "usage-threshold"],
+    ],
   );
-  assert.equal(unavailable?.model, "gpt-primary");
-  assert.equal(unavailable?.modelDecision?.diversity?.outcome, "unavailable");
 
   const pinnedPolicy: ModelPolicy = {
     version: 1,
     fallback: "host-default",
     runKinds: { review: { source: "issue-label" } },
   };
-  for (const [model, outcome] of [
-    ["gpt-pin", "unavailable"],
-    ["claude-pin", "satisfied"],
-  ]) {
-    const pinned = launchOf(
-      decide({
-        ...requested,
-        policy: pinnedPolicy,
-        issues: [issue(4, [...claimed, `model:${model}`])],
-      }),
-    );
-    assert.equal(pinned?.model, model);
-    assert.equal(pinned?.modelDecision?.diversity?.outcome, outcome);
-  }
-
-  const retryProvider = launchOf(
+  const pinned = launchOf(
     decide({
       ...requested,
-      runs: [
-        ended({ provider: "claude-code", continuation: { attempt: 2 } }, true),
-      ],
-      usage: { codex: weekly(85) },
+      policy: pinnedPolicy,
+      issues: [issue(4, [...claimed, "model:claude-pin"])],
     }),
   );
-  assert.equal(retryProvider?.selection, "fallback");
-  assert.equal(retryProvider?.model, "claude-review");
-  assert.equal(retryProvider?.modelDecision?.diversity?.outcome, "unavailable");
+  assert.equal(pinned?.model, "claude-pin");
+  assert.equal(pinned?.modelDecision?.diversity?.outcome, "satisfied");
+
+  const retryProvider = decide({
+    ...requested,
+    runs: [
+      ended({ provider: "claude-code", continuation: { attempt: 2 } }, true),
+    ],
+    usage: { codex: weekly(85) },
+  });
+  assert.equal(launchOf(retryProvider), undefined);
+  assert.deepEqual(
+    skipOf(retryProvider)?.modelDecision?.declined.map(({ model, denial }) => [
+      model.model,
+      denial.kind,
+    ]),
+    [
+      ["gpt-review-same", "usage-threshold"],
+      ["claude-review", "review-diversity"],
+    ],
+  );
 });
 
 test("shared implement limits keep diagnostic precedence and prevent alternative selection", () => {
@@ -2239,7 +2271,7 @@ test("shared implement limits keep diagnostic precedence and prevent alternative
   assert.equal(skipOf(held)?.hold, holdKeys.factory);
 });
 
-test("each supported single provider runs all four stages with or without requested diversity", () => {
+test("a single-provider host can review until its repository requests diversity", () => {
   for (const [provider, slug] of [
     ["claude-code", "claude-one"],
     ["codex", "gpt-one"],
@@ -2264,17 +2296,24 @@ test("each supported single provider runs all four stages with or without reques
       retry: `${provider}/${slug}@high host-default`,
       review: `${provider}/${slug}@high host-default`,
     });
-    const review = launchOf(
-      decide({
-        resolver,
-        settings,
-        kinds: { differentProvider: true },
-        issues: [issue(4, claimed)],
-        runs: [ended({ provider }, true)],
-      }),
+    const decisions = decide({
+      resolver,
+      settings,
+      kinds: { differentProvider: true },
+      issues: [issue(4, claimed)],
+      runs: [ended({ provider }, true)],
+    });
+    assert.equal(launchOf(decisions), undefined);
+    const wait = skipOf(decisions);
+    assert.equal(wait?.hold, holdKeys.configuration);
+    assert.match(
+      wait?.reason ?? "",
+      /runKinds\.review stage has a configuration problem/,
     );
-    assert.equal(review?.provider, provider);
-    assert.equal(review?.modelDecision?.diversity?.outcome, "unavailable");
+    assert.deepEqual(wait?.modelDecision?.diversity, {
+      implementedBy: provider,
+      outcome: "waiting",
+    });
   }
 });
 
@@ -2669,7 +2708,7 @@ function review({
   });
   const launch = launchOf(decisions.filter((decision) => decision.issue === 4));
   return launch
-    ? `${launch.provider}/${launch.model} ${launch.selection}${launch.diversity ? ` diversity ${launch.diversity}` : ""}`
+    ? `${launch.provider}/${launch.model} ${launch.selection}`
     : undefined;
 }
 
@@ -2689,25 +2728,21 @@ test("diversity switches an available same-provider review to the host's review 
   );
 });
 
-test("without a permitted alternative, review stays on its choice and reports unavailable diversity without waiting", () => {
-  const unavailable = "provider-a/model-review policy diversity unavailable";
+test("a same-provider primary waits when policy or capacity excludes different-provider alternatives", () => {
   assert.equal(
     review({
       policy: reviewPreference("wait"),
       reviewModel: "provider-b/model-host",
     }),
-    unavailable,
+    undefined,
   );
-  assert.equal(
-    review({ policy: reviewPreference("host-default") }),
-    unavailable,
-  );
+  assert.equal(review({ policy: reviewPreference("host-default") }), undefined);
   assert.equal(
     review({
       policy: reviewPreference("host-default"),
       reviewModel: "provider-a/model-host",
     }),
-    unavailable,
+    undefined,
   );
   // A provider-B default at its cap is unavailable.
   assert.equal(
@@ -2719,19 +2754,16 @@ test("without a permitted alternative, review stays on its choice and reports un
         run({ issue: 9, provider: "provider-b", model: "model-host" }),
       ],
     }),
-    unavailable,
+    undefined,
   );
 });
 
-test("without a policy, the host's review default either already differs or stays chosen", () => {
+test("without a policy, the host's review default must differ when diversity is requested", () => {
   assert.equal(
     review({ reviewModel: "provider-b/model-host" }),
     "provider-b/model-host host-default",
   );
-  assert.equal(
-    review({ reviewModel: "provider-a/model-host" }),
-    "provider-a/model-host host-default diversity unavailable",
-  );
+  assert.equal(review({ reviewModel: "provider-a/model-host" }), undefined);
 });
 
 test("diversity compares the provider of the attempt that produced the PR, and only when asked", () => {
@@ -2753,6 +2785,67 @@ test("diversity compares the provider of the attempt that produced the PR, and o
       )?.model,
       "model-review",
     );
+});
+
+test("requested diversity holds a recorded review until its model is known to differ", () => {
+  const previous = run({
+    continuation: { runKind: "review", target: pr },
+    ended: { interrupted: true },
+  });
+  for (const [implementedBy, outcome] of [
+    ["provider-a", "waiting"],
+    [undefined, "unknown"],
+    ["provider-b", "satisfied"],
+  ] as const) {
+    const decisions = decide({
+      issues: [issue(4, claimed)],
+      runs: [
+        {
+          ...previous,
+          continuation: { ...previous.continuation, implementedBy },
+        },
+      ],
+      kinds: { differentProvider: true },
+      settings: { reviewModel: "provider-b/model-host" },
+    });
+    const launch = launchOf(decisions);
+    const wait = skipOf(decisions);
+    if (outcome === "satisfied") {
+      assert.equal(launch?.selection, "recorded");
+      assert.equal(launch?.provider, "provider-a");
+    } else {
+      assert.equal(launch, undefined);
+      assert.match(
+        wait?.reason ?? "",
+        /implementing provider (provider-a|is unknown)/,
+      );
+      assert.equal(wait?.modelDecision?.primary.source, "recorded");
+    }
+    assert.deepEqual((launch ?? wait)?.modelDecision?.diversity, {
+      implementedBy: implementedBy ?? null,
+      outcome,
+    });
+  }
+});
+
+test("independent PR review waits when the implementing provider is unknown", () => {
+  const decisions = decide({
+    issues: [
+      issue(pr.number, [], {
+        author: owner,
+        pullRequest: { target: pr, draft: false },
+      }),
+    ],
+    kinds: { differentProvider: true },
+    settings: { reviewModel: "provider-b/model-host" },
+  });
+  assert.ok(decisions.every(({ kind }) => kind === "skip"));
+  const wait = skipOf(decisions);
+  assert.match(wait?.reason ?? "", /the implementing provider is unknown/);
+  assert.deepEqual(wait?.modelDecision?.diversity, {
+    implementedBy: null,
+    outcome: "unknown",
+  });
 });
 
 for (const scenario of [

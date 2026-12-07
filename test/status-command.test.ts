@@ -806,6 +806,7 @@ test("status reports the factory's model admission and identifies provider-only 
     held?: boolean;
     review?: boolean;
     recorded?: "implement" | "review";
+    diversity?: "satisfied" | "waiting" | "unknown";
     reason: string;
   })[] = [
     {
@@ -838,7 +839,14 @@ test("status reports the factory's model admission and identifies provider-only 
     {
       usage: { codex: weekly(20), "claude-code": weekly(60) },
       review: true,
+      diversity: "satisfied",
       reason: "review-diversity",
+    },
+    {
+      usage: { codex: weekly(20), "claude-code": weekly(92) },
+      review: true,
+      diversity: "waiting",
+      reason: "claude-code usage 92%",
     },
     {
       usage: { codex: weekly(20), "claude-code": weekly(60) },
@@ -848,7 +856,8 @@ test("status reports the factory's model admission and identifies provider-only 
     {
       usage: { codex: weekly(20), "claude-code": weekly(60) },
       recorded: "review",
-      reason: "provider diversity was unavailable",
+      diversity: "unknown",
+      reason: "the implementing provider is unknown",
     },
     {
       usage: { codex: weekly(20), "claude-code": weekly(60) },
@@ -1047,21 +1056,30 @@ test("status reports the factory's model admission and identifies provider-only 
     assert.ok(entry);
     assert.equal(entry.kind, admission.kind);
     assert.deepEqual(entry.modelDecision, admission.modelDecision);
-    if (facts.review)
+    if (facts.diversity)
       assert.deepEqual(entry.modelDecision?.diversity, {
-        implementedBy: "codex",
-        outcome: "satisfied",
+        implementedBy: recordedReview ? null : "codex",
+        outcome: facts.diversity,
       });
-    if (facts.recorded) {
+    if (facts.recorded === "implement") {
       assert.equal(entry.kind, "launch");
       assert.equal(entry.selection, "recorded");
-      if (recordedReview) {
-        assert.equal(entry.runKind, "review");
-        assert.equal(entry.diversity, "unavailable");
-        assert.equal(entry.modelDecision, undefined);
-      } else {
-        assert.deepEqual(entry.standIn, historicalStandIn);
-      }
+      assert.deepEqual(entry.standIn, historicalStandIn);
+    }
+    if (facts.diversity === "waiting") {
+      assert.equal(entry.kind, "skip");
+      assert.match(entry.reason, /implementing provider codex/);
+      assert.deepEqual(
+        entry.modelDecision?.declined.map(({ model, denial }) => [
+          model.model,
+          denial.kind,
+        ]),
+        [["claude-broad", "usage-threshold"]],
+      );
+    }
+    if (recordedReview) {
+      assert.equal(entry.kind, "skip");
+      assert.equal(entry.modelDecision?.primary.source, "recorded");
     }
     assert.deepEqual(
       entry.kind === "launch" ? entry.actual : entry.reason,

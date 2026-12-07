@@ -98,6 +98,7 @@ const primarySources = {
   "issue-label": "issue label",
   policy: "repository policy",
   "host-default": "host default",
+  recorded: "recorded model",
 };
 
 const modelAuthority = {
@@ -207,10 +208,37 @@ export function modelAdmissionHold(
   key: HoldKey = holdKeys.admission,
 ): Hold {
   const comment = commentModelDecision(decision);
+  const details = decision.diversity
+    ? [
+        ...(decision.primaryDenial
+          ? [
+              safeLine(
+                `Declined ${modelIdentity(decision.primary)} (primary: ${decision.primaryDenial.reason})`,
+              )!,
+            ]
+          : []),
+        ...modelCandidateExamples({
+          ...comment,
+          declinedCount: decision.declined.length,
+          declined: decision.declined,
+        }),
+        ...(decision.paceDeclined ?? []).map((candidate) => {
+          const reason =
+            candidate.kind === "no spare usage"
+              ? `${candidate.kind} (${candidate.spareUsage.reason})`
+              : "reason" in candidate
+                ? candidate.reason
+                : candidate.kind;
+          return safeLine(
+            `Declined ${candidate.broader} (host spare-usage rule: ${reason})`,
+          )!;
+        }),
+      ]
+    : modelCandidateExamples(comment);
   return {
     key,
     reason: safeLine(describeModelDecision(comment, reason))!,
-    details: modelCandidateExamples(comment),
+    details,
     brief: safeLine(reason)!,
   };
 }
