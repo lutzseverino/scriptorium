@@ -140,6 +140,7 @@ export function repositoryPlatform(
     readEvidence(number, comments, fresh ? undefined : passMode);
   const continuationObservations = new Map<number, CommentObservation>();
   const reviewObservations = new Map<number, Promise<ImplementationReviews>>();
+  let credentialLogin: Promise<string | null> | undefined;
   const comments = issueComments(
     issueTracker,
     configuration,
@@ -453,22 +454,30 @@ export function repositoryPlatform(
     number: number,
     found: PullRequest[],
     targets: number[],
+    requireIdentity = false,
   ): Promise<PullRequest[]> {
     const named = (pr: PullRequest) =>
       targets.includes(pr.number) || pr.headBranch === runBranch(number);
-    let viewer: Account | null = null;
-    if (found.some((pr) => !named(pr))) {
+    const linked = found.filter((pr) => !named(pr));
+    let login: string | null = null;
+    if (linked.length) {
       try {
-        viewer = await access.viewer();
-      } catch {
-        /* Installation tokens need not support the viewer endpoint. */
+        login = await (credentialLogin ??= readCredentialLogin());
+        if (requireIdentity && (!login || linked.some((pr) => !pr.author)))
+          throw new Error("the credential or PR author has no readable login");
+      } catch (error) {
+        if (requireIdentity)
+          throw new Error(
+            `ownership could not be established for ${linked.map((pr) => `PR #${pr.number}`).join(", ")}: ${error instanceof Error ? error.message : String(error)}`,
+            { cause: error },
+          );
       }
     }
     return found.filter(
       (pr) =>
         named(pr) ||
-        (viewer !== null &&
-          pr.author?.login.toLowerCase() === viewer.login.toLowerCase()),
+        (login !== null &&
+          pr.author?.login.toLowerCase() === login.toLowerCase()),
     );
   }
 
@@ -574,31 +583,38 @@ export function repositoryPlatform(
     for (const label of post.remove) await remove(issue, label);
   }
 
+  // GraphQL's viewer also identifies an installation token, for which the
+  // REST /user endpoint used by Postern's viewer need not be available.
+  async function readCredentialLogin(): Promise<string | null> {
+    if (connection.repository.platform !== "github")
+      return (await access.viewer())?.login ?? null;
+    const response = await access.request({
+      method: "POST",
+      path: "/graphql",
+      body: {
+        query: "query FactoryFilingAccount { viewer { login __typename } }",
+      },
+    });
+    const result = response.data as {
+      errors?: unknown;
+      data?: { viewer?: { login?: unknown; __typename?: unknown } };
+    } | null;
+    const viewer = result?.data?.viewer;
+    const login = viewer?.login;
+    if (result?.errors || typeof login !== "string" || !login.trim())
+      throw new PlatformError(
+        "invalidResponse",
+        "The GitHub credential's account could not be read",
+      );
+    // REST pull request authors include the bot suffix omitted by GraphQL.
+    return viewer?.__typename === "Bot"
+      ? `${login.replace(/\[bot\]$/i, "")}[bot]`
+      : login;
+  }
+
   return {
-    // GraphQL's viewer also identifies an installation token, for which the
-    // REST /user endpoint used by Postern's viewer need not be available.
-    // https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation
-    async filingAccount(): Promise<string | null> {
-      if (connection.repository.platform !== "github")
-        return (await access.viewer())?.login ?? null;
-      const response = await access.request({
-        method: "POST",
-        path: "/graphql",
-        body: {
-          query: "query FactoryFilingAccount { viewer { login } }",
-        },
-      });
-      const result = response.data as {
-        errors?: unknown;
-        data?: { viewer?: { login?: unknown } };
-      } | null;
-      const login = result?.data?.viewer?.login;
-      if (result?.errors || typeof login !== "string" || !login.trim())
-        throw new PlatformError(
-          "invalidResponse",
-          "The filing credential's account could not be read",
-        );
-      return login;
+    filingAccount(): Promise<string | null> {
+      return (credentialLogin ??= readCredentialLogin());
     },
     // The open PRs carrying the release hold label.
     async readReleaseHold(): Promise<number[]> {
@@ -1017,6 +1033,7 @@ export function repositoryPlatform(
             (pr) => pr.state !== "merged" && Number.isInteger(pr.number),
           ),
           targets,
+          true,
         )
       ).map(({ number }) => number);
     },
@@ -1060,7 +1077,9 @@ export function repositoryPlatform(
           Date.parse(pr.createdAt) >= Date.parse(since) ||
           owned.includes(pr),
       );
-      const pr = owned.length === 1 ? owned[0] : undefined;
+      const pr =
+        owned.find((pr) => pr.number === target) ??
+        (target === undefined && owned.length === 1 ? owned[0] : undefined);
       return {
         state: state(found),
         ownedPullRequests: owned.map((pr) => pr.number),

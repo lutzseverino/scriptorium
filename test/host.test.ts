@@ -796,7 +796,16 @@ function fakePlatform(
             return {
               status: 200,
               headers: {},
-              data: { data: { viewer: { login: viewer?.login } } },
+              data: {
+                data: {
+                  viewer: viewer && {
+                    login: viewer.bot
+                      ? viewer.login.replace(/\[bot\]$/, "")
+                      : viewer.login,
+                    __typename: viewer.bot ? "Bot" : "User",
+                  },
+                },
+              },
             };
           }
           if (body.query.includes("FactorySkippedPullRequests")) {
@@ -11204,41 +11213,83 @@ function implementationReview(
   };
 }
 
-test("reapplied readiness after a host restart cannot launch implement on a PR with two non-holding heads", async (t) => {
-  const bare = remote(t, kindsFiles);
-  const pr = publishedPR(bare);
-  const earlier = "a".repeat(40);
-  const run = host(t, {
-    repositories: {
-      "acme/widgets": [
-        { number: 4, labels: ["factory:failed"], branchPullRequests: [pr] },
-      ],
-    },
-    remotes: { "acme/widgets": bare },
+for (const route of [
+  "readiness",
+  "App-owned branch",
+  "retained claim",
+  "unknown owner",
+] as const)
+  test(`restart with ${route} checks an exhausted PR before proceeding`, async (t) => {
+    const repository = "acme/widgets";
+    const bare = remote(t, kindsFiles);
+    const linked = route === "App-owned branch" || route === "unknown owner";
+    const pr = publishedPR(bare, linked ? "another-branch" : "factory/issue-4");
+    const earlier = "a".repeat(40);
+    const run = host(t, {
+      repositories: {
+        [repository]: [
+          {
+            number: 4,
+            labels: [
+              route === "retained claim" ? "factory:running" : "factory:failed",
+            ],
+            ...(linked ? { pullRequests: [pr] } : { branchPullRequests: [pr] }),
+          },
+        ],
+      },
+      remotes: { [repository]: bare },
+    });
+    if (linked)
+      run.github.failedRequests.set(
+        `${repository} viewer`,
+        new PlatformError(
+          "forbidden",
+          "Resource not accessible by integration",
+        ),
+      );
+    if (route === "unknown owner")
+      run.github.failedRequests.set(
+        `${repository} filingAccount`,
+        new Error("account endpoint unavailable"),
+      );
+    run.github.drafts.add(pr.number);
+    run.github.reviews.set(pr.number, [
+      implementationReview(earlier, 1, "human-reviewer"),
+      implementationReview(pr.headCommit, 2, "replacement[bot]"),
+    ]);
+    const issue = run.github.find(repository, 4);
+    if (route !== "retained claim") {
+      await run.tick();
+      issue.labels = ["state:ready"];
+      issue.timeline.push({
+        event: "labeled",
+        label: "state:ready",
+        actor: "owner",
+        at: "2026-10-10T12:05:00Z",
+      });
+    }
+    const restarted = run.restart();
+    await restarted.tick();
+    assert.equal(run.launched.length, 0, run.reports.join("\n"));
+    if (route === "unknown owner") {
+      assert.deepEqual(issue.labels, ["state:ready"]);
+      assert.ok(
+        run.reports.some(
+          (line) =>
+            line.includes(`PR #${pr.number}`) &&
+            line.includes("account endpoint unavailable"),
+        ),
+        run.reports.join("\n"),
+      );
+      return;
+    }
+    assert.ok(issue.labels.includes("factory:failed"), run.reports.join("\n"));
+    const comment = runComment(issue);
+    assert.match(comment, /did not converge.*two implementation attempts/);
+    assert.ok(comment.includes(`PR #${pr.number}`));
+    assert.ok(comment.includes(earlier));
+    assert.ok(comment.includes(pr.headCommit));
   });
-  run.github.reviews.set(pr.number, [
-    implementationReview(earlier, 1, "human-reviewer"),
-    implementationReview(pr.headCommit, 2, "replacement[bot]"),
-  ]);
-  await run.tick();
-  const issue = run.github.find("acme/widgets", 4);
-  issue.labels = ["state:ready"];
-  issue.timeline.push({
-    event: "labeled",
-    label: "state:ready",
-    actor: "owner",
-    at: "2026-10-10T12:05:00Z",
-  });
-  const restarted = run.restart();
-  await restarted.tick();
-  assert.equal(run.launched.length, 0, run.reports.join("\n"));
-  assert.ok(issue.labels.includes("factory:failed"), run.reports.join("\n"));
-  const comment = runComment(issue);
-  assert.match(comment, /did not converge.*two implementation attempts/);
-  assert.ok(comment.includes(`PR #${pr.number}`));
-  assert.ok(comment.includes(earlier));
-  assert.ok(comment.includes(pr.headCommit));
-});
 
 for (const route of ["needs input", "interrupted"] as const)
   test(`an implement ${route} resume checks the PR's implementation limit`, async (t) => {
@@ -11384,8 +11435,14 @@ Findings:
   assert.doesNotMatch(comment, /and 1 more/);
 });
 
-for (const holds of [true, false])
-  test(`a draft PR gets one hand-back, then ${holds ? "a holding review" : "a non-convergence failure"}`, async (t) => {
+for (const scenario of [
+  "holds",
+  "exhausted",
+  "closed predecessor",
+  "read failure",
+] as const)
+  test(`a draft PR gets one hand-back with ${scenario}`, async (t) => {
+    const holds = scenario === "holds" || scenario === "closed predecessor";
     const bare = remote(t, kindsFiles);
     const run = host(t, {
       repositories: {
@@ -11431,6 +11488,13 @@ for (const holds of [true, false])
     run.github.reviews.set(pr.number, [
       implementationReview(pr.headCommit, 1, "human-reviewer"),
     ]);
+    if (scenario === "closed predecessor") {
+      issue.branchPullRequests.push({ ...pr, number: 41, state: "closed" });
+      run.github.reviews.set(41, [
+        implementationReview("a".repeat(40), 1, "human-reviewer"),
+        implementationReview("b".repeat(40), 2, "replacement[bot]"),
+      ]);
+    }
     run.launched[1].finish();
     await run.drain();
     await run.tick();
@@ -11467,9 +11531,26 @@ for (const holds of [true, false])
       .get(pr.number)!
       .push(implementationReview(pr.headCommit, 2, "replacement[bot]", holds));
     if (holds) run.github.drafts.delete(pr.number);
-    run.launched[3].finish();
+    if (scenario === "read failure") {
+      run.github.failedRequests.set(
+        "acme/widgets reviews",
+        new Error("review endpoint unavailable"),
+      );
+      run.launched[3].finish(undefined, undefined, {
+        outcome: "failed",
+        reason: "The review rounds did not converge",
+        body: "The second review still has open findings.",
+      });
+    } else {
+      run.launched[3].finish();
+    }
     await run.drain();
     await run.tick();
+    if (scenario === "read failure") {
+      assert.ok(!issue.labels.includes("factory:failed"), runComment(issue));
+      run.github.failedRequests.delete("acme/widgets reviews");
+      await run.restart().tick();
+    }
     assert.equal(run.launched.length, 4, run.reports.join("\n"));
     if (holds) {
       assert.ok(!issue.labels.includes("factory:failed"));

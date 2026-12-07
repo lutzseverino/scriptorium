@@ -260,6 +260,50 @@ test("a completed hand-back on the same non-holding head retries as the same att
   });
 });
 
+test("the implementation limit preserves a review's explicit owner stop", () => {
+  const ended = run(
+    {
+      pullRequest: "open",
+      openPullRequest: { ...pr, draft: true },
+      implementationReviews: {
+        nonHoldingHeads: ["b".repeat(40), pr.headCommit],
+        holdingHeads: [],
+      },
+    },
+    {
+      continuation: { attempt: 1, runKind: "review", target: pr },
+      result: {
+        outcome: "stop",
+        state: labels.owner,
+        body: "Which behavior should the PR preserve?",
+      },
+    },
+  );
+  assert.deepEqual(settle(ended), [{ kind: "release", ...at }]);
+});
+
+test("a holding review awaits merge at an owner gate even with two historical non-holding heads", () => {
+  const ended = run(
+    {
+      pullRequest: "open",
+      openPullRequest: pr,
+      implementationReviews: {
+        nonHoldingHeads: ["b".repeat(40), "c".repeat(40)],
+        holdingHeads: [pr.headCommit],
+      },
+    },
+    {
+      continuation: { attempt: 1, runKind: "review", target: pr },
+      result: { outcome: "done", body: "Awaiting the owner's review." },
+    },
+  );
+  const gated = repository([
+    issue([labels.ready, labels.running, "gate:owner-review"]),
+  ]);
+  gated.configuration.labels = { ...labels, ownerReview: "gate:owner-review" };
+  assert.deepEqual(settle(ended, gated), [{ kind: "keep", ...at }]);
+});
+
 test("only a failed first implement attempt retries, on an available retry model", () => {
   const failed = run({});
   assert.deepEqual(settle(failed), {

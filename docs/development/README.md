@@ -258,7 +258,8 @@ ordering, interrupted writes and report/evidence separation. A new result format
 is a new version the factory accepts or refuses explicitly. The platform tests fail each state transition part
 way. `test/boundary.test.ts` checks that the package declares only Node.js,
 Sandcastle and Postern runtime dependencies and imports no other external
-module except Repo Canon's installed result reader and review attestation. It also verifies that the
+module except Repo Canon's installed issue-contract result reader, review
+attestation and pull request review reader. It also verifies that the
 platform projection and decision modules read no issue body. The factory
 parses no contract Markdown. The validator's result is comment content, read through
 Postern. The validator owns v5 grant authority, and the factory applies live
