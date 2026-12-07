@@ -678,8 +678,9 @@ or a hand-back. The comparison applies to the primary, authorized alternatives
 in order, pace stand-ins, label pins and recorded relaunches. A recorded
 relaunch keeps its model and waits if that model fails the comparison.
 
-The review waits when the implementing provider is unknown or when every
-authorized choice fails admission. The decision, status and run comment give
+The review waits when the implementing provider is unknown, as for a PR that
+no factory implement attempt produced, or when every authorized choice fails
+admission. The decision, status and run comment give
 the implementing provider when known and explain each candidate's denial.
 If the review stage can only select the implementing provider, the wait
 identifies that stage as a configuration problem. For example, a review

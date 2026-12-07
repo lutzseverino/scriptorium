@@ -2742,6 +2742,9 @@ export function createHost(
           ...(run.modelDecision && { modelDecision: run.modelDecision }),
           holdObserved: run.holdObserved,
           ownedPullRequests: run.ownedPullRequests,
+          ...(run.observedPullRequestHeads && {
+            observedPullRequestHeads: run.observedPullRequestHeads,
+          }),
           ...(run.result && { result: run.result }),
           startedAt: run.startedAt,
           log: run.log,

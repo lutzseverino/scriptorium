@@ -344,7 +344,7 @@ test("all stages that select the issue label run it or wait", () => {
     if (stage === "review") {
       assert.equal(launch, undefined);
       assert.equal(skipOf(decisions)?.hold, holdKeys.configuration);
-      assert.match(skipOf(decisions)?.reason ?? "", /runKinds\.review stage/);
+      assert.match(skipOf(decisions)?.reason ?? "", /The review stage/);
       continue;
     }
     assert.equal(launch?.selection, "issue-label", stage);
@@ -2308,7 +2308,7 @@ test("a single-provider host can review until its repository requests diversity"
     assert.equal(wait?.hold, holdKeys.configuration);
     assert.match(
       wait?.reason ?? "",
-      /runKinds\.review stage has a configuration problem/,
+      /The review stage has a configuration problem/,
     );
     assert.deepEqual(wait?.modelDecision?.diversity, {
       implementedBy: provider,
@@ -2951,6 +2951,96 @@ test("requested diversity records why an otherwise different recorded review cho
     assert.match(
       skipOf(decisions)?.modelDecision?.primaryDenial?.reason ?? "",
       reason,
+    );
+  }
+});
+
+test("requested diversity leaves a review default's missing cap or unavailability without alternatives or stand-ins", () => {
+  // A different-provider primary whose provider has no cap waits, as it does
+  // without the request, instead of taking the host's review default.
+  for (const differentProvider of [true, false]) {
+    const missingCap = decide({
+      issues: [issue(4, claimed)],
+      runs: [ended({ provider: "provider-c" }, true)],
+      kinds: { differentProvider },
+      policy: reviewPreference("host-default"),
+      settings: {
+        reviewModel: "provider-b/model-host",
+        caps: { "provider-b": 2 },
+      },
+    });
+    assert.equal(launchOf(missingCap), undefined);
+    assert.match(skipOf(missingCap)?.reason ?? "", /no cap for provider-a/);
+    assert.deepEqual(skipOf(missingCap)?.modelDecision?.declined, []);
+  }
+
+  // A drained host default takes no pace stand-in, even on another provider.
+  const drained = decide({
+    resolver: pairRegistry(),
+    settings: { ...pairSettings, reviewModel: "gpt-narrow" },
+    issues: [issue(4, claimed)],
+    runs: [ended({ provider: "codex", model: "gpt-narrow" }, true)],
+    kinds: { differentProvider: true },
+    policy: { version: 1, fallback: "wait", runKinds: {} },
+    usage: { codex: weekly(85), "claude-code": weekly(30) },
+  });
+  assert.equal(launchOf(drained), undefined);
+  assert.match(skipOf(drained)?.reason ?? "", /implementing provider codex/);
+  assert.equal(skipOf(drained)?.modelDecision?.paceDeclined, undefined);
+});
+
+test("requested diversity keeps the implementing provider when a hand-back leaves a review-moved head unchanged", () => {
+  const moved = { ...pr, headCommit: "c".repeat(40) };
+  const handedBack = {
+    timedOut: false,
+    pullRequest: "open" as const,
+    openPullRequest: { ...moved, draft: true as const },
+    implementationReviews: {
+      nonHoldingHeads: [pr.headCommit],
+      holdingHeads: [],
+    },
+  };
+  // The review pushed a fix, reviewed the earlier head and handed back.
+  const handBack = launchOf(
+    decide({
+      issues: [issue(4, claimed)],
+      runs: [
+        run({
+          model: "model-review",
+          continuation: {
+            runKind: "review",
+            target: pr,
+            implementedBy: "provider-b",
+          },
+          ended: handedBack,
+        }),
+      ],
+      kinds: { differentProvider: true },
+    }),
+  )!;
+  assert.equal(handBack.continuation.runKind, undefined);
+  assert.equal(handBack.continuation.implementedBy, "provider-b");
+  for (const [reviewModel, provider] of [
+    ["provider-a/model-host", "provider-a"],
+    ["provider-b/model-host", undefined],
+  ] as const) {
+    const decisions = decide({
+      issues: [issue(4, claimed)],
+      runs: [
+        run({
+          provider: "provider-a",
+          continuation: handBack.continuation,
+          ended: handedBack,
+        }),
+      ],
+      kinds: { differentProvider: true },
+      settings: { reviewModel },
+    });
+    assert.equal(launchOf(decisions)?.provider, provider, reviewModel);
+    assert.equal(
+      (launchOf(decisions) ?? skipOf(decisions))?.modelDecision?.diversity
+        ?.implementedBy,
+      "provider-b",
     );
   }
 });

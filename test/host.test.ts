@@ -11626,6 +11626,61 @@ for (const scenario of [
     }
   });
 
+test("a retry that reopens its PR unchanged keeps the implementing provider for review diversity", async (t) => {
+  const bare = remote(t, {
+    ...kindsFiles,
+    ".scriptorium/config.json": JSON.stringify({
+      ...kindsConventions,
+      runKinds: {
+        ...kindsConventions.runKinds,
+        review: {
+          ...kindsConventions.runKinds.review,
+          differentProvider: true,
+        },
+      },
+    }),
+  });
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: ["state:ready"] }] },
+    remotes: { "acme/widgets": bare },
+    configuration: {
+      models: {
+        effort: "high",
+        default: "claude-sonnet-5-5",
+        retry: "gpt-5.5",
+        alternatives: { review: ["claude-opus-5-5", "gpt-5.5"] },
+      },
+      actionRequestJournalConsumed: true,
+    },
+    usage: { codex: 20 },
+  });
+  await run.tick();
+  assert.equal(invocation(run.launched[0].options.prompt), "/implement #4");
+  // Claude Code publishes the head, then the PR closes before the run ends.
+  const pr: PullRequest = { ...publishedPR(bare), number: 42, state: "closed" };
+  const issue = run.github.find("acme/widgets", 4);
+  issue.branchPullRequests.push(pr);
+  run.launched[0].finish();
+  await run.drain();
+  await run.tick();
+  assert.match(
+    run.launched[1]?.options.prompt ?? "",
+    /^\$implement #4\n\nFirst attempt failure: its pull request closed without merging/,
+  );
+
+  // The Codex retry reopens the PR without changing its head.
+  pr.state = "open";
+  run.github.drafts.add(42);
+  run.launched[1].finish();
+  await run.drain();
+  await run.tick();
+  assert.equal(invocation(run.launched[2]?.options.prompt), "$review #42");
+  assert.equal(
+    recordOf(run.state, 4, 1).continuation.implementedBy,
+    "claude-code",
+  );
+});
+
 test("an unchanged hand-back waits for its review records before review sees it again", async (t) => {
   const bare = remote(t, kindsFiles);
   const run = host(t, {

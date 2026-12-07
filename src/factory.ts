@@ -2009,7 +2009,7 @@ function freshChoice({
   }
 
   const candidates =
-    denied && (implementedBy !== undefined || denied.kind !== "missing-cap")
+    denied && denied.kind !== "missing-cap"
       ? stageAlternatives(stage, primary, policy, snapshot.settings, models)
       : [];
   for (const { model, authorization } of candidates) {
@@ -2026,10 +2026,7 @@ function freshChoice({
       selection: providerBlocked ? "fallback" : "diversity",
     });
   }
-  if (
-    primary.selection === "host-default" &&
-    (!providerBlocked || implementedBy !== undefined)
-  ) {
+  if (primary.selection === "host-default" && !providerBlocked) {
     const pace = standInStep(
       primary.model,
       implementedBy,
@@ -2066,7 +2063,7 @@ function freshChoice({
           : diversityWait(
               implementedBy,
               configurationProblem
-                ? "The runKinds.review stage has a configuration problem because every authorized choice uses that provider"
+                ? "The review stage has a configuration problem because every authorized choice uses that provider"
                 : diversityDenied
                   ? "No authorized choice on a different provider can launch"
                   : denied.reason,
