@@ -1341,18 +1341,26 @@ export function createHost(
         }
         const ending = reviewEnding ?? (await readEnding());
         const pr = ending.facts.openPullRequest;
+        // A hand-back that left its reviewed head unchanged fails only once
+        // that head's review is read; until then the run stays pending.
         if (
           issue &&
           pr &&
           !run.continuation.runKind &&
           run.continuation.target?.headCommit === pr.headCommit
         ) {
-          ending.facts.implementationReviews = await readImplementationReviews(
+          const reviews = await readImplementationReviews(
             name,
             platform,
             run.issue,
             pr.number,
           );
+          if (!reviews) {
+            run.ended = null;
+            record(run);
+            continue;
+          }
+          ending.facts.implementationReviews = reviews;
         }
         run.ownedPullRequests = ending.ownedPullRequests;
         run.mergeRelaunchHeads = ending.mergeRelaunchHeads;

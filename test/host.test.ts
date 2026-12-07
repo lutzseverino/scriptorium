@@ -11569,6 +11569,51 @@ for (const scenario of [
     }
   });
 
+test("an unchanged hand-back waits for its review records before review sees it again", async (t) => {
+  const bare = remote(t, kindsFiles);
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: ["state:ready"] }] },
+    remotes: { "acme/widgets": bare },
+  });
+  await run.tick();
+  const pr = { ...publishedPR(bare), number: 42 };
+  const issue = run.github.find("acme/widgets", 4);
+  issue.branchPullRequests.push(pr);
+  run.github.drafts.add(42);
+  run.launched[0].finish();
+  await run.drain();
+  await run.tick();
+  assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
+  run.github.reviews.set(pr.number, [
+    implementationReview(pr.headCommit, 1, "human-reviewer"),
+  ]);
+  run.launched[1].finish();
+  await run.drain();
+  await run.tick();
+  assert.equal(invocation(run.launched[2].options.prompt), "/implement #4");
+
+  // The hand-back pushes nothing while the review records are unreadable.
+  run.github.failedRequests.set(
+    "acme/widgets reviews",
+    new Error("review endpoint unavailable"),
+  );
+  run.launched[2].finish();
+  await run.drain();
+  await run.tick();
+  assert.equal(run.launched.length, 3, run.reports.join("\n"));
+  assert.deepEqual(issue.labels, ["state:ready", "factory:running"]);
+
+  run.github.failedRequests.delete("acme/widgets reviews");
+  await run.tick();
+  assert.equal(run.launched.length, 4);
+  assert.notEqual(invocation(run.launched[3].options.prompt), "/review #42");
+  assert.ok(
+    run.launched[3].options.prompt!.includes(
+      `PR #42 hand-back left non-holding head ${pr.headCommit} unchanged`,
+    ),
+  );
+});
+
 test("a version 3 triage label a person applied starts triage on the model policy's choice", async (t) => {
   const policy = {
     version: 1,
