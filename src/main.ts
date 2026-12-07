@@ -32,8 +32,9 @@ import { runEntryPoint } from "./runner.ts";
 const command = process.argv[2];
 if (command === "watch") {
   const interrupt = new AbortController();
+  // Keep handling signals until terminal restoration and output draining finish.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-    process.once(signal, () => interrupt.abort());
+    process.on(signal, () => interrupt.abort());
   let failed: Error | null = null;
   const outputFailed = (error: Error) => {
     failed ??= error;
@@ -66,9 +67,7 @@ if (command === "watch") {
       },
     },
     env: process.env,
-  });
-  // Drain queued output before exiting on an interrupt.
-  await lastWrite;
+  }).finally(() => lastWrite);
   if (failed)
     console.error(`Could not write the view: ${(failed as Error).message}`);
   process.exit(failed ? 1 : code);

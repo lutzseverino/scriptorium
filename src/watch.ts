@@ -48,6 +48,8 @@ export async function watch(
   const terminal = ports.terminal.isTTY && ports.env.TERM !== "dumb";
   const redraw = terminal && !ports.env.NO_COLOR;
   const interval = configuration.pollSeconds * 1000;
+  const resizeFailure = new AbortController();
+  const interrupted = AbortSignal.any([ports.interrupt, resizeFailure.signal]);
   let last: FrameObservation | undefined;
   let appended = false;
   const draw = () => {
@@ -71,11 +73,22 @@ export async function watch(
       appended = true;
     }
   };
-  if (redraw) ports.write(enter);
-  // A resize redraws the last observation at the new size without reading.
-  const removeResize = redraw ? ports.terminal.onResize?.(draw) : undefined;
+  let removeResize: (() => void) | undefined;
   try {
-    while (!ports.interrupt.aborted) {
+    if (redraw) {
+      ports.write(enter);
+      // Redraw the last observation without reading. A draw failure wakes the
+      // refresh loop so it can restore the terminal before passing it on.
+      removeResize = ports.terminal.onResize?.(() => {
+        if (interrupted.aborted) return;
+        try {
+          draw();
+        } catch (error) {
+          resizeFailure.abort(error);
+        }
+      });
+    }
+    while (!interrupted.aborted) {
       const now = ports.now();
       try {
         last = await observe(configuration, { now: () => now });
@@ -85,9 +98,11 @@ export async function watch(
           at: now,
         };
       }
+      if (resizeFailure.signal.aborted) break;
       draw();
-      await ports.sleep(interval, ports.interrupt);
+      await ports.sleep(interval, interrupted);
     }
+    resizeFailure.signal.throwIfAborted();
   } finally {
     removeResize?.();
     if (redraw) ports.write(leave);

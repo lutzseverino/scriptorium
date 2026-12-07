@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import fs, { readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { stripVTControlCharacters as strip } from "node:util";
+import { promisify, stripVTControlCharacters as strip } from "node:util";
 import { providerStatus } from "../src/events.ts";
 import type { Run } from "../src/factory.ts";
 import { readHostConfiguration } from "../src/host-configuration.ts";
@@ -370,6 +370,7 @@ test("watch refreshes through missing, malformed and legacy status in each termi
     ["piped", {}],
     ["colour", {}],
     ["plain", { NO_COLOR: "1" }],
+    ["dumb", { TERM: "dumb" }],
   ] as const) {
     const setup = await world(t, {
       repository: `test/${"long-repository".repeat(7)}`,
@@ -390,7 +391,7 @@ test("watch refreshes through missing, malformed and legacy status in each termi
       terminal: { isTTY: mode !== "piped", columns: () => 80, rows: () => 24 },
       async sleep(ms, signal) {
         assert.equal(ms, setup.configuration.pollSeconds * 1000);
-        assert.equal(signal, interrupt.signal);
+        assert.ok(!signal.aborted);
         switch (++reads) {
           case 1:
             writeFileSync(path, "{");
@@ -400,6 +401,7 @@ test("watch refreshes through missing, malformed and legacy status in each termi
             break;
           default:
             interrupt.abort();
+            assert.ok(signal.aborted);
         }
       },
     });
@@ -413,13 +415,86 @@ test("watch refreshes through missing, malformed and legacy status in each termi
     } else assert.equal(strip(writes.join("")), writes.join(""));
     for (const frame of frames) {
       const plain = strip(frame).trim();
-      assertFits(plain, 80, mode === "piped" ? Infinity : 24);
+      assertFits(
+        plain,
+        80,
+        mode === "piped" || mode === "dumb" ? Infinity : 24,
+      );
       assert.match(plain, /RECENT ACTIVITY {2}(?:\?|2\+)/);
     }
     assert.match(strip(frames[0]!), /status unavailable.*missing/i);
     assert.match(strip(frames[1]!), /status unavailable/);
     assert.match(strip(frames[2]!), /model unavailable/);
   }
+});
+
+test("the watch CLI restores the terminal after interrupts", async (t) => {
+  const { path } = await world(t);
+  const execFile = promisify(childProcess.execFile);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    for (const phase of ["refresh wait", "pending observation"] as const)
+      await t.test(`${signal} during ${phase}`, async () => {
+        const { stdout } = await execFile(
+          "python3",
+          ["test/fixtures/watch-pty.py", process.execPath, path, signal, phase],
+          { cwd: join(import.meta.dirname, ".."), timeout: 12_000 },
+        );
+        const { code, output, diagnostic } = JSON.parse(stdout);
+        assert.equal(code, 0, diagnostic);
+        assert.ok(output.startsWith("\x1b[?1049h\x1b[?25l"));
+        assert.ok(output.endsWith("\x1b[?25h\x1b[?1049l"));
+      });
+});
+
+test("a failed resize restores the terminal and removes its listener", async (t) => {
+  const { path } = await world(t);
+  const interrupt = new AbortController();
+  t.after(() => interrupt.abort());
+  const terminal = new EventEmitter();
+  const output: string[] = [];
+  const waiting = Promise.withResolvers<AbortSignal>();
+  const failure = new Error("could not format the resize time");
+  const brokenClock = new Date(now);
+  brokenClock.toISOString = () => {
+    throw failure;
+  };
+  let failNextResize = false;
+  const view = watch([path], {
+    now() {
+      if (!failNextResize) return now;
+      failNextResize = false;
+      return brokenClock;
+    },
+    write: (text) => output.push(text),
+    error: assert.fail,
+    interrupt: interrupt.signal,
+    async sleep(_ms, signal) {
+      waiting.resolve(signal);
+      await sleep(2000, undefined, { signal }).catch(() => {});
+    },
+    terminal: {
+      isTTY: true,
+      columns: () => 80,
+      onResize(listener) {
+        terminal.on("resize", listener);
+        return () => terminal.off("resize", listener);
+      },
+    },
+    env: {},
+  });
+  const refreshWait = await waiting.promise;
+  failNextResize = true;
+  // Dispatch both events outside watch's call stack, as the real terminal does.
+  assert.doesNotThrow(() => terminal.emit("resize"));
+  terminal.emit("resize");
+  assert.ok(refreshWait.aborted);
+  await assert.rejects(view, (error) => {
+    assert.equal(error, failure);
+    assert.equal(terminal.listenerCount("resize"), 0);
+    assert.equal(output.length, 3);
+    assert.equal(output[2], "\x1b[?25h\x1b[?1049l");
+    return true;
+  });
 });
 
 test("watch compatibility at its public entry points", async (t) => {
