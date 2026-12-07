@@ -5,6 +5,7 @@ import {
   isFactoryComment,
   issueComments,
   CommentPublicationHold,
+  modelAdmissionHold,
   stopAction,
   passContinuation,
   summaryLine,
@@ -1669,6 +1670,74 @@ for (const space of [350, 1_000])
     assert.ok(!visible().includes(brief));
     assert.ok(bodies.every((body) => fixture.comments[0]!.body.includes(body)));
   });
+
+test("a crowded review wait links to every candidate denial and reuses the notice", async () => {
+  const { fixture, bodies } = await nearlyFullPass(650);
+  const writer = consolidatedWriter(fixture);
+  const reason =
+    "requires a provider other than the implementing provider codex";
+  const sameProvider = {
+    kind: "review-diversity",
+    reason: "uses the implementing provider codex",
+  } as const;
+  const denied = {
+    kind: "provider-capacity",
+    reason: "claude-code already runs its cap of 1 agent",
+  } as const;
+  const hold = modelAdmissionHold(
+    {
+      stage: "review",
+      primary: {
+        provider: "codex",
+        model: "gpt-primary",
+        effort: "high",
+        source: "host-default",
+      },
+      actual: null,
+      authorization: "primary",
+      reason: "review-diversity",
+      primaryDenial: sameProvider,
+      diversity: { implementedBy: "codex", outcome: "waiting" },
+      declined: [1, 2, 3, 4].map((number) => ({
+        model: {
+          provider: "claude-code",
+          model: `claude-alternative-${number}`,
+          effort: "high",
+        },
+        authorization: "host-alternatives",
+        denial: denied,
+      })),
+    },
+    reason,
+  );
+  await writer.reconcileHolds(1, [hold]);
+  const report = fixture.comments.find(run)!;
+  assert.ok(report.body.includes(reason));
+  assert.ok([...report.body].length <= 65_536);
+  assert.ok(bodies.every((body) => report.body.includes(body)));
+  const notice = fixture.comments.find((comment) => comment.id !== report.id);
+  assert.ok(notice);
+  assert.ok(report.body.includes(`[Declined model candidates](${notice.url})`));
+  assert.ok(
+    notice.body.includes(
+      `Declined codex/gpt-primary@high (primary: ${sameProvider.reason})`,
+    ),
+  );
+  for (const number of [1, 2, 3, 4])
+    assert.ok(
+      notice.body.includes(
+        `Declined claude-code/claude-alternative-${number}@high (host alternatives: ${denied.reason})`,
+      ),
+    );
+
+  const restarted = consolidatedWriter(fixture);
+  const writes = fixture.writes.length;
+  await restarted.reconcileHolds(1, [hold]);
+  assert.equal(fixture.writes.length, writes);
+  await restarted.reconcileHolds(1, []);
+  assert.ok(!report.body.includes(notice.url));
+  assert.match(notice.body, /Resolved: this reason no longer holds the issue/);
+});
 
 for (const space of [350, 650, 1_000])
   test(`a fallback launch and terminal result keep their placement with ${space} characters left beside earlier inline evidence`, async () => {

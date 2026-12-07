@@ -9911,7 +9911,6 @@ const kindsConventions = {
     review: {
       skill: "review",
       arguments: "#{pullRequest}",
-      differentProvider: true,
     },
   },
 };
@@ -11166,7 +11165,7 @@ test("one host preserves version 2 conventions beside version 3 triage, implemen
   // Triage, implement and review share the pass's one run comment.
   assert.match(
     runComment(currentIssue),
-    /^### 🔄 Reviewing\n\n✅ Triage → ✅ Implement → 🔄 Review → ⬜ Merge\n\n\*\*Triage:\*\* .* · \[result\]\([^)]+\)\n\n\*\*Triage model:\*\* .*\n\n\*\*Implement:\*\* .* · \[result\]\([^)]+\)\n\n\*\*Implement model:\*\* .*\n\n\*\*Review model:\*\* .*diversity unavailable \(claude-code\)\n\n<sub>Factory run, edited in place · `[^`]+`, attempt 1, round 1 · /,
+    /^### 🔄 Reviewing\n\n✅ Triage → ✅ Implement → 🔄 Review → ⬜ Merge\n\n\*\*Triage:\*\* .* · \[result\]\([^)]+\)\n\n\*\*Triage model:\*\* .*\n\n\*\*Implement:\*\* .* · \[result\]\([^)]+\)\n\n\*\*Implement model:\*\* .*\n\n\*\*Review model:\*\* .*\n\n<sub>Factory run, edited in place · `[^`]+`, attempt 1, round 1 · /,
   );
   assert.deepEqual(
     ["triage", "implement"].map((phase) => {
@@ -11443,12 +11442,36 @@ for (const scenario of [
 ] as const)
   test(`a draft PR gets one hand-back with ${scenario}`, async (t) => {
     const holds = scenario === "holds" || scenario === "closed predecessor";
-    const bare = remote(t, kindsFiles);
+    const bare = remote(t, {
+      ...kindsFiles,
+      ".scriptorium/config.json": JSON.stringify({
+        ...kindsConventions,
+        runKinds: {
+          ...kindsConventions.runKinds,
+          review: {
+            ...kindsConventions.runKinds.review,
+            differentProvider: true,
+          },
+        },
+      }),
+    });
     const run = host(t, {
       repositories: {
         "acme/widgets": [{ number: 4, labels: ["state:ready"] }],
       },
       remotes: { "acme/widgets": bare },
+      configuration: {
+        models: {
+          effort: "high",
+          default: "claude-sonnet-5-5",
+          retry: "gpt-5.5",
+          alternatives: {
+            review: ["claude-opus-5-5", "gpt-5.5", "gpt-5.4", "gpt-5.3"],
+          },
+        },
+        actionRequestJournalConsumed: true,
+      },
+      usage: { codex: 90 },
     });
     await run.tick();
     assert.equal(invocation(run.launched[0].options.prompt), "/implement #4");
@@ -11464,24 +11487,48 @@ for (const scenario of [
     await run.drain();
 
     await run.tick();
+    assert.equal(run.launched.length, 1);
+    const admission = run
+      .status()
+      .modelAdmissions.find(
+        ({ issue, kind }: { issue: number; kind: string }) =>
+          issue === 4 && kind === "skip",
+      );
+    assert.equal(
+      admission?.modelDecision.diversity.implementedBy,
+      "claude-code",
+    );
+    assert.equal(admission?.modelDecision.declined.length, 4);
+    const waiting = runComment(issue);
+    assert.match(waiting, /implementing provider claude-code/);
+    assert.match(
+      waiting,
+      /Declined claude-code\/claude-sonnet-5-5@high \(primary: uses the implementing provider claude-code\)/,
+    );
+    assert.match(
+      waiting,
+      /Declined claude-code\/claude-opus-5-5@high .*uses the implementing provider claude-code/,
+    );
+    for (const model of ["gpt-5.5", "gpt-5.4", "gpt-5.3"])
+      assert.ok(
+        waiting.includes(
+          `Declined codex/${model}@high (host alternatives: codex usage 90%`,
+        ),
+      );
+
+    run.usage.codex = 20;
+    await run.tick();
     assert.equal(run.launched.length, 2);
-    assert.equal(invocation(run.launched[1].options.prompt), "/review #42");
+    assert.equal(invocation(run.launched[1].options.prompt), "$review #42");
     assert.equal(run.launched[1].options.name, "acme/widgets#4");
     const review = recordOf(run.state, 4, 1);
     assert.equal(review.continuation.runKind, "review");
     assert.deepEqual(review.continuation.target.number, 42);
     assert.equal(review.continuation.implementedBy, "claude-code");
     assert.equal(review.continuation.handBacks, 0);
-    assert.equal(review.selection, "host-default");
-    // The host has no review default on another provider.
-    assert.equal(review.diversity, "unavailable");
-    assert.ok(
-      run.reports.some(
-        (line) =>
-          line.includes("acme/widgets#4 review runs on claude-code") &&
-          line.includes("provider diversity was unavailable"),
-      ),
-    );
+    assert.equal(review.selection, "diversity");
+    assert.equal(review.provider, "codex");
+    assert.equal(review.modelDecision.diversity.outcome, "satisfied");
     assert.match(review.log, /issue-4-review-attempt-1\.log$/);
 
     // The review left its PR a draft and returned its head to implement.
@@ -11495,19 +11542,27 @@ for (const scenario of [
         implementationReview("b".repeat(40), 2, "replacement[bot]"),
       ]);
     }
+    // Implement picks up the hand-back on Codex.
+    issue.labels.push("model:gpt-5.5");
     run.launched[1].finish();
     await run.drain();
     await run.tick();
     assert.equal(run.launched.length, 3);
     const handBack = run.launched[2].options.prompt!;
-    assert.equal(invocation(handBack), "/implement #4");
+    assert.equal(invocation(handBack), "$implement #4");
     assert.match(
       handBack,
       /Review hand-back: the latest review of PR #42 handed the work back \(hand-back 1 of at most 1, with 2 implementation attempts per PR\)/,
     );
-    assert.equal(recordOf(run.state, 4, 1).continuation.handBacks, 1);
+    const firstHandBack = recordOf(run.state, 4, 1);
+    assert.equal(firstHandBack.continuation.handBacks, 1);
+    assert.equal(firstHandBack.provider, "codex");
     assert.deepEqual(notices(issue), []);
-    assert.deepEqual(issue.labels, ["state:ready", "factory:running"]);
+    assert.deepEqual(issue.labels, [
+      "state:ready",
+      "factory:running",
+      "model:gpt-5.5",
+    ]);
 
     assert.match(
       runComment(issue),
@@ -11525,7 +11580,9 @@ for (const scenario of [
     run.launched[2].finish();
     await run.drain();
     await run.tick();
+    // The hand-back published a new head, so Claude Code can review it.
     assert.equal(invocation(run.launched[3].options.prompt), "/review #42");
+    assert.equal(recordOf(run.state, 4, 1).provider, "claude-code");
 
     run.github.reviews
       .get(pr.number)!
@@ -11568,6 +11625,61 @@ for (const scenario of [
       assert.equal(run.github.reviews.get(pr.number)?.length, 2);
     }
   });
+
+test("a retry that reopens its PR unchanged keeps the implementing provider for review diversity", async (t) => {
+  const bare = remote(t, {
+    ...kindsFiles,
+    ".scriptorium/config.json": JSON.stringify({
+      ...kindsConventions,
+      runKinds: {
+        ...kindsConventions.runKinds,
+        review: {
+          ...kindsConventions.runKinds.review,
+          differentProvider: true,
+        },
+      },
+    }),
+  });
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: ["state:ready"] }] },
+    remotes: { "acme/widgets": bare },
+    configuration: {
+      models: {
+        effort: "high",
+        default: "claude-sonnet-5-5",
+        retry: "gpt-5.5",
+        alternatives: { review: ["claude-opus-5-5", "gpt-5.5"] },
+      },
+      actionRequestJournalConsumed: true,
+    },
+    usage: { codex: 20 },
+  });
+  await run.tick();
+  assert.equal(invocation(run.launched[0].options.prompt), "/implement #4");
+  // Claude Code publishes the head, then the PR closes before the run ends.
+  const pr: PullRequest = { ...publishedPR(bare), number: 42, state: "closed" };
+  const issue = run.github.find("acme/widgets", 4);
+  issue.branchPullRequests.push(pr);
+  run.launched[0].finish();
+  await run.drain();
+  await run.tick();
+  assert.match(
+    run.launched[1]?.options.prompt ?? "",
+    /^\$implement #4\n\nFirst attempt failure: its pull request closed without merging/,
+  );
+
+  // The Codex retry reopens the PR without changing its head.
+  pr.state = "open";
+  run.github.drafts.add(42);
+  run.launched[1].finish();
+  await run.drain();
+  await run.tick();
+  assert.equal(invocation(run.launched[2]?.options.prompt), "$review #42");
+  assert.equal(
+    recordOf(run.state, 4, 1).continuation.implementedBy,
+    "claude-code",
+  );
+});
 
 test("an unchanged hand-back waits for its review records before review sees it again", async (t) => {
   const bare = remote(t, kindsFiles);

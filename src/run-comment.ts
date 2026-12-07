@@ -98,6 +98,7 @@ const primarySources = {
   "issue-label": "issue label",
   policy: "repository policy",
   "host-default": "host default",
+  recorded: "recorded model",
 };
 
 const modelAuthority = {
@@ -207,11 +208,39 @@ export function modelAdmissionHold(
   key: HoldKey = holdKeys.admission,
 ): Hold {
   const comment = commentModelDecision(decision);
+  const details = decision.diversity
+    ? [
+        ...(decision.primaryDenial
+          ? [
+              safeLine(
+                `Declined ${modelIdentity(decision.primary)} (primary: ${decision.primaryDenial.reason})`,
+              )!,
+            ]
+          : []),
+        ...modelCandidateExamples({
+          ...comment,
+          declinedCount: decision.declined.length,
+          declined: decision.declined,
+        }),
+        ...(decision.paceDeclined ?? []).map((candidate) => {
+          const reason =
+            candidate.kind === "no spare usage"
+              ? `${candidate.kind} (${candidate.spareUsage.reason})`
+              : "reason" in candidate
+                ? candidate.reason
+                : candidate.kind;
+          return safeLine(
+            `Declined ${candidate.broader} (host spare-usage rule: ${reason})`,
+          )!;
+        }),
+      ]
+    : modelCandidateExamples(comment);
   return {
     key,
     reason: safeLine(describeModelDecision(comment, reason))!,
-    details: modelCandidateExamples(comment),
+    details,
     brief: safeLine(reason)!,
+    ...(decision.diversity && details.length > 0 && { retainDetails: true }),
   };
 }
 
@@ -632,6 +661,7 @@ export type RunUpdate = {
     legacy(): Promise<string>;
   };
   holds?: Hold[];
+  holdDetailsLink?: string;
   final?: true;
   resume?: InputResume;
 };
@@ -792,6 +822,8 @@ type State = {
   entries?: PassEntry[];
   holds?: string[];
   holdDetails?: string[];
+  holdDetailsLink?: string;
+  retainHoldDetails?: true;
   holdHistory?: {
     phase: Phase;
     reason: string;
@@ -1123,6 +1155,14 @@ export function issueComments(
     const holdDetails =
       update.holds?.flatMap((hold) => hold.details ?? []) ??
       pass?.state.holdDetails;
+    const retainHoldDetails =
+      update.holds === undefined
+        ? pass?.state.retainHoldDetails
+        : update.holds.some((hold) => hold.retainDetails);
+    const holdDetailsLink =
+      update.holds === undefined
+        ? pass?.state.holdDetailsLink
+        : update.holdDetailsLink;
     const state: State = {
       phases: {
         ...phasesBefore,
@@ -1149,6 +1189,8 @@ export function issueComments(
       ...(pass?.state.entries && { entries: [...pass.state.entries] }),
       ...(holds?.length && { holds }),
       ...(holdDetails?.length && { holdDetails }),
+      ...(holdDetailsLink && { holdDetailsLink }),
+      ...(retainHoldDetails && { retainHoldDetails: true }),
       ...(holdHistory.length && { holdHistory }),
       ...((consolidates || pass?.state.entries || update.placement) && {
         phase: update.phase,
@@ -1284,6 +1326,8 @@ export function issueComments(
           question && entryText(question),
           state.holds?.map((reason) => `- ${contain(reason)}`).join("\n"),
           declinedModelDetails(state.holdDetails ?? []),
+          state.holdDetailsLink &&
+            `[Declined model candidates](${state.holdDetailsLink})`,
           phaseEvidence(),
         ]
           .filter(Boolean)
@@ -1322,7 +1366,8 @@ export function issueComments(
     };
     const modelForms = [0, 1, 2, 3] as const;
     const modelForm = (form: (typeof modelForms)[number]) => {
-      state.holdDetails = form ? undefined : recorded.holdDetails;
+      state.holdDetails =
+        form && !state.retainHoldDetails ? undefined : recorded.holdDetails;
       for (const [phase, decision, summary] of recorded.phases) {
         const facts = state.phases[phase]!;
         facts.modelDecision = form ? undefined : decision;
@@ -1470,8 +1515,8 @@ export function issueComments(
       fresh?: true,
     ): Promise<void> {
       const observed = observation && true;
-      if (!consolidates && !projectStop)
-        return reconcileHoldNotices(
+      if (!consolidates && !projectStop) {
+        await reconcileHoldNotices(
           tracker,
           issue,
           holds,
@@ -1479,6 +1524,8 @@ export function issueComments(
           observation?.comments,
           observed,
         );
+        return;
+      }
       const comments = observation?.comments ?? (await tracker.comments(issue));
       const evidence =
         observation?.evidence ??
@@ -1488,8 +1535,8 @@ export function issueComments(
       const pass = latestPass(
         comments.filter((comment) => !evidence.has(String(comment.id))),
       );
-      if (!pass || pass.state.final)
-        return reconcileHoldNotices(
+      if (!pass || pass.state.final) {
+        await reconcileHoldNotices(
           tracker,
           issue,
           holds,
@@ -1497,6 +1544,8 @@ export function issueComments(
           comments,
           observed,
         );
+        return;
+      }
       const phase =
         pass.state.phase ??
         phases.findLast((name) => pass.state.phases[name]) ??
@@ -1511,14 +1560,15 @@ export function issueComments(
         (projected.facts.state !== facts.state ||
           projected.facts.waits !== facts.waits ||
           (!projected.facts.waits && projected.facts.reason !== facts.reason));
-      const needsWrite = (projectedHolds: Hold[]) => {
+      const needsWrite = (projectedHolds: Hold[], link?: string) => {
         const reasons = projectedHolds.map((hold) => hold.reason);
         const details = projectedHolds.flatMap((hold) => hold.details ?? []);
         return (
           changed ||
           (consolidates &&
-            (JSON.stringify(reasons) !==
-              JSON.stringify(pass.state.holds ?? []) ||
+            (link !== pass.state.holdDetailsLink ||
+              JSON.stringify(reasons) !==
+                JSON.stringify(pass.state.holds ?? []) ||
               JSON.stringify(details) !==
                 JSON.stringify(pass.state.holdDetails ?? [])))
         );
@@ -1533,8 +1583,8 @@ export function issueComments(
           undefined,
           true,
         );
-      const writeHolds = async (projectedHolds: Hold[]) => {
-        if (!needsWrite(projectedHolds)) return;
+      const writeHolds = async (projectedHolds: Hold[], link?: string) => {
+        if (!needsWrite(projectedHolds, link)) return;
         remembered.set(issue, { comments, evidence });
         await write(
           issue,
@@ -1542,7 +1592,10 @@ export function issueComments(
             phase,
             facts,
             resume: pass.state.resume,
-            ...(consolidates && { holds: projectedHolds }),
+            ...(consolidates && {
+              holds: projectedHolds,
+              holdDetailsLink: link,
+            }),
           },
           undefined,
           {
@@ -1551,23 +1604,37 @@ export function issueComments(
           },
         );
       };
+      let linkedHolds: Hold[] = [];
       try {
         await writeHolds(holds);
       } catch (error) {
-        // An in-pass model wait stays in the run comment. When the pass has
-        // no room for its explanation, it carries the wait's own reason.
+        // Keep the wait inline. Reuse the compact hold notice when the
+        // diversity decision's candidate denials exceed the remaining room.
         if (
           !(error instanceof RunCommentCapacityHold) ||
           !holds.some((hold) => hold.brief !== undefined)
         )
           throw error;
+        linkedHolds = holds.filter((hold) => hold.retainDetails);
+        const link = linkedHolds.length
+          ? await reconcileHoldNotices(
+              tracker,
+              issue,
+              linkedHolds,
+              true,
+              comments,
+              observed,
+            )
+          : undefined;
         await writeHolds(
           holds.map(({ key, reason, brief }) => ({
             key,
             reason: brief ?? reason,
           })),
+          link,
         );
       }
+      if (linkedHolds.length) return;
       await reconcileHoldNotices(
         tracker,
         issue,

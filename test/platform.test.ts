@@ -2069,6 +2069,7 @@ test("a run's pull request is its repository's own, from a closing reference or 
     {
       number: 2,
       headBranch: "factory/issue-4",
+      headCommit: candidate.headCommit,
       state: "closed",
       createdAt: "2026-10-09T12:00:00Z",
     },
@@ -2084,6 +2085,7 @@ test("a run's pull request is its repository's own, from a closing reference or 
       {
         number: 2,
         headBranch: "factory/issue-4",
+        headCommit: candidate.headCommit,
         state: "open",
         createdAt: "2026-10-09T12:00:00Z",
       },

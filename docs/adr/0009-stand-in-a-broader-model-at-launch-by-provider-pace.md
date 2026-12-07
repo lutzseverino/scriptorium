@@ -34,6 +34,16 @@ expresses suitability for the work. The ordered stage policy supplies authority
 for an outage. A recorded relaunch keeps its selected model and provenance,
 including historical provider-unavailability stand-in reasons.
 
+## Amendment under #391
+
+The [owner's December 6, 2026 decision](https://github.com/lutzseverino/scriptorium/issues/391)
+makes requested review diversity a launch requirement. Every review selection,
+including a pace stand-in or a recorded relaunch, must use a provider different
+from the implement attempt that produced the PR. Admission waits when that
+provider is unknown or when the authorized choices cannot satisfy the
+requirement. A recorded relaunch waits on its selected model and keeps its
+provenance.
+
 ## Considered options
 
 - **Model guidance that names usage** (the interim of 2026-11-13): labellers
