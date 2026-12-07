@@ -218,13 +218,13 @@ function sections(text: string) {
 function assertFits(text: string, width: number, height = Infinity) {
   const lines = strip(text).split("\n");
   assert.ok(lines.length <= height, text);
-  for (const line of lines)
-    assert.ok(
-      [...line].length +
-        (line.match(/[\p{Emoji_Presentation}\u3001\u3002]/gu)?.length ?? 0) <=
-        width,
-      line,
-    );
+  for (const line of lines) {
+    // The test fixtures use these two-cell characters alongside single-cell text.
+    const extraCells =
+      line.match(/[\p{Emoji_Presentation}、。〈〉]/gu)?.length ?? 0;
+    const cells = [...line].length + extraCells;
+    assert.ok(cells <= width, `${cells} cells for width ${width}: ${line}`);
+  }
 }
 
 test("watch allocates 80-column frames in section priority order", async (t) => {
@@ -342,6 +342,25 @@ test("watch uses the same bounded rows for recorded text and terminal modes", as
         plain,
       );
       assert.equal(strip(plain), plain);
+    }
+  }
+});
+
+test("watch fits wide punctuation in pass failures", async (t) => {
+  const setup = await world(t);
+  const observed = await observe(setup.configuration, { now: () => now });
+  Object.assign(observed.budget.health.repositories[0]!.pass!, {
+    failingSince: ago(35),
+    failure: "〈x〉".repeat(26),
+  });
+
+  for (const width of [80, 120]) {
+    for (const colour of [false, true]) {
+      await t.test(`${width} columns, ${colour ? "colour" : "plain"}`, () => {
+        const frame = renderFrame(observed, { ...options(60), width, colour });
+        assert.match(strip(frame), /^\s*〈x〉/m);
+        assertFits(frame, width, 60);
+      });
     }
   }
 });

@@ -39,7 +39,7 @@ const span = (text: string, ...applied: Style[]): Span => ({
 
 // Wide East Asian and emoji characters take two terminal cells.
 const wide =
-  /[\p{Emoji_Presentation}\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u;
+  /[\p{Emoji_Presentation}\u1100-\u115f\u2329\u232a\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u;
 const zeroWidth = /[\p{Mn}\p{Me}\u200b-\u200f\u2060]/u;
 const pictograph = /\p{Extended_Pictographic}/u;
 
