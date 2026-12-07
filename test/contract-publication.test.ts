@@ -11,7 +11,12 @@ import {
   type RunResult,
 } from "../src/run-result.ts";
 import { reviewAttestation } from "../src/review-attestation.ts";
-import { contractResultHold, triageBacked } from "../src/contract-result.ts";
+import {
+  contractResultHold,
+  currentGrantNotice,
+  triageBacked,
+} from "../src/contract-result.ts";
+import { grantResultFormat } from "../src/contract-result-v5.ts";
 import {
   readContractMode,
   ContractPublicationHold,
@@ -200,7 +205,7 @@ for (const disclosure of [undefined, "Triage by the factory"]) {
     assert.equal(markers.length, 2);
     assert.ok(markers.every((line) => line.startsWith("<!--")));
 
-    // The installed v0.31.0 validator, with the published bytes and authenticated
+    // The installed validator, with the published bytes and authenticated
     // intake, must select a structurally valid body contract, regardless of footer wording.
     const snapshot = structuredClone(canonical.cases[2].snapshot);
     snapshot.issue.body = s.fixture.issue.body;
@@ -220,11 +225,8 @@ for (const disclosure of [undefined, "Triage by the factory"]) {
       publishedAt: "2026-10-01T00:00:00Z",
     };
     const decision = decideIssueContract(snapshot);
-    assert.equal(
-      decision.message,
-      "Valid triaged Agent Brief; awaiting authorized review.",
-      JSON.stringify(decision),
-    );
+    assert.equal(decision.exitCode, 0, decision.message);
+    assert.match(decision.message, /^Valid triaged Agent Brief[.;]/);
   });
 }
 
@@ -1149,6 +1151,7 @@ test("a heading-first prepared result passes Canon and waits for its posted noti
     permissions: {},
     event: { kind: "commentCreated", actor: { login: "factory[bot]" } },
     evaluatedAt: "2026-10-08T03:00:00Z",
+    sourceEdits: s.fixture.edits,
     seamsBoundary: {
       tag: "v0.26.0",
       commit: "a".repeat(40),
@@ -1164,9 +1167,15 @@ test("a heading-first prepared result passes Canon and waits for its posted noti
   const state = JSON.parse(
     line.slice("<!-- repo-canon:issue-contract-state ".length, -4),
   );
-  assert.equal(state.format, "repo-canon/issue-contract-state/v1");
-  assert.equal(state.publishedAt, null);
-  assert.equal(state.status, "awaiting-review");
+  if (state.format === grantResultFormat) {
+    assert.equal(state.contract.status, "valid");
+    assert.equal(state.contract.publishedAt, null);
+    assert.equal(state.grant.status, "absent");
+  } else {
+    assert.equal(state.format, "repo-canon/issue-contract-state/v1");
+    assert.equal(state.publishedAt, null);
+    assert.equal(state.status, "awaiting-review");
+  }
   s.fixture.controls.evaluation = false;
   s.fixture.comments.push({
     id: 100000,
@@ -1303,21 +1312,27 @@ test("a fresh trusted replacement notice stops a prepared result held before evi
     updatedAt: "2026-10-09T01:00:00Z",
     url: "fresh-brief",
   };
+  for (const comment of [older, fresh])
+    s.fixture.edits[comment.nodeId] = {
+      id: `created:${comment.nodeId}`,
+      editedAt: null,
+    };
   const notice = (evidence: typeof older, evaluatedAt: string) => {
     const decision = decideIssueContract({
       issue: s.fixture.issue,
-      comments: [
-        {
-          ...evidence,
-          node_id: evidence.nodeId,
-          created_at: evidence.createdAt,
-          updated_at: evidence.updatedAt,
-        },
-      ],
+      comments: (evidence === older ? [older] : [older, fresh]).map(
+        (comment) => ({
+          ...comment,
+          node_id: comment.nodeId,
+          created_at: comment.createdAt,
+          updated_at: comment.updatedAt,
+        }),
+      ),
       issueEvents: [],
       permissions: {},
       event: { kind: "commentCreated", actor: evidence.author },
       evaluatedAt,
+      sourceEdits: s.fixture.edits,
       seamsBoundary: {
         tag: "v0.26.0",
         commit: "a".repeat(40),
@@ -1680,7 +1695,8 @@ function direct() {
   s.fixture.controls.direct = true;
   s.fixture.issue.body = directTicket;
   s.fixture.evaluate();
-  const reviewed: string = s.fixture.result!.revision;
+  const first = s.fixture.result!;
+  const reviewed: string = (first.contract ?? first).revision;
   const accept = (revision = reviewed, labels = ["model:claude-opus-5-5"]) =>
     resultPost(
       {
@@ -1701,6 +1717,35 @@ const attestations = (s: ReturnType<typeof direct>) =>
   s.fixture.comments.filter((c) =>
     c.body.includes("<!-- repo-canon:review-attestation "),
   );
+
+async function assertAttestationBacksReadiness(s: ReturnType<typeof direct>) {
+  const [attestation] = attestations(s);
+  const comments = await s.connection.issueTracker.comments(4);
+  const copied = comments.map((c) =>
+    c.id === attestation.id ? { ...c, body: `${c.body}\n` } : c,
+  );
+  if (s.fixture.result!.format === grantResultFormat) {
+    const read = (discussion: typeof comments) =>
+      currentGrantNotice(s.connection, contractConfiguration, 4, discussion);
+    assert.equal((await read(comments))?.application?.actor, "factory[bot]");
+    assert.equal((await read(copied))?.current, false);
+    return;
+  }
+  const facts = {
+    comments,
+    labelChanges: s.fixture.changes,
+    ready: readyEvents(s).at(-1)!,
+    bodyEditTime: s.fixture.issue.bodyEditTime,
+    latestDeletion: null,
+  };
+  assert.equal(contractResultHold(facts, contractConfiguration), null);
+  assert.equal(triageBacked(facts, contractConfiguration), true);
+  assert.equal(
+    triageBacked({ ...facts, comments: copied }, contractConfiguration),
+    false,
+  );
+}
+
 // Run a body edit through the platform and the validator.
 function editBody(s: ReturnType<typeof direct>) {
   const { issue, edits } = s.fixture;
@@ -1756,7 +1801,10 @@ test("accepting the unchanged v5 revision removes triage and keeps the existing 
 
 test("an acceptance attests the reviewed revision, then applies readiness once after the matching notice", async () => {
   const s = direct();
-  assert.equal(s.fixture.result!.format, "repo-canon/issue-contract-state/v1");
+  const initial = s.fixture.result!;
+  if (initial.format === grantResultFormat)
+    assert.equal(initial.grant.status, "absent");
+  else assert.equal(initial.format, "repo-canon/issue-contract-state/v1");
   const link = await s.platform().postResult(4, s.accept(), s.resume());
   assert.ok(link);
   const [attestation] = attestations(s);
@@ -1772,10 +1820,17 @@ test("an acceptance attests the reviewed revision, then applies readiness once a
     /^<!-- scriptorium:run \{"run":"triage-7","outcome":"done"\} -->$/,
   );
   const result = s.fixture.result!;
-  assert.equal(result.format, "repo-canon/issue-contract-state/v4");
-  assert.equal(result.status, "approved");
-  assert.equal(result.revision, s.reviewed);
-  assert.equal(result.reviewer, "factory[bot]");
+  if (result.format === grantResultFormat) {
+    assert.equal(result.contract.status, "valid");
+    assert.equal(result.contract.revision, s.reviewed);
+    assert.equal(result.grant.status, "current");
+    assert.equal(result.grant.grantor, "factory[bot]");
+  } else {
+    assert.equal(result.format, "repo-canon/issue-contract-state/v4");
+    assert.equal(result.status, "approved");
+    assert.equal(result.revision, s.reviewed);
+    assert.equal(result.reviewer, "factory[bot]");
+  }
   assert.equal(result.factoryReview.run, "triage-7");
   assert.equal(result.factoryReview.attestation.id, String(attestation.id));
   assert.equal(readyEvents(s).length, 1);
@@ -1788,24 +1843,7 @@ test("an acceptance attests the reviewed revision, then applies readiness once a
   assert.equal(attestations(s).length, 1);
   assert.equal(readyEvents(s).length, 1);
 
-  // Admission reads the v4 approval as the factory's own readiness.
-  const comments = await s.connection.issueTracker.comments(4);
-  const facts = {
-    comments,
-    labelChanges: s.fixture.changes,
-    ready: readyEvents(s).at(-1)!,
-    bodyEditTime: s.fixture.issue.bodyEditTime,
-    latestDeletion: null,
-  };
-  assert.equal(contractResultHold(facts, contractConfiguration), null);
-  assert.equal(triageBacked(facts, contractConfiguration), true);
-  const copied = comments.map((c) =>
-    c.id === attestation.id ? { ...c, body: `${c.body}\n` } : c,
-  );
-  assert.equal(
-    triageBacked({ ...facts, comments: copied }, contractConfiguration),
-    false,
-  );
+  await assertAttestationBacksReadiness(s);
 });
 
 for (const [arrival, minutes] of [
@@ -1914,7 +1952,8 @@ test("a notice naming another revision after the attestation stops in the triage
   s.fixture.issue.labels = [];
   s.fixture.controls.evaluation = true;
   editBody(s);
-  assert.notEqual(s.fixture.result!.revision, s.reviewed);
+  const result = s.fixture.result!;
+  assert.notEqual((result.contract ?? result).revision, s.reviewed);
   await assert.rejects(
     s.platform().postResult(4, s.accept(), s.resume()),
     (error) =>
@@ -1935,14 +1974,18 @@ test("a body changed before the attestation stops without posting one", async ()
       error instanceof ContractPublicationStop &&
       /body changed after its review/.test(error.message),
   );
-  // The validator has not yet evaluated the edit: the issue's edit decides.
+  // With v5, a stale observation waits for the validator to evaluate the edit.
   const t = direct();
   t.fixture.controls.evaluation = false;
   editBody(t);
-  await assert.rejects(
-    t.platform().postResult(4, t.accept(), t.resume()),
-    ContractPublicationStop,
-  );
+  const publish = () => t.platform().postResult(4, t.accept(), t.resume());
+  if (t.fixture.result!.format === grantResultFormat) {
+    assert.equal(await publish(), null);
+    assert.equal(dispatches(t), 1);
+    t.fixture.controls.evaluation = true;
+    t.fixture.evaluate();
+  }
+  await assert.rejects(publish(), ContractPublicationStop);
   for (const run of [s, t]) {
     assert.equal(attestations(run).length, 0);
     assert.equal(readyEvents(run).length, 0);
@@ -1998,7 +2041,10 @@ for (const boundary of [
     assert.ok(await s.platform().postResult(4, s.accept(), s.resume()));
     assert.equal(attestations(s).length, 1);
     assert.equal(readyEvents(s).length, 1);
-    assert.equal(s.fixture.result!.status, "approved");
+    const result = s.fixture.result!;
+    if (result.format === grantResultFormat)
+      assert.equal(result.grant.status, "current");
+    else assert.equal(result.status, "approved");
     assert.equal(s.checkpoint?.readyRequested, true);
   });
 
@@ -2029,6 +2075,7 @@ for (const route of ["plain", "prepared", "body", "acceptance"] as const) {
     if (route === "prepared") s.fixture.controls.mode = "prepared";
     s.fixture.issue.labels.push("priority:low", "model:old", "MODEL:another");
     if (!acceptance) s.fixture.issue.labels.push("type:bug");
+    acceptance?.fixture.evaluate();
     const requested = acceptance
       ? acceptance.accept()
       : post(contractConfiguration, ["type:bug", "model:gpt-6.1-sol"]);
@@ -2059,6 +2106,7 @@ for (const route of ["plain", "prepared", "body", "acceptance"] as const) {
       const s = acceptance ?? setup();
       if (route === "prepared") s.fixture.controls.mode = "prepared";
       s.fixture.issue.labels.push(matching, "model:old");
+      acceptance?.fixture.evaluate();
       const requested = acceptance
         ? acceptance.accept(acceptance.reviewed, ["model:gpt-6.1-sol"])
         : post();
@@ -2086,6 +2134,7 @@ for (const route of ["plain", "prepared", "body", "acceptance"] as const) {
     const s = acceptance ?? setup();
     if (route === "prepared") s.fixture.controls.mode = "prepared";
     s.fixture.issue.labels.push("model:old");
+    acceptance?.fixture.evaluate();
     const requested = acceptance
       ? acceptance.accept(acceptance.reviewed, [])
       : post(contractConfiguration, ["type:enhancement"]);
@@ -2100,6 +2149,7 @@ for (const route of ["plain", "prepared", "body", "acceptance"] as const) {
     const s = acceptance ?? setup();
     if (route === "prepared") s.fixture.controls.mode = "prepared";
     s.fixture.issue.labels.push("model:old", "model:another");
+    acceptance?.fixture.evaluate();
     const requested = acceptance ? acceptance.accept() : post();
     if (route === "plain") delete requested.triage;
     const remove = s.connection.issueTracker.removeLabel;
@@ -2168,6 +2218,7 @@ for (const route of ["body", "acceptance"] as const) {
     const acceptance = route === "acceptance" ? direct() : undefined;
     const s = acceptance ?? setup();
     s.fixture.issue.labels.push("model:old");
+    acceptance?.fixture.evaluate();
     const requested = acceptance ? acceptance.accept() : post();
     const add = s.connection.issueTracker.addLabels;
     let interrupted = false;
@@ -2187,6 +2238,7 @@ for (const route of ["body", "acceptance"] as const) {
     s.fixture.issue.labels = s.fixture.issue.labels
       .filter((label) => label !== chosen)
       .concat("model:person");
+    acceptance?.fixture.evaluate();
     assert.ok(await s.platform().postResult(4, requested, s.resume()));
     assert.deepEqual(
       s.fixture.issue.labels.filter((label) => label.startsWith("model:")),
@@ -2246,12 +2298,14 @@ test("a newer consolidated report cannot replace the older prepared Agent Brief"
         node_id: comment.nodeId,
         updated_at: comment.updatedAt,
       })),
+      sourceEdits: s.fixture.edits,
     });
     const prefix = "<!-- repo-canon:issue-contract-state ";
     const line = result.feedback.body
       .split("\n")
       .find((line: string) => line.startsWith(prefix));
-    return JSON.parse(line.slice(prefix.length, -4));
+    const state = JSON.parse(line.slice(prefix.length, -4));
+    return state.contract ?? state;
   };
   const before = select([evidence]);
   assert.equal(before.source.id, String(evidence.id));
@@ -2309,22 +2363,5 @@ test("condensed acceptance keeps authenticated evidence separate from report not
   assert.ok(report.body.includes(s.checkpoint!.notice!));
   assert.equal(readyEvents(s).length, 1);
   assert.equal(attestations(s).length, 1);
-  const comments = await s.connection.issueTracker.comments(4);
-  const facts = {
-    comments,
-    labelChanges: s.fixture.changes,
-    ready: readyEvents(s)[0]!,
-    bodyEditTime: s.fixture.issue.bodyEditTime,
-    latestDeletion: null,
-  };
-  assert.equal(triageBacked(facts, contractConfiguration), true);
-  const copied = comments.map((comment) =>
-    comment.id === attestations(s)[0]!.id
-      ? { ...comment, body: `${comment.body}\n` }
-      : comment,
-  );
-  assert.equal(
-    triageBacked({ ...facts, comments: copied }, contractConfiguration),
-    false,
-  );
+  await assertAttestationBacksReadiness(s);
 });

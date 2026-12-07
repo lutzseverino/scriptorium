@@ -206,20 +206,14 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
         user: { login: issue.author!.login },
         created_at: issue.createdAt,
       },
-      comments: [...comments, ...(f ? [f] : [])]
-        .filter(
-          (c) =>
-            controls.reviewAttestations ||
-            !c.body.includes("<!-- repo-canon:review-attestation "),
-        )
-        .map((c) => ({
-          id: c.id,
-          node_id: c.nodeId,
-          user: { login: c.author?.login },
-          body: c.body,
-          created_at: c.createdAt,
-          updated_at: c.updatedAt,
-        })),
+      comments: [...comments, ...(f ? [f] : [])].map((c) => ({
+        id: c.id,
+        node_id: c.nodeId,
+        user: { login: c.author?.login },
+        body: c.body,
+        created_at: c.createdAt,
+        updated_at: c.updatedAt,
+      })),
       issueEvents: changes.map((c) => ({
         id: c.id,
         event: c.action === "added" ? "labeled" : "unlabeled",
@@ -233,10 +227,10 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
       permissions: { owner: { role: "admin" } },
       bodyRevision: { id: issue.nodeId, lastEditedAt: issue.bodyEditTime },
       evaluatedAt: time,
-      triageResult: contractConfiguration.triageResult,
-      sourceEdits: Object.fromEntries(
-        comments.map((c) => [c.nodeId!, edits[c.nodeId!]]),
-      ),
+      triageResult: controls.reviewAttestations
+        ? contractConfiguration.triageResult
+        : null,
+      sourceEdits: edits,
       blockedBy: [],
       parent: null,
     });
