@@ -67,6 +67,11 @@ import {
 } from "./label-roles.ts";
 import { readModelPolicy, type ModelPolicy } from "./model-policy.ts";
 import {
+  handBackLimit,
+  implementationAttemptLimit,
+  implementationLimitFailure,
+} from "./implementation-attempts.ts";
+import {
   decideFactory,
   parentRepositories,
   releasedWorkHold,
@@ -77,6 +82,7 @@ import {
   type Continuation,
   type Decision,
   type Issue,
+  type ImplementationRefusal,
   type Pause,
   type Repository,
   type Run,
@@ -309,6 +315,7 @@ type Pass = {
   // The open issues carrying the version 3 owner label, as this pass read
   // them; null without that label or when the read did not happen.
   ownerWaits: OwnerWaits | null;
+  recordedPullRequests?: ReadonlyMap<number, Set<number>>;
 };
 
 export function createHost(
@@ -1057,6 +1064,48 @@ export function createHost(
           record(run);
           continue;
         }
+        const stopping =
+          run.result &&
+          !("invalid" in run.result) &&
+          run.result.outcome === "stop";
+        const readEnding = () =>
+          observeEnding(
+            { ...reads, ...recoveryReads(name, run.issue) },
+            issue,
+            ended,
+          );
+        // A review can report failure before the host reads the two heads
+        // that justify it. Keep the run pending until that read succeeds.
+        const reviewEnding =
+          ended.review && issue && !stopping && !isStopped(issue.labels, labels)
+            ? await readEnding()
+            : undefined;
+        const reviewedPR = reviewEnding?.facts.openPullRequest;
+        if (reviewEnding && reviewedPR) {
+          const reviews = await readImplementationReviews(
+            name,
+            platform,
+            run.issue,
+            reviewedPR.number,
+          );
+          if (!reviews) {
+            run.ended = null;
+            record(run);
+            continue;
+          }
+          reviewEnding.facts.implementationReviews = reviews;
+          if (
+            reviewedPR.draft &&
+            !reviews.nonHoldingHeads.includes(reviewedPR.headCommit) &&
+            !reviews.holdingHeads.includes(reviewedPR.headCommit) &&
+            !reviews.nonHoldingHeads.includes(
+              run.continuation.target?.headCommit ?? "",
+            )
+          )
+            report(
+              `${name}#${run.issue} PR #${reviewedPR.number} has no complete review of ${reviewedPR.headCommit}; a hand-back waits for its review`,
+            );
+        }
         // The result's comment and labels land before its ending is
         // observed, so the ending reads the state it asked for.
         if (
@@ -1290,11 +1339,29 @@ export function createHost(
           record(run);
           mark(run, "lastPublication");
         }
-        const ending = await observeEnding(
-          { ...reads, ...recoveryReads(name, run.issue) },
-          issue,
-          ended,
-        );
+        const ending = reviewEnding ?? (await readEnding());
+        const pr = ending.facts.openPullRequest;
+        // A hand-back that left its reviewed head unchanged fails only once
+        // that head's review is read; until then the run stays pending.
+        if (
+          issue &&
+          pr &&
+          !run.continuation.runKind &&
+          run.continuation.target?.headCommit === pr.headCommit
+        ) {
+          const reviews = await readImplementationReviews(
+            name,
+            platform,
+            run.issue,
+            pr.number,
+          );
+          if (!reviews) {
+            run.ended = null;
+            record(run);
+            continue;
+          }
+          ending.facts.implementationReviews = reviews;
+        }
         run.ownedPullRequests = ending.ownedPullRequests;
         run.mergeRelaunchHeads = ending.mergeRelaunchHeads;
         run.ended = {
@@ -1310,7 +1377,10 @@ export function createHost(
         unobserved.delete(run);
         record(run);
       }
-      repository.ownedPullRequests = recordedPullRequests(name);
+      pass.recordedPullRequests = recordedPullRequests(name, provenance);
+      repository.ownedPullRequests = [
+        ...pass.recordedPullRequests.values(),
+      ].flatMap((numbers) => [...numbers]);
       repository.claims = await readClaims(name, platform, issues, reads);
       pass.read = repository;
       // Only a complete successful platform pass establishes absence. Scan
@@ -1483,11 +1553,25 @@ export function createHost(
         {
           issue: number,
           since: inputResume?.since,
+          review: Boolean(
+            issue && !inputResume && !isStopped(issue.labels, labels),
+          ),
           continuation: {
             target: inputResume?.review?.target ?? issue?.pullRequest?.target,
           },
         },
       );
+      const pr = ending.facts.openPullRequest;
+      if (pr?.draft) {
+        ending.facts.implementationReviews = await readImplementationReviews(
+          name,
+          platform,
+          number,
+          pr.number,
+        );
+        if (!ending.facts.implementationReviews)
+          delete ending.facts.mergeCandidate;
+      }
       const claim: Claim = {
         issue: number,
         ...(inputResume && {
@@ -1568,28 +1652,31 @@ export function createHost(
       : [];
   }
 
-  function recordedPullRequests(name: string): number[] {
+  function recordedPullRequests(name: string, provenance: Provenance[]) {
+    const byIssue = new Map<number, Set<number>>();
+    const remember = (issue: number, numbers: number[]) => {
+      if (!numbers.length) return;
+      const owned = byIssue.get(issue) ?? new Set<number>();
+      for (const number of numbers) owned.add(number);
+      byIssue.set(issue, owned);
+    };
+    for (const record of provenance)
+      remember(record.issue, record.ownedPullRequests ?? []);
     const path = directory(name).runs;
-    const archived = readProvenance(name).flatMap(
-      (record) => record.ownedPullRequests ?? [],
-    );
-    return existsSync(path)
-      ? [
-          ...archived,
-          ...readdirSync(path)
-            .filter((file) => /^issue-\d+-attempt-\d+\.json$/.test(file))
-            .flatMap((file) => {
-              const run: Partial<Run> & Pick<Continuation, "target"> =
-                JSON.parse(readFileSync(join(path, file), "utf8"));
-              // Settled legacy records are not migrated by startup.
-              const target = run.continuation?.target ?? run.target;
-              return [
-                ...(run.ownedPullRequests ?? []),
-                ...(target ? [target.number] : []),
-              ];
-            }),
-        ]
-      : archived;
+    for (const file of existsSync(path) ? readdirSync(path) : []) {
+      const match = /^issue-(\d+)-attempt-\d+\.json$/.exec(file);
+      if (!match) continue;
+      const run: Partial<Run> & Pick<Continuation, "target"> = JSON.parse(
+        readFileSync(join(path, file), "utf8"),
+      );
+      // Settled legacy records are not migrated by startup.
+      const target = run.continuation?.target ?? run.target;
+      remember(Number(match[1]), [
+        ...(run.ownedPullRequests ?? []),
+        ...(target ? [target.number] : []),
+      ]);
+    }
+    return byIssue;
   }
 
   // Replaces the run's record whole and at once, so a signal handler can
@@ -1796,6 +1883,64 @@ export function createHost(
         }
       }
     }
+  }
+
+  async function readImplementationReviews(
+    name: string,
+    platform: RepositoryPlatform,
+    issue: number,
+    pullRequest: number,
+  ) {
+    try {
+      return await platform.implementationReviews(pullRequest);
+    } catch (error) {
+      report(
+        `${name}#${issue} PR #${pullRequest} review records could not be read: ${platformFailureDetail(error)}`,
+      );
+      return null;
+    }
+  }
+
+  // A continuation names the PR it can change. A fresh launch checks the
+  // candidates it might reuse, even if no host run survived.
+  async function implementationRefusal(
+    decision: Decision & { kind: "launch" },
+    pass: Pass,
+  ): Promise<ImplementationRefusal | null> {
+    const { issue, continuation } = decision;
+    const platform = pass.platform!;
+    const target = continuation.target ?? continuation.mergeRelaunch;
+    const previous = find(decision);
+    const item = pass.read?.issues.find(({ number }) => number === issue);
+    const targets = new Set([
+      ...(pass.recordedPullRequests?.get(issue) ?? []),
+      ...(previous?.ownedPullRequests ?? []),
+      ...(item?.pullRequest ? [item.pullRequest.target.number] : []),
+      ...(continuation.inputResume?.pullRequests ?? [])
+        .filter((pr) => pr.state !== "merged")
+        .map(({ number }) => number),
+    ]);
+    const pullRequests = target
+      ? [target.number]
+      : await platform
+          .implementationPullRequests(issue, [...targets])
+          .catch((error: unknown) => ({
+            reason: `its pull requests could not be read: ${platformFailureDetail(error)}`,
+          }));
+    if ("reason" in pullRequests) return pullRequests;
+    for (const number of pullRequests) {
+      const reviews = await readImplementationReviews(
+        pass.name,
+        platform,
+        issue,
+        number,
+      );
+      if (!reviews)
+        return { reason: `PR #${number} review records could not be read` };
+      const failure = implementationLimitFailure(number, reviews);
+      if (failure) return { reason: failure, exhausted: true };
+    }
+    return null;
   }
 
   async function launch(decision: Decision & { kind: "launch" }, pass: Pass) {
@@ -2124,7 +2269,10 @@ export function createHost(
           state: "running",
           ...runFacts(run),
           link: undefined,
-          summary: undefined,
+          summary:
+            kind === "implement" && continuation.target
+              ? `Hand-back ${handBackLimit} of ${handBackLimit} · implementation attempt ${implementationAttemptLimit} of ${implementationAttemptLimit}`
+              : undefined,
         },
       },
     );
@@ -2347,6 +2495,10 @@ export function createHost(
             : run
               ? phaseOf(run)
               : "implement";
+        if (decision.implementationLimit)
+          report(
+            `${decision.repository}#${decision.issue} implement refused: ${decision.failure}`,
+          );
         await tell(
           pass,
           issue,
@@ -2366,6 +2518,7 @@ export function createHost(
           {
             key: `failed:${run?.provenance?.id ?? "claim"}`,
             failed: labels.failed,
+            ...(decision.implementationLimit && { retry: null }),
             reason: decision.failure,
             unpushable: decision.unpushedChanges
               ?.map((path) => `\`${path}\``)
@@ -2605,7 +2758,33 @@ export function createHost(
       }
       repository.retainedCloneBranches = branches;
     }
-    const decisions = decideFactory(snapshot, registry);
+    let decisions = decideFactory(snapshot, registry);
+    // Inspect only the implement launches the other gates admit. A refusal
+    // returns its slot to the queue, where the next candidate gets checked.
+    const checked = new Set<string>();
+    for (;;) {
+      let refused = false;
+      for (const decision of decisions) {
+        if (
+          decision.kind !== "launch" ||
+          decision.continuation.runKind !== undefined
+        )
+          continue;
+        const key = `${decision.repository}#${decision.issue}`;
+        if (checked.has(key)) continue;
+        checked.add(key);
+        const pass = passes.find(({ name }) => name === decision.repository)!;
+        const refusal = await implementationRefusal(decision, pass);
+        if (!refusal) continue;
+        (pass.read!.implementationRefusals ??= new Map()).set(
+          decision.issue,
+          refusal,
+        );
+        refused = true;
+      }
+      if (!refused) break;
+      decisions = decideFactory(snapshot, registry);
+    }
     const queues = readyQueue(snapshot, decisions, registry);
     // Hold comments retry independently; their availability never prevents
     // a time-limit stop or settlement of existing work.

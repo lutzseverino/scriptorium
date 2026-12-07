@@ -1921,7 +1921,7 @@ test("a run's pull request is its repository's own, from a closing reference or 
     title: "Change",
     body: "",
     createdAt: "2026-10-09T12:00:00Z",
-    author: { __typename: "User", login: "factory" },
+    author: { __typename: "Bot", login: "factory" },
     headRefName: "factory/issue-4",
     headRefOid: "a".repeat(40),
     baseRefName: "main",
@@ -1931,12 +1931,12 @@ test("a run's pull request is its repository's own, from a closing reference or 
   });
   const answers = (closing: unknown[], branch: unknown[], viewerStatus = 200) =>
     github((request, body) => {
-      if (request === "GET /user")
+      if (request === "FactoryFilingAccount")
         return {
           status: viewerStatus,
           data:
             viewerStatus === 200
-              ? { login: "factory", type: "User" }
+              ? { data: { viewer: { login: "factory", __typename: "Bot" } } }
               : { message: "Resource not accessible by integration" },
         };
       if (request === "FactoryPullRequestDraft")

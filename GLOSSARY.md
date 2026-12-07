@@ -68,8 +68,8 @@ _Avoid_: Approval hold, owner hold
 
 **Hand-back**:
 A review's return of its pull request, still a draft, to implement on the same
-pull request with the review as its input, which an issue's reviews may make
-at most twice.
+pull request with the review as its input. The factory allows one hand-back
+and two implementation attempts per pull request.
 _Avoid_: Rejection, retry
 
 **Model policy**:

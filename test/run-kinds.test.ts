@@ -169,6 +169,13 @@ function ended(
       timedOut: false,
       pullRequest: "open",
       openPullRequest: { ...pr, ...(draft && { draft: true as const }) },
+      ...(draft &&
+        details.continuation?.runKind === "review" && {
+          implementationReviews: {
+            nonHoldingHeads: [pr.headCommit],
+            holdingHeads: [],
+          },
+        }),
     },
     ...details,
   });
@@ -1466,36 +1473,26 @@ test("an implement run ending with a draft PR starts review on that PR, quietly 
   );
 });
 
-test("a review left a draft hands back to implement on the same PR, at most twice", () => {
-  const review = (handBacks: number) =>
-    ended(
-      {
-        continuation: { runKind: "review", handBacks },
-        provider: "provider-b",
-      },
-      true,
-    );
-  for (const handBacks of [0, 1]) {
-    const decisions = decide({
-      issues: [issue(4, claimed)],
-      runs: [review(handBacks)],
-    });
-    assert.deepEqual(decisions[0], { kind: "keep", ...at, quiet: true });
-    const launch = launchOf(decisions)!;
-    assert.equal(launch.continuation.runKind, undefined);
-    assert.deepEqual(launch.continuation.target, pr);
-    assert.equal(launch.continuation.handBacks, handBacks + 1);
-    assert.equal(launch.continuation.attempt, 1);
-  }
-  const exhausted = review(2);
-  assert.deepEqual(decide({ issues: [issue(4, claimed)], runs: [exhausted] }), [
-    {
-      kind: "fail",
-      ...at,
-      failure: "its review rounds did not converge after 2 hand-backs",
-      log: exhausted.log,
-    },
-  ]);
+test("a recorded non-holding review hands a draft back on the same PR", () => {
+  const decisions = decide({
+    issues: [issue(4, claimed)],
+    runs: [
+      ended(
+        {
+          continuation: { runKind: "review", handBacks: 2 },
+          provider: "provider-b",
+        },
+        true,
+      ),
+    ],
+  });
+  assert.deepEqual(decisions[0], { kind: "keep", ...at, quiet: true });
+  const launch = launchOf(decisions)!;
+  assert.equal(launch.continuation.runKind, undefined);
+  assert.deepEqual(launch.continuation.target, pr);
+  assert.equal(launch.continuation.handBacks, 1);
+  assert.equal(launch.continuation.attempt, 1);
+
   // The hand-back's implement run, ending on that PR, starts the next round.
   const next = launchOf(
     decide({

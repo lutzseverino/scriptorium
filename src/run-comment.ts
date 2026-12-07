@@ -666,11 +666,13 @@ class RunCommentCapacityHold extends CommentPublicationHold {}
 // label that names it, for a stop the labels of its asked and answering
 // roles under their role names and the work readiness resumes, and for a
 // failure why, which paths a person with permission must push and, for a
-// triage run, the triage label that triggers it again. A triage-state stop
+// triage run, the triage label that triggers it again. A permanent
+// implementation refusal suppresses retry instructions. A triage-state stop
 // no trusted trigger answers yet gives why as its reason.
 export type Action = {
   key: string;
   failed?: string;
+  retry?: null;
   stopped?: string;
   gate?: string;
   reason?: string;

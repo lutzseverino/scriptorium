@@ -55,7 +55,6 @@ import {
   type ParentRepositories,
 } from "./readiness.ts";
 import {
-  handBackLimit,
   settleEnding,
   type EndingFacts,
   type Retry,
@@ -142,9 +141,8 @@ export type Continuation = {
   // The delivery task, retained through interruptions and provider pauses.
   mergeRelaunch?: MergeRelaunch;
   inputResume?: InputResume;
-  // The PR a review or a review's hand-back works on, the hand-backs its
-  // issue's reviews have made, and, for a review, the provider of the
-  // implement attempt that produced the PR.
+  // The PR a review or hand-back works on, the hand-back count for display,
+  // and, for a review, the provider of the implement attempt it reviews.
   target?: MergeRelaunch;
   handBacks?: number;
   implementedBy?: string;
@@ -188,6 +186,8 @@ export type Run = {
 // A running- or paused-labelled issue that no run on the host holds.
 export type Claim = EndingFacts & { issue: number; inputResume?: InputResume };
 
+export type ImplementationRefusal = { reason: string; exhausted?: true };
+
 // One repository the host configuration lists, as this pass read it: its open
 // issues and its claims. A paused repository claims and launches nothing,
 // while its runs keep settling, and so does a factory-held one, except that a
@@ -205,6 +205,8 @@ export type Repository = {
   issues: Issue[];
   claims: Claim[];
   ownedPullRequests?: number[];
+  // Decisions from the PR's live review records, scoped to this pass.
+  implementationRefusals?: Map<number, ImplementationRefusal>;
   // Absent entries get a prepared checkout. Null means a retained clone's
   // checked-out branch could not be established.
   retainedCloneBranches?: ReadonlyMap<number, string | null>;
@@ -401,6 +403,7 @@ export type Decision = { repository: string; issue: number } & (
       failure: string;
       log: string | null;
       unpushedChanges?: string[];
+      implementationLimit?: true;
     }
   // Retains the claim, telling the issue it awaits merge, and why the run
   // ended, unless a run kind takes the PR next.
@@ -962,7 +965,7 @@ function continuation(
   const open =
     ended?.pullRequest === "open" ? ended.openPullRequest : undefined;
   const pullRequest = open && pullRequestIdentity(open);
-  const handBacks = previous?.continuation.handBacks ?? 0;
+  const nonHoldingHeads = ended?.implementationReviews?.nonHoldingHeads;
   const handoff: ContinuationState | undefined =
     reviews && previous && pullRequest && !isStopped(issue.labels, labels)
       ? previous.continuation.runKind === undefined
@@ -970,12 +973,23 @@ function continuation(
             kind: "review",
             target: pullRequest,
             implementedBy: previous.provider,
-            handBacks,
+            handBacks: previous.continuation.handBacks ?? 0,
           }
         : previous.continuation.runKind === "review" &&
             open.draft &&
-            handBacks < handBackLimit
-          ? { kind: "handBack", target: pullRequest, handBacks: handBacks + 1 }
+            !ended?.implementationReviews?.holdingHeads.includes(
+              pullRequest.headCommit,
+            ) &&
+            nonHoldingHeads?.some(
+              (head) =>
+                head === pullRequest.headCommit ||
+                head === previous.continuation.target?.headCommit,
+            )
+          ? {
+              kind: "handBack",
+              target: pullRequest,
+              handBacks: nonHoldingHeads.length,
+            }
           : undefined
       : reviews &&
           claim?.inputResume?.review &&
@@ -1424,6 +1438,22 @@ function admit(
       `the retained clone is on ${checkoutBranch}, expected ${expectedBranch}`,
     );
   if (next.exclusions) return next.exclusions;
+  const refusal =
+    next.launch.runKind === undefined
+      ? repository.implementationRefusals?.get(issue.number)
+      : undefined;
+  if (refusal)
+    return refusal.exhausted
+      ? [
+          {
+            kind: "fail",
+            ...at,
+            failure: refusal.reason,
+            log: next.previous?.log ?? null,
+            implementationLimit: true,
+          },
+        ]
+      : skipped(next, refusal.reason);
   const repositoryHeld = repositoryGate(
     repository,
     rules.factoryHold === "all" ? [] : next.own,

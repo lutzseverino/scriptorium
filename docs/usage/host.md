@@ -1598,11 +1598,17 @@ once its issue leaves the triage state, releasing its claim, and fails when it
 ended with the issue still in triage. Every other done result leaves delivery
 to the rows below it. With review on, a pull request left open hands off instead of awaiting
 merge, as [run kinds](factory-configuration.md#handoffs) describe: an
-implement run's PR starts review, and a review's PR left a draft starts a
-hand-back to implement on the same PR, at most twice. A review that would
-hand back a third time fails the issue because its rounds did not converge. A handed-off PR does not
-await merge. A review that marked its PR ready and left it open
-awaits merge like any other run.
+implement run's PR starts review. A complete non-holding review of a draft
+PR hands work back to implement on the same PR, with one hand-back and two
+implementation attempts allowed per PR. The factory counts distinct heads
+whose latest complete review left findings open. It includes every review
+author and keeps counting earlier heads after a rebase. A retry before review
+continues the same implementation attempt. Once two heads count, the issue
+fails for non-convergence and the failure names the PR and both reviewed
+heads. Every implement launch checks the PR's review records, including after
+renewed readiness, a needs-input answer or a host restart. A failed read
+holds implementation and reports the reason. A review that marked its PR
+ready and left it open awaits merge like any other run.
 
 An ended run awaiting merge shows it on the Merge line of its
 [run comment](#run-comments), with why the run ended, and the factory retains

@@ -18,6 +18,10 @@ import type {
 import { heldPullRequests } from "./repository-holds.ts";
 import { isStopped } from "./label-roles.ts";
 import {
+  implementationLimitFailure,
+  type ImplementationReviews,
+} from "./implementation-attempts.ts";
+import {
   runBranch,
   type InputResume,
   type MergeRelaunch,
@@ -36,6 +40,8 @@ export type EndingFacts = {
   // The one open PR the run owns, and for a review run whether it is still a
   // draft, whatever its base.
   openPullRequest?: MergeRelaunch & { draft?: true };
+  // The PR's complete reviews as read on this pass.
+  implementationReviews?: ImplementationReviews | null;
   // Paths under the host's unpushable paths in commits the remote lacks.
   unpushedChanges?: string[];
 };
@@ -221,15 +227,12 @@ export type SettlingRun = Pick<Run, "repository" | "issue" | "continuation"> & {
 };
 export type Retry = { run: SettlingRun; failure: string };
 
-// The hand-backs an issue's reviews may make before its rounds fail.
-export const handBackLimit = 2;
-
 // Ended runs and orphaned claims settle through one table, in order. A closed
-// issue is done. The run's result comes first: a normally exited run without
-// a valid one fails with the reason, a failed result fails with its own, and
-// a stop releases the claim, keeping its work and PR, once the host applied
-// its state. Triage changes no code, so a triage run without a result ends
-// once its issue leaves the triage label. The platform and branch decide the
+// issue is done. A stop releases the claim, keeping its work and PR. A
+// non-holding review or an orphaned draft can fail at the implementation
+// limit. Otherwise a normally exited run without a valid result fails with
+// the reason, and a failed result fails with its own. A triage run without a
+// result ends once its issue leaves the triage label. The platform and branch decide the
 // rest, and every ending without a result: a merged PR completes the issue
 // only with a closing reference, and a stop label releases the claim. An open
 // PR awaits merge, unless review is on: then an implement run's open PR, and
@@ -282,11 +285,40 @@ export function settleEnding(
       : { run, failure };
   };
   if (!issue) return [{ kind: "release", ...at }];
+  if (valid?.outcome === "stop") return [{ kind: "release", ...at }];
+  const { openPullRequest, implementationReviews } = facts;
+  const reviewing = run.continuation.runKind === "review";
+  if (
+    (reviewing || "claim" in ended) &&
+    facts.pullRequest === "open" &&
+    isStopped(issue.labels, labels)
+  )
+    return [{ kind: "release", ...at }];
+  if (
+    openPullRequest &&
+    implementationReviews &&
+    !implementationReviews.holdingHeads.includes(openPullRequest.headCommit) &&
+    (reviewing || ("claim" in ended && openPullRequest.draft))
+  ) {
+    const failure = implementationLimitFailure(
+      openPullRequest.number,
+      implementationReviews,
+    );
+    if (failure)
+      return [
+        {
+          kind: "fail",
+          ...at,
+          failure,
+          log: run.log,
+          implementationLimit: true,
+        },
+      ];
+  }
   // A record from before run results has none; its facts decide.
   if (result && "invalid" in result && !facts.orphaned && !facts.timedOut)
     return fail(result.invalid);
   if (valid?.outcome === "failed") return fail(valid.reason!);
-  if (valid?.outcome === "stop") return [{ kind: "release", ...at }];
   if (run.continuation.runKind === "triage")
     return !valid && labels.triage && issue.labels.includes(labels.triage)
       ? fail(
@@ -302,17 +334,21 @@ export function settleEnding(
         );
   if (isStopped(issue.labels, labels)) return [{ kind: "release", ...at }];
   if (facts.pullRequest === "open") {
+    if ("claim" in ended && implementationReviews === null)
+      return [{ kind: "keep", ...at, quiet: true }];
     // A claim records no run kind, so it hands nothing off.
     const open = "run" in ended ? facts.openPullRequest : undefined;
     if (open && runKind(configuration, "review")) {
-      if (run.continuation.runKind !== "review")
+      if (
+        run.continuation.runKind === undefined &&
+        run.continuation.target?.headCommit === open.headCommit &&
+        implementationReviews?.nonHoldingHeads.includes(open.headCommit)
+      )
+        return fail(
+          `PR #${open.number} hand-back left non-holding head ${open.headCommit} unchanged`,
+        );
+      if (run.continuation.runKind !== "review" || open.draft)
         return [{ kind: "keep", ...at, quiet: true }];
-      if (open.draft)
-        return (run.continuation.handBacks ?? 0) < handBackLimit
-          ? [{ kind: "keep", ...at, quiet: true }]
-          : fail(
-              `its review rounds did not converge after ${handBackLimit} hand-backs`,
-            );
     }
     // Without a result, the reason is what the host observed.
     const reason = valid

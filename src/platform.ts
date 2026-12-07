@@ -40,6 +40,10 @@ import {
 } from "./contract-protocol.ts";
 import type { PullRequestState } from "./run-ending.ts";
 import {
+  implementationReviews,
+  type ImplementationReviews,
+} from "./implementation-attempts.ts";
+import {
   contractResultHold,
   latestGrantVerdict,
   missingReadinessHold,
@@ -135,6 +139,8 @@ export function repositoryPlatform(
   const evidenceIds = (number: number, comments: Comment[], fresh?: true) =>
     readEvidence(number, comments, fresh ? undefined : passMode);
   const continuationObservations = new Map<number, CommentObservation>();
+  const reviewObservations = new Map<number, Promise<ImplementationReviews>>();
+  let credentialLogin: Promise<string | null> | undefined;
   const comments = issueComments(
     issueTracker,
     configuration,
@@ -424,21 +430,55 @@ export function repositoryPlatform(
 
   async function candidates(
     number: number,
-    target?: number,
+    targets: number[] = [],
   ): Promise<{ found: PullRequest[]; closing: Set<number> }> {
     const closing =
-      target !== number && pullRequests.capabilities.closingReferences
+      !targets.includes(number) && pullRequests.capabilities.closingReferences
         ? await pullRequests.closing(number)
         : [];
-    const found = [
-      ...(target !== undefined ? [await pullRequests.pullRequest(target)] : []),
-      ...closing,
-      ...(await pullRequests.byHeadBranch(runBranch(number))),
-    ].filter((pr) => pr.number === target || !pr.crossRepository);
+    const found = new Map(
+      [...closing, ...(await pullRequests.byHeadBranch(runBranch(number)))]
+        .filter((pr) => targets.includes(pr.number) || !pr.crossRepository)
+        .map((pr) => [pr.number, pr]),
+    );
+    for (const target of targets)
+      if (!found.has(target))
+        found.set(target, await pullRequests.pullRequest(target));
     return {
-      found: [...new Map(found.map((pr) => [pr.number, pr])).values()],
+      found: [...found.values()],
       closing: new Set(closing.map((pr) => pr.number)),
     };
+  }
+
+  async function ownedBy(
+    number: number,
+    found: PullRequest[],
+    targets: number[],
+    requireIdentity = false,
+  ): Promise<PullRequest[]> {
+    const named = (pr: PullRequest) =>
+      targets.includes(pr.number) || pr.headBranch === runBranch(number);
+    const linked = found.filter((pr) => !named(pr));
+    let login: string | null = null;
+    if (linked.length) {
+      try {
+        login = await (credentialLogin ??= readCredentialLogin());
+        if (requireIdentity && (!login || linked.some((pr) => !pr.author)))
+          throw new Error("the credential or PR author has no readable login");
+      } catch (error) {
+        if (requireIdentity)
+          throw new Error(
+            `ownership could not be established for ${linked.map((pr) => `PR #${pr.number}`).join(", ")}: ${error instanceof Error ? error.message : String(error)}`,
+            { cause: error },
+          );
+      }
+    }
+    return found.filter(
+      (pr) =>
+        named(pr) ||
+        (login !== null &&
+          pr.author?.login.toLowerCase() === login.toLowerCase()),
+    );
   }
 
   function state(candidates: PullRequest[]): PullRequestState {
@@ -543,31 +583,38 @@ export function repositoryPlatform(
     for (const label of post.remove) await remove(issue, label);
   }
 
+  // GraphQL's viewer also identifies an installation token, for which the
+  // REST /user endpoint used by Postern's viewer need not be available.
+  async function readCredentialLogin(): Promise<string | null> {
+    if (connection.repository.platform !== "github")
+      return (await access.viewer())?.login ?? null;
+    const response = await access.request({
+      method: "POST",
+      path: "/graphql",
+      body: {
+        query: "query FactoryFilingAccount { viewer { login __typename } }",
+      },
+    });
+    const result = response.data as {
+      errors?: unknown;
+      data?: { viewer?: { login?: unknown; __typename?: unknown } };
+    } | null;
+    const viewer = result?.data?.viewer;
+    const login = viewer?.login;
+    if (result?.errors || typeof login !== "string" || !login.trim())
+      throw new PlatformError(
+        "invalidResponse",
+        "The GitHub credential's account could not be read",
+      );
+    // REST pull request authors include the bot suffix omitted by GraphQL.
+    return viewer?.__typename === "Bot"
+      ? `${login.replace(/\[bot\]$/i, "")}[bot]`
+      : login;
+  }
+
   return {
-    // GraphQL's viewer also identifies an installation token, for which the
-    // REST /user endpoint used by Postern's viewer need not be available.
-    // https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation
-    async filingAccount(): Promise<string | null> {
-      if (connection.repository.platform !== "github")
-        return (await access.viewer())?.login ?? null;
-      const response = await access.request({
-        method: "POST",
-        path: "/graphql",
-        body: {
-          query: "query FactoryFilingAccount { viewer { login } }",
-        },
-      });
-      const result = response.data as {
-        errors?: unknown;
-        data?: { viewer?: { login?: unknown } };
-      } | null;
-      const login = result?.data?.viewer?.login;
-      if (result?.errors || typeof login !== "string" || !login.trim())
-        throw new PlatformError(
-          "invalidResponse",
-          "The filing credential's account could not be read",
-        );
-      return login;
+    filingAccount(): Promise<string | null> {
+      return (credentialLogin ??= readCredentialLogin());
     },
     // The open PRs carrying the release hold label.
     async readReleaseHold(): Promise<number[]> {
@@ -972,6 +1019,34 @@ export function repositoryPlatform(
       return (await this.readIssues(now, worked, issue.number))[0];
     },
 
+    // Closed, unmerged PRs remain candidates because implement can reopen
+    // them. Review history belongs to the PR even after its branch changes.
+    async implementationPullRequests(
+      issue: number,
+      targets: number[],
+    ): Promise<number[]> {
+      const { found } = await candidates(issue, targets);
+      return (
+        await ownedBy(
+          issue,
+          found.filter(
+            (pr) => pr.state !== "merged" && Number.isInteger(pr.number),
+          ),
+          targets,
+          true,
+        )
+      ).map(({ number }) => number);
+    },
+
+    implementationReviews(number: number): Promise<ImplementationReviews> {
+      let observation = reviewObservations.get(number);
+      if (!observation) {
+        observation = pullRequests.reviews(number).then(implementationReviews);
+        reviewObservations.set(number, observation);
+      }
+      return observation;
+    },
+
     // A run's pull request is one from this repository, not a fork, that
     // closes its issue or comes from the run's branch. Owned open PRs count
     // regardless of creation time; `since` still bounds all other candidates
@@ -991,23 +1066,10 @@ export function repositoryPlatform(
       ownedPullRequests: number[];
       mergeCandidate?: MergeRelaunch & { draft?: true };
     }> {
-      const { found: all, closing } = await candidates(number, target);
+      const targets = target === undefined ? [] : [target];
+      const { found: all, closing } = await candidates(number, targets);
       const open = all.filter((pr) => pr.state === "open");
-      let viewer: Account | null = null;
-      if (open.some((pr) => pr.headBranch !== runBranch(number))) {
-        try {
-          viewer = await access.viewer();
-        } catch {
-          /* Installation tokens need not support the viewer endpoint. */
-        }
-      }
-      const owned = open.filter(
-        (pr) =>
-          pr.number === target ||
-          pr.headBranch === runBranch(number) ||
-          (viewer !== null &&
-            pr.author?.login.toLowerCase() === viewer.login.toLowerCase()),
-      );
+      const owned = await ownedBy(number, open, targets);
       const found = all.filter(
         (pr) =>
           pr.number === target ||
@@ -1015,7 +1077,9 @@ export function repositoryPlatform(
           Date.parse(pr.createdAt) >= Date.parse(since) ||
           owned.includes(pr),
       );
-      const pr = owned.length === 1 ? owned[0] : undefined;
+      const pr =
+        owned.find((pr) => pr.number === target) ??
+        (target === undefined && owned.length === 1 ? owned[0] : undefined);
       return {
         state: state(found),
         ownedPullRequests: owned.map((pr) => pr.number),

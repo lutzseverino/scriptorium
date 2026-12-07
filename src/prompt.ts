@@ -1,6 +1,9 @@
 // Pure rendering of a continuation and facts already read by the host.
 import type { Continuation } from "./factory.ts";
-import { handBackLimit } from "./run-ending.ts";
+import {
+  handBackLimit,
+  implementationAttemptLimit,
+} from "./implementation-attempts.ts";
 import { completionSignal, type ModelFacts } from "./providers.ts";
 import type { repositoryHold } from "./repository-holds.ts";
 
@@ -54,7 +57,7 @@ export function prompt(continuation: Continuation, facts: PromptFacts): string {
       : []),
     ...(handBack
       ? [
-          `Review hand-back: the latest review of PR #${handBack.target.number} handed the work back (hand-back ${handBack.handBacks} of at most ${handBackLimit}). Continue this same PR from its branch and that review's findings; never open a replacement PR.`,
+          `Review hand-back: the latest review of PR #${handBack.target.number} handed the work back (hand-back ${handBack.handBacks} of at most ${handBackLimit}, with ${implementationAttemptLimit} implementation attempts per PR). Continue this same PR from its branch and that review's findings; never open a replacement PR.`,
         ]
       : []),
     ...(inputResume
