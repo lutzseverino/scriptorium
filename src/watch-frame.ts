@@ -508,7 +508,10 @@ export function renderFrame(
     available -= keep;
     const hidden = rows.length - keep;
     const line = [span(title, "bold"), span(`  ${count}`, "cyan", "bold")];
-    if (hidden) line.push(span(` (+${hidden} more)`, "dim"));
+    if (hidden)
+      line.push(
+        span(` (+${hidden} more row${hidden === 1 ? "" : "s"})`, "dim"),
+      );
     if (note) line.push(span(`  ${note}`, "dim"));
     const room = width - lineCells(line) - 1;
     if (room > 0) line.push(span(` ${"─".repeat(room)}`, "dim"));
