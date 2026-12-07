@@ -227,6 +227,81 @@ function assertFits(text: string, width: number, height = Infinity) {
   }
 }
 
+test("watch headings distinguish item totals from omitted detail rows", async (t) => {
+  const setup = await world(t);
+  const observed = await observe(setup.configuration, { now: () => now });
+  // Keep the 15 rows ahead of Problems and give Problems four items with details.
+  const health = observed.budget.health.repositories;
+  health.push({ ...health[1]!, repository: "lutzseverino/postern" });
+  for (const [index, entry] of health.entries())
+    entry.pass = {
+      ...entry.pass!,
+      failingSince: ago(35),
+      failure: [
+        "The factory could not finish reading the repository's ready queue before the request failed.",
+        "GitHub refused the repository read",
+        "The repository's configuration could not be loaded",
+      ][index]!,
+    };
+  if (observed.view.runs.state === "known")
+    for (const run of observed.view.runs.value) run.limitAt = ago(-60);
+  const codex = observed.budget.providers.find(
+    ({ provider }) => provider === "codex",
+  )!;
+  codex.ownerHold = null;
+  codex.reserve = { drainThreshold: 81, since: ago(10), until: null };
+  observed.budget.credentials.health = "unhealthy";
+  observed.budget.credentials.problems = [
+    "The installation token could not be refreshed",
+    "Implement admission is held",
+    "Review admission is held",
+    "Triage admission is held",
+  ];
+
+  const frame = renderFrame(observed, options(24));
+  assertFits(frame, 80, 24);
+  const problems = sections(frame)[4]!;
+  assert.match(problems[0]!, /^PROBLEMS  4 \(\+8 more rows\) ─/);
+  assert.equal(problems.length - 1, 3);
+  assert.match(problems[2]!, /The factory could not finish.*…$/);
+  assert.equal(
+    strip(renderFrame(observed, { ...options(24), colour: true })),
+    frame,
+  );
+
+  const oneHidden = sections(renderFrame(observed, options(31)))[4]!;
+  assert.match(oneHidden[0]!, /^PROBLEMS  4 \(\+1 more row\) ─/);
+  const allVisible = sections(renderFrame(observed, options(32)))[4]!;
+  assert.match(allVisible[0]!, /^PROBLEMS  4 ─/);
+  assert.equal(allVisible.length - 1, 11);
+
+  const headingsOnly = sections(renderFrame(observed, options(6)));
+  assert.deepEqual(
+    headingsOnly.map(([heading]) => heading!.split(" ─")[0]),
+    [
+      "RUNNING  3 (+3 more rows)",
+      "READY QUEUE  1 (+2 more rows)  implement cap host 2/3 · 2 per repository",
+      "PROVIDERS  2 (+4 more rows)",
+      "RECENT ACTIVITY  3 (+6 more rows)",
+      "PROBLEMS  4 (+11 more rows)",
+    ],
+  );
+  const unavailable = {
+    state: "unavailable",
+    problem: "status is older",
+  } as const;
+  observed.view.repositories[1]!.readyQueue = unavailable;
+  assert.match(
+    renderFrame(observed, options(6)),
+    /^READY QUEUE  1\+ \(\+2 more rows\)/m,
+  );
+  observed.view.repositories[0]!.readyQueue = unavailable;
+  assert.match(
+    renderFrame(observed, options(6)),
+    /^READY QUEUE  \? \(\+2 more rows\)/m,
+  );
+});
+
 test("watch allocates 80-column frames in section priority order", async (t) => {
   const setup = await world(t);
   const original = await observe(setup.configuration, { now: () => now });
@@ -286,7 +361,9 @@ test("watch allocates 80-column frames in section priority order", async (t) => 
               for (const { url } of urls) assert.ok(frame.includes(url), frame);
             else {
               assert.ok(
-                problems[0]!.includes(`(+${1 + urls.length} more)`),
+                problems[0]!.includes(
+                  `(+${1 + urls.length} more ${urls.length ? "rows" : "row"})`,
+                ),
                 frame,
               );
               assert.equal(problems.length, 4, frame);

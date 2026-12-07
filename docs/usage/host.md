@@ -2955,10 +2955,13 @@ repository gates, have room under both implement limits, and have a claimable
 authorized model route at the pass's final counts. Waiting age starts at the
 last readiness event.
 
-Each section reserves a header and count. Detail rows go to runs, providers,
-the queue, activity and problems in that order. Headers show the number of
-omitted rows, and long text ends in an ellipsis. Missing or older observations
-show affected facts as unavailable and the view keeps refreshing.
+Each section reserves a heading with its item count. When details do not fit,
+the heading reports omitted detail rows, for example `PROBLEMS 4 (+8 more rows)`.
+Failure reasons and other explanations add rows without adding items, so the
+omitted-row count can exceed the item count. Detail rows go to runs, providers,
+the queue, activity and problems in that order. Long text ends in an ellipsis.
+Missing or older observations show affected facts as unavailable and the view
+keeps refreshing.
 
 The terminal redraws in place, including on resize, and restores the screen on
 interrupt. `NO_COLOR`, `TERM=dumb` and redirected output append plain frames.
