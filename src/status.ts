@@ -136,7 +136,8 @@ export type RepositoryStatus = {
   ownerWaits: OwnerWaits | null;
   // Ready after this pass, or null when it read no issues.
   readyQueue?: ReadyItem[] | null;
-  // The latest run the host claimed an issue for, as of this process.
+  // The latest run the host claimed an issue for, recovered across host
+  // restarts from the previous status file.
   lastClaim?: RunMark | null;
 };
 
