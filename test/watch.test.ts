@@ -261,7 +261,7 @@ test("watch headings distinguish item totals from omitted detail rows", async (t
   const frame = renderFrame(observed, options(24));
   assertFits(frame, 80, 24);
   const problems = sections(frame)[4]!;
-  assert.match(problems[0]!, /^PROBLEMS  4 \(\+8 more rows\) ─/);
+  assert.match(problems[0]!, /^PROBLEMS {2}4 \(\+8 more rows\) ─/);
   assert.equal(problems.length - 1, 3);
   assert.match(problems[2]!, /The factory could not finish.*…$/);
   assert.equal(
@@ -270,9 +270,9 @@ test("watch headings distinguish item totals from omitted detail rows", async (t
   );
 
   const oneHidden = sections(renderFrame(observed, options(31)))[4]!;
-  assert.match(oneHidden[0]!, /^PROBLEMS  4 \(\+1 more row\) ─/);
+  assert.match(oneHidden[0]!, /^PROBLEMS {2}4 \(\+1 more row\) ─/);
   const allVisible = sections(renderFrame(observed, options(32)))[4]!;
-  assert.match(allVisible[0]!, /^PROBLEMS  4 ─/);
+  assert.match(allVisible[0]!, /^PROBLEMS {2}4 ─/);
   assert.equal(allVisible.length - 1, 11);
 
   const headingsOnly = sections(renderFrame(observed, options(6)));
@@ -293,12 +293,12 @@ test("watch headings distinguish item totals from omitted detail rows", async (t
   observed.view.repositories[1]!.readyQueue = unavailable;
   assert.match(
     renderFrame(observed, options(6)),
-    /^READY QUEUE  1\+ \(\+2 more rows\)/m,
+    /^READY QUEUE {2}1\+ \(\+2 more rows\)/m,
   );
   observed.view.repositories[0]!.readyQueue = unavailable;
   assert.match(
     renderFrame(observed, options(6)),
-    /^READY QUEUE  \? \(\+2 more rows\)/m,
+    /^READY QUEUE {2}\? \(\+2 more rows\)/m,
   );
 });
 
