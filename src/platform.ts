@@ -40,6 +40,10 @@ import {
 } from "./contract-protocol.ts";
 import type { PullRequestState } from "./run-ending.ts";
 import {
+  implementationReviews,
+  type ImplementationReviews,
+} from "./implementation-attempts.ts";
+import {
   contractResultHold,
   latestGrantVerdict,
   missingReadinessHold,
@@ -135,6 +139,7 @@ export function repositoryPlatform(
   const evidenceIds = (number: number, comments: Comment[], fresh?: true) =>
     readEvidence(number, comments, fresh ? undefined : passMode);
   const continuationObservations = new Map<number, CommentObservation>();
+  const reviewObservations = new Map<number, Promise<ImplementationReviews>>();
   const comments = issueComments(
     issueTracker,
     configuration,
@@ -424,21 +429,47 @@ export function repositoryPlatform(
 
   async function candidates(
     number: number,
-    target?: number,
+    targets: number[] = [],
   ): Promise<{ found: PullRequest[]; closing: Set<number> }> {
     const closing =
-      target !== number && pullRequests.capabilities.closingReferences
+      !targets.includes(number) && pullRequests.capabilities.closingReferences
         ? await pullRequests.closing(number)
         : [];
-    const found = [
-      ...(target !== undefined ? [await pullRequests.pullRequest(target)] : []),
-      ...closing,
-      ...(await pullRequests.byHeadBranch(runBranch(number))),
-    ].filter((pr) => pr.number === target || !pr.crossRepository);
+    const found = new Map(
+      [...closing, ...(await pullRequests.byHeadBranch(runBranch(number)))]
+        .filter((pr) => targets.includes(pr.number) || !pr.crossRepository)
+        .map((pr) => [pr.number, pr]),
+    );
+    for (const target of targets)
+      if (!found.has(target))
+        found.set(target, await pullRequests.pullRequest(target));
     return {
-      found: [...new Map(found.map((pr) => [pr.number, pr])).values()],
+      found: [...found.values()],
       closing: new Set(closing.map((pr) => pr.number)),
     };
+  }
+
+  async function ownedBy(
+    number: number,
+    found: PullRequest[],
+    targets: number[],
+  ): Promise<PullRequest[]> {
+    const named = (pr: PullRequest) =>
+      targets.includes(pr.number) || pr.headBranch === runBranch(number);
+    let viewer: Account | null = null;
+    if (found.some((pr) => !named(pr))) {
+      try {
+        viewer = await access.viewer();
+      } catch {
+        /* Installation tokens need not support the viewer endpoint. */
+      }
+    }
+    return found.filter(
+      (pr) =>
+        named(pr) ||
+        (viewer !== null &&
+          pr.author?.login.toLowerCase() === viewer.login.toLowerCase()),
+    );
   }
 
   function state(candidates: PullRequest[]): PullRequestState {
@@ -972,6 +1003,33 @@ export function repositoryPlatform(
       return (await this.readIssues(now, worked, issue.number))[0];
     },
 
+    // Closed, unmerged PRs remain candidates because implement can reopen
+    // them. Review history belongs to the PR even after its branch changes.
+    async implementationPullRequests(
+      issue: number,
+      targets: number[],
+    ): Promise<number[]> {
+      const { found } = await candidates(issue, targets);
+      return (
+        await ownedBy(
+          issue,
+          found.filter(
+            (pr) => pr.state !== "merged" && Number.isInteger(pr.number),
+          ),
+          targets,
+        )
+      ).map(({ number }) => number);
+    },
+
+    implementationReviews(number: number): Promise<ImplementationReviews> {
+      let observation = reviewObservations.get(number);
+      if (!observation) {
+        observation = pullRequests.reviews(number).then(implementationReviews);
+        reviewObservations.set(number, observation);
+      }
+      return observation;
+    },
+
     // A run's pull request is one from this repository, not a fork, that
     // closes its issue or comes from the run's branch. Owned open PRs count
     // regardless of creation time; `since` still bounds all other candidates
@@ -991,23 +1049,10 @@ export function repositoryPlatform(
       ownedPullRequests: number[];
       mergeCandidate?: MergeRelaunch & { draft?: true };
     }> {
-      const { found: all, closing } = await candidates(number, target);
+      const targets = target === undefined ? [] : [target];
+      const { found: all, closing } = await candidates(number, targets);
       const open = all.filter((pr) => pr.state === "open");
-      let viewer: Account | null = null;
-      if (open.some((pr) => pr.headBranch !== runBranch(number))) {
-        try {
-          viewer = await access.viewer();
-        } catch {
-          /* Installation tokens need not support the viewer endpoint. */
-        }
-      }
-      const owned = open.filter(
-        (pr) =>
-          pr.number === target ||
-          pr.headBranch === runBranch(number) ||
-          (viewer !== null &&
-            pr.author?.login.toLowerCase() === viewer.login.toLowerCase()),
-      );
+      const owned = await ownedBy(number, open, targets);
       const found = all.filter(
         (pr) =>
           pr.number === target ||

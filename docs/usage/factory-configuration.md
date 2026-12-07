@@ -231,9 +231,14 @@ checks:
   is consumed durably, and its explicit target survives interruptions and
   changes out of draft. These triggers pass through the same model, capacity,
   usage and repository-hold admission gates as existing runs.
-- **A hand-back** starts implement on the same PR when a review ends with its
-  PR still a draft, at most twice; a review that would hand back a third time
-  fails the issue.
+- **A hand-back** starts implement on the same draft PR after a complete review
+  of its head leaves open findings. The factory allows one hand-back and two
+  implementation attempts per PR. Each distinct head whose latest complete
+  review leaves open findings counts once, including reviews posted by hand.
+  The second such head fails the issue and the failure names the PR and the
+  reviewed heads. This limit also applies to fresh claims, resumes and
+  relaunches. An unreadable review history holds implementation until it can be
+  read.
 - **A stop**: a run whose result stops in the reporter, grill, owner or
   carried state, or that ends with the issue in the triage, reporter, grill,
   owner or carried state, releases its claim and leaves the issue there.
@@ -763,7 +768,8 @@ The summary counts declined candidates. The default comment shows up to three
 examples in collapsed details, and the persisted run record retains the full
 decision. `link` is its run result's comment. `summary` is the lead line of
 its latest run result, the first line with text once a heading's markers are
-removed. Outside code spans and URLs (link destinations and titles, autolinks
+removed. While a hand-back runs, its summary shows the hand-back and
+implementation attempt limits. Outside code spans and URLs (link destinations and titles, autolinks
 and bare URLs), paired bold, italic and strikethrough delimiters are removed,
 keeping their text. Each remaining unescaped backtick, asterisk, underscore or
 tilde gets a backslash; a final backslash that escapes nothing is doubled.
@@ -801,7 +807,9 @@ new trusted triage trigger answers it: `no new trusted triage trigger`. For a
 failure, `reason` is the failure, `triage` is the triage label
 only when a triage run failed in a repository that runs triage, and
 `unpushable` the code-formatted unpushable paths, joined with commas, present
-only when at least one exists. `mention` is whoever must act, as for `run`,
+only when at least one exists. `retry` repeats the failed label when that
+failure permits another factory run. It is empty at the PR's implementation
+attempt limit. `mention` is whoever must act, as for `run`,
 and `summary` the lead line of the stopped or failed phase's latest run
 result, as the run comment's `summary`. `link` is the run comment's
 URL. `tickets` contains closed-ticket references such as `#4` or
