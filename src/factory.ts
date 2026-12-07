@@ -626,18 +626,18 @@ export function pullRequestIdentity({
 }
 
 // A later implement attempt owns the change it published. If it left a
-// pre-existing head in place, keep that head's original attribution.
+// pre-existing head in place, keep that head's original attribution. A review
+// and its relaunches implement nothing, so the heads they leave, such as a
+// review fix or a rebase, keep their PR's attribution.
 export function implementingProvider(
   run: Run,
   { number, headCommit }: ImplementationHead,
 ): string | undefined {
   const { continuation } = run;
   const target = continuation.mergeRelaunch ?? continuation.target;
-  if (!headCommit) return undefined;
   if (continuation.runKind === "review")
-    return target?.number === number && target.headCommit === headCommit
-      ? continuation.implementedBy
-      : undefined;
+    return target?.number === number ? continuation.implementedBy : undefined;
+  if (!headCommit) return undefined;
   if (continuation.runKind !== undefined) return undefined;
   if (
     run.observedPullRequestHeads &&

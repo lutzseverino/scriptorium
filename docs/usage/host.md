@@ -957,7 +957,9 @@ Refused readiness is a skip with its reason in the process log and the
 
 With [consolidated run comments](#consolidated-comments-and-rollout), an
 active pass shows its current holds in the run comment and keeps earlier
-holds with the phase that observed them. Before a pass starts, one notice
+holds with the phase that observed them. When a diversity wait's declined
+candidates exceed the run comment's room, the run comment keeps the wait and
+links that list in the notice below. Before a pass starts, one notice
 holds all current actionable reasons. The factory edits it in place when
 those reasons change and when they clear. The rules below describe the
 legacy route and which holds warrant publication on either route.

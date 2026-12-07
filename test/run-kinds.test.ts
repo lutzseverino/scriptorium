@@ -2868,6 +2868,50 @@ test("requested diversity holds a recorded review until its model is known to di
   }
 });
 
+test("requested diversity keeps the implementing provider after a review moves its PR head", () => {
+  const moved = { ...pr, headCommit: "b".repeat(40) };
+  const review = {
+    runKind: "review" as const,
+    target: pr,
+    implementedBy: "provider-b",
+  };
+  const merge = {
+    timedOut: false,
+    pullRequest: "open" as const,
+    openPullRequest: moved,
+    mergeCandidate: moved,
+  };
+  for (const previous of [
+    // A review that pushed its fix and left the PR to merge.
+    run({ continuation: review, ended: merge }),
+    // A merge relaunch that rebased the PR onto a newer base.
+    run({
+      continuation: { ...review, relaunch: true, mergeRelaunch: pr },
+      ended: merge,
+    }),
+    // A review interrupted after pushing its fix.
+    run({
+      continuation: review,
+      ended: { interrupted: true },
+      observedPullRequestHeads: [moved],
+    }),
+  ]) {
+    const launch = launchOf(
+      decide({
+        issues: [issue(4, claimed)],
+        runs: [previous],
+        kinds: { differentProvider: true },
+      }),
+    );
+    assert.equal(launch?.provider, "provider-a");
+    assert.equal(launch?.continuation.implementedBy, "provider-b");
+    assert.deepEqual(launch?.modelDecision?.diversity, {
+      implementedBy: "provider-b",
+      outcome: "satisfied",
+    });
+  }
+});
+
 test("requested diversity records why an otherwise different recorded review choice is denied", () => {
   const continuation = {
     runKind: "review" as const,
