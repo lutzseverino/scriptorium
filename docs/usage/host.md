@@ -686,6 +686,18 @@ identifies that stage as a configuration problem. For example, a review
 that selects the issue label waits this way if the label names the
 implementing provider. Leave the request unset on single-provider hosts.
 
+### Migrating to strict provider diversity
+
+After v5.1.0, requested [provider diversity](#provider-diversity) becomes a
+requirement. Reviews wait until the factory knows which provider produced
+the current PR head and an authorized choice can run on a different
+provider. A retry or hand-back that leaves the head unchanged keeps its
+original implementing provider.
+
+On a single-provider host, leave `runKinds.review.differentProvider` unset
+so reviews can run. On hosts that request diversity, verify that each
+review stage authorizes a different-provider choice for the PRs it reviews.
+
 ### Migrating from the original #191 selection
 
 Scriptorium v5.0.0 changes the shipped #191 authority rules as follows.
@@ -703,11 +715,7 @@ For example, configure `review: ["codex/gpt-5.5@high"]` under `models.alternativ
 when the review primary uses Claude Code and Codex is configured and allowed.
 If review inherits `models.default`, its chain still comes from `review`.
 Each candidate resolves its own explicit effort, metadata override, or host
-effort, in that order. Strict [provider diversity](#provider-diversity)
-replaces the best-effort behavior. On a single-provider host, keep every
-selection within that provider and leave `runKinds.review.differentProvider`
-unset so reviews can run. On hosts that request diversity, verify that each
-review stage authorizes a different-provider choice for the PRs it reviews.
+effort, in that order.
 
 A repository with `fallback: "host-default"` uses the stage's host default
 followed by its alternatives. A repository with `fallback: "wait"` declines

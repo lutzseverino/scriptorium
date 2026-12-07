@@ -31,6 +31,7 @@ import type { ReportedWindow } from "./providers/usage.ts";
 import type { ReadResult } from "./run-result.ts";
 import {
   runBranch,
+  type ImplementationHead,
   type MergeRelaunch,
   type InputResume,
   type LabelledItem,
@@ -146,6 +147,8 @@ export type Continuation = {
   target?: MergeRelaunch;
   handBacks?: number;
   implementedBy?: string;
+  // PR heads already present when a retry launches.
+  implementationBases?: ImplementationHead[];
   // An interrupted or paused run launching again as the same attempt.
   relaunch?: true;
   // Same-attempt recoveries spent only on GitHub quota exhaustion.
@@ -171,6 +174,8 @@ export type Run = {
   holdObserved?: number[] | null;
   // PRs the run owns, retaining ownership of PRs that have since closed.
   ownedPullRequests?: number[];
+  // Heads first observed at settlement, or current heads for a paused run.
+  observedPullRequestHeads?: ImplementationHead[];
   startedAt: string;
   log: string;
   // The result the run left when its agent exited, as the host read it.
@@ -327,7 +332,10 @@ type ProviderDenial = {
 };
 
 type ModelDenial =
-  ProviderDenial | { kind: "review-diversity"; reason: string };
+  | ProviderDenial
+  | { kind: "review-diversity"; reason: string }
+  | { kind: "unavailable-model"; reason: string }
+  | { kind: "paused"; reason: string };
 
 export type ModelDecision = {
   stage: ModelStage | "recorded";
@@ -615,6 +623,39 @@ export function pullRequestIdentity({
     createdAt,
     ...(headBranch && { headBranch }),
   };
+}
+
+// A later implement attempt owns the change it published. If it left a
+// pre-existing head in place, keep that head's original attribution.
+export function implementingProvider(
+  run: Run,
+  { number, headCommit }: ImplementationHead,
+): string | undefined {
+  const { continuation } = run;
+  const target = continuation.mergeRelaunch ?? continuation.target;
+  if (!headCommit) return undefined;
+  if (continuation.runKind === "review")
+    return target?.number === number && target.headCommit === headCommit
+      ? continuation.implementedBy
+      : undefined;
+  if (continuation.runKind !== undefined) return undefined;
+  if (
+    run.observedPullRequestHeads &&
+    !run.observedPullRequestHeads.some(
+      (pr) => pr.number === number && pr.headCommit === headCommit,
+    )
+  )
+    return undefined;
+  const base =
+    continuation.implementationBases?.find((pr) => pr.number === number) ??
+    (target?.number === number
+      ? { ...target, implementedBy: continuation.implementedBy }
+      : continuation.inputResume?.pullRequests.find(
+          (pr) => pr.number === number,
+        ));
+  return base && (!base.headCommit || base.headCommit === headCommit)
+    ? base.implementedBy
+    : run.provider;
 }
 
 function key(repository: string, issue: number): string {
@@ -908,7 +949,12 @@ type ContinuationState =
       handBacks: number;
       claim?: true;
     }
-  | { kind: "handBack"; target: MergeRelaunch; handBacks: number };
+  | {
+      kind: "handBack";
+      target: MergeRelaunch;
+      implementedBy?: string;
+      handBacks: number;
+    };
 
 type Admission = {
   kind: ContinuationState["kind"];
@@ -973,7 +1019,7 @@ function continuation(
         ? {
             kind: "review",
             target: pullRequest,
-            implementedBy: previous.provider,
+            implementedBy: implementingProvider(previous, pullRequest),
             handBacks: previous.continuation.handBacks ?? 0,
           }
         : previous.continuation.runKind === "review" &&
@@ -989,6 +1035,7 @@ function continuation(
           ? {
               kind: "handBack",
               target: pullRequest,
+              implementedBy: implementingProvider(previous, pullRequest),
               handBacks: nonHoldingHeads.length,
             }
           : undefined
@@ -999,7 +1046,13 @@ function continuation(
         ? {
             kind: "review",
             target: claim.inputResume.review.target,
-            implementedBy: claim.inputResume.review.implementedBy,
+            implementedBy:
+              claim.openPullRequest?.number ===
+                claim.inputResume.review.target.number &&
+              claim.openPullRequest.headCommit ===
+                claim.inputResume.review.target.headCommit
+                ? claim.inputResume.review.implementedBy
+                : undefined,
             handBacks: claim.inputResume.review.handBacks,
             claim: true,
           }
@@ -1077,6 +1130,26 @@ function continuation(
   // The current configuration selects the kind; retained facts cannot override it.
   const retained = { ...(run?.continuation ?? { attempt: 1 as const }) };
   delete retained.runKind;
+  const retryBases = previous?.observedPullRequestHeads ?? [];
+  const retryHeads = open
+    ? [...retryBases.filter((pr) => pr.number !== open.number), open]
+    : retryBases;
+  const reviewTarget =
+    state.kind === "merge"
+      ? target
+      : (retained.mergeRelaunch ?? retained.target);
+  const recordedReviewHead = run?.observedPullRequestHeads?.find(
+    (pr) => pr.number === reviewTarget?.number,
+  );
+  const recordedImplementer =
+    kind === "review" && run && reviewTarget
+      ? implementingProvider(
+          run,
+          state.kind === "resume" && run.observedPullRequestHeads
+            ? (recordedReviewHead ?? { number: reviewTarget.number })
+            : reviewTarget,
+        )
+      : undefined;
   const launch: Continuation = {
     ...((trigger || externalReview) && {
       trigger: trigger || externalReview || undefined,
@@ -1102,17 +1175,32 @@ function continuation(
             ...(state.retry.run.continuation.target && {
               target: state.retry.run.continuation.target,
               handBacks: state.retry.run.continuation.handBacks,
+              ...(state.retry.run.continuation.implementedBy !== undefined && {
+                implementedBy: state.retry.run.continuation.implementedBy,
+              }),
             }),
+            ...(previous &&
+              retryHeads.length > 0 && {
+                implementationBases: retryHeads.map(
+                  ({ number, headCommit }) => ({
+                    number,
+                    headCommit,
+                    implementedBy: implementingProvider(previous, {
+                      number,
+                      headCommit,
+                    }),
+                  }),
+                ),
+              }),
           }
         : handedOn
           ? {
               attempt: 1,
               target: handedOn.target,
               handBacks: handedOn.handBacks,
-              ...(handedOn.kind === "review" &&
-                handedOn.implementedBy !== undefined && {
-                  implementedBy: handedOn.implementedBy,
-                }),
+              ...(handedOn.implementedBy !== undefined && {
+                implementedBy: handedOn.implementedBy,
+              }),
               ...((claim?.inputResume ??
                 previous?.continuation.inputResume) && {
                 inputResume:
@@ -1122,11 +1210,7 @@ function continuation(
           : {
               ...retained,
               relaunch: true,
-              ...(kind === "review" &&
-                state.kind === "merge" &&
-                previous &&
-                previous.continuation.runKind === undefined &&
-                ended?.mergeCandidate && { implementedBy: previous.provider }),
+              ...(kind === "review" && { implementedBy: recordedImplementer }),
               ...((state.kind === "merge"
                 ? target
                 : run?.continuation.mergeRelaunch) && {
@@ -1494,16 +1578,17 @@ function admit(
     const model =
       modelSource.retain || "error" in resolved ? recordedModel : resolved;
     const diversityDenial = reviewProviderDenial(model, implementedBy);
-    const blocked = providerDenial(model);
     const unavailable = "error" in resolved ? resolved.error : null;
+    const paused = next.pause && limited(model.provider, next.pause, snapshot);
+    const primaryDenial: ModelDenial | null =
+      diversityDenial ??
+      (unavailable !== null
+        ? { kind: "unavailable-model", reason: unavailable }
+        : paused !== null
+          ? { kind: "paused", reason: paused }
+          : providerDenial(model));
     const reason =
-      repositoryHeld?.reason ??
-      diversityDenial?.reason ??
-      unavailable ??
-      (next.pause && limited(model.provider, next.pause, snapshot)) ??
-      blocked?.reason ??
-      sharedCapacity;
-    const primaryDenial = diversityDenial ?? blocked;
+      repositoryHeld?.reason ?? primaryDenial?.reason ?? sharedCapacity;
     const modelDecision: ModelDecision | undefined =
       implementedBy === undefined
         ? run.modelDecision

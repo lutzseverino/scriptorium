@@ -2787,6 +2787,46 @@ test("diversity compares the provider of the attempt that produced the PR, and o
     );
 });
 
+test("a retry changes the implementing provider only when it changes the PR head", () => {
+  const context = {
+    issues: [issue(4, claimed)],
+    kinds: { differentProvider: true },
+  };
+  const retry = launchOf(
+    decide({
+      ...context,
+      runs: [
+        ended({ result: { outcome: "failed", reason: "failed", body: "" } }),
+      ],
+    }),
+  )!;
+  assert.equal(retry.provider, "provider-b");
+  for (const [headCommit, provider] of [
+    [pr.headCommit, "provider-b"],
+    ["b".repeat(40), "provider-a"],
+  ] as const) {
+    const review = launchOf(
+      decide({
+        ...context,
+        runs: [
+          ended({
+            continuation: retry.continuation,
+            provider: retry.provider,
+            model: retry.model,
+            ended: {
+              timedOut: false,
+              pullRequest: "open",
+              openPullRequest: { ...pr, headCommit },
+            },
+          }),
+        ],
+        settings: { reviewModel: `${provider}/model-host` },
+      }),
+    );
+    assert.equal(review?.provider, provider);
+  }
+});
+
 test("requested diversity holds a recorded review until its model is known to differ", () => {
   const previous = run({
     continuation: { runKind: "review", target: pr },
@@ -2825,6 +2865,49 @@ test("requested diversity holds a recorded review until its model is known to di
       implementedBy: implementedBy ?? null,
       outcome,
     });
+  }
+});
+
+test("requested diversity records why an otherwise different recorded review choice is denied", () => {
+  const continuation = {
+    runKind: "review" as const,
+    target: pr,
+    implementedBy: "provider-b",
+  };
+  for (const [previous, reason] of [
+    [
+      run({
+        continuation,
+        model: "removed",
+        ended: { interrupted: true },
+      }),
+      /outside this host's capabilities/,
+    ],
+    [
+      run({
+        continuation,
+        ended: {
+          paused: {
+            cause: "usage limit",
+            reset: null,
+            at: now,
+            until: "2026-10-09T13:00:00Z",
+          },
+        },
+      }),
+      /provider-a hit its usage limit/,
+    ],
+  ] as const) {
+    const decisions = decide({
+      issues: [issue(4, [...claimed, labels.paused])],
+      runs: [previous],
+      kinds: { differentProvider: true },
+    });
+    assert.equal(launchOf(decisions), undefined);
+    assert.match(
+      skipOf(decisions)?.modelDecision?.primaryDenial?.reason ?? "",
+      reason,
+    );
   }
 });
 

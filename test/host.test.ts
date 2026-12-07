@@ -11542,19 +11542,27 @@ for (const scenario of [
         implementationReview("b".repeat(40), 2, "replacement[bot]"),
       ]);
     }
+    // Implement picks up the hand-back on Codex.
+    issue.labels.push("model:gpt-5.5");
     run.launched[1].finish();
     await run.drain();
     await run.tick();
     assert.equal(run.launched.length, 3);
     const handBack = run.launched[2].options.prompt!;
-    assert.equal(invocation(handBack), "/implement #4");
+    assert.equal(invocation(handBack), "$implement #4");
     assert.match(
       handBack,
       /Review hand-back: the latest review of PR #42 handed the work back \(hand-back 1 of at most 1, with 2 implementation attempts per PR\)/,
     );
-    assert.equal(recordOf(run.state, 4, 1).continuation.handBacks, 1);
+    const firstHandBack = recordOf(run.state, 4, 1);
+    assert.equal(firstHandBack.continuation.handBacks, 1);
+    assert.equal(firstHandBack.provider, "codex");
     assert.deepEqual(notices(issue), []);
-    assert.deepEqual(issue.labels, ["state:ready", "factory:running"]);
+    assert.deepEqual(issue.labels, [
+      "state:ready",
+      "factory:running",
+      "model:gpt-5.5",
+    ]);
 
     assert.match(
       runComment(issue),
@@ -11572,7 +11580,9 @@ for (const scenario of [
     run.launched[2].finish();
     await run.drain();
     await run.tick();
-    assert.equal(invocation(run.launched[3].options.prompt), "$review #42");
+    // The hand-back published a new head, so Claude Code can review it.
+    assert.equal(invocation(run.launched[3].options.prompt), "/review #42");
+    assert.equal(recordOf(run.state, 4, 1).provider, "claude-code");
 
     run.github.reviews
       .get(pr.number)!

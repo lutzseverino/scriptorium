@@ -98,15 +98,18 @@ export type MergeRelaunch = Pick<
 // Branches are included when requested, and only for this repository's PRs.
 export type LabelledItem = { number: number; headBranch?: string };
 
+export type ImplementationHead = Pick<MergeRelaunch, "number"> & {
+  headCommit?: string;
+  implementedBy?: string;
+};
+
 // Work a stop released, which resumes on the same PRs once it is answered. A
 // review stopped with its PR ready to merge resumes as review, and one
 // stopped at a gate resumes once the gate is cleared.
 export type InputResume = {
   since?: string;
-  pullRequests: (Pick<
-    PullRequest,
-    "number" | "headBranch" | "state" | "createdAt"
-  > & { crossRepository?: true })[];
+  pullRequests: (Pick<PullRequest, "headBranch" | "state" | "createdAt"> &
+    ImplementationHead & { crossRepository?: true })[];
   review?: {
     target: MergeRelaunch;
     implementedBy?: string;
@@ -1085,13 +1088,23 @@ export function repositoryPlatform(
         ownedPullRequests: owned.map((pr) => pr.number),
         pullRequests: found
           .filter((pr) => typeof pr.number === "number")
-          .map(({ number, headBranch, state, createdAt, crossRepository }) => ({
-            number,
-            headBranch,
-            state,
-            createdAt,
-            ...(crossRepository && { crossRepository: true as const }),
-          })),
+          .map(
+            ({
+              number,
+              headBranch,
+              headCommit,
+              state,
+              createdAt,
+              crossRepository,
+            }) => ({
+              number,
+              headBranch,
+              headCommit,
+              state,
+              createdAt,
+              ...(crossRepository && { crossRepository: true as const }),
+            }),
+          ),
         ...(state(found) === "merged" &&
           found.some(
             (pr) => pr.state === "merged" && closing.has(pr.number),

@@ -76,6 +76,7 @@ import {
   parentRepositories,
   releasedWorkHold,
   pullRequestIdentity,
+  implementingProvider,
   providerRunCounts,
   readyQueue,
   type Claim,
@@ -1049,6 +1050,9 @@ export function createHost(
             ended,
           );
           run.ownedPullRequests = owned;
+          run.observedPullRequestHeads = observation.pullRequests.map(
+            ({ number, headCommit }) => ({ number, headCommit }),
+          );
           // Older targets carry only a number and SHA. Recover the local
           // branch from the same observation so its other PRs are checked too.
           for (const target of [
@@ -1363,6 +1367,9 @@ export function createHost(
           ending.facts.implementationReviews = reviews;
         }
         run.ownedPullRequests = ending.ownedPullRequests;
+        run.observedPullRequestHeads ??= ending.pullRequests.map(
+          ({ number, headCommit }) => ({ number, headCommit }),
+        );
         run.mergeRelaunchHeads = ending.mergeRelaunchHeads;
         run.ended = {
           ...ending.facts,
@@ -1579,9 +1586,19 @@ export function createHost(
             ...inputResume,
             pullRequests: [
               ...new Map(
-                [...inputResume.pullRequests, ...ending.pullRequests].map(
-                  (pr) => [pr.number, pr],
-                ),
+                [
+                  ...inputResume.pullRequests,
+                  ...ending.pullRequests.map((pr) => {
+                    const saved = inputResume.pullRequests.find(
+                      (candidate) =>
+                        candidate.number === pr.number &&
+                        candidate.headCommit === pr.headCommit,
+                    );
+                    return saved?.implementedBy
+                      ? { ...pr, implementedBy: saved.implementedBy }
+                      : pr;
+                  }),
+                ].map((pr) => [pr.number, pr]),
               ).values(),
             ],
           },
@@ -2589,7 +2606,7 @@ export function createHost(
             ready && previous
               ? {
                   target: pullRequestIdentity(ready),
-                  implementedBy: previous.continuation.implementedBy,
+                  implementedBy: implementingProvider(previous, ready),
                   handBacks: previous.continuation.handBacks ?? 0,
                   gated:
                     gateLabels(labels).some((label) =>
@@ -2608,7 +2625,11 @@ export function createHost(
                 facts: {},
                 resume: {
                   ...(since && { since }),
-                  pullRequests: observation.pullRequests,
+                  pullRequests: observation.pullRequests.map((pr) => {
+                    const implementedBy =
+                      previous && implementingProvider(previous, pr);
+                    return implementedBy ? { ...pr, implementedBy } : pr;
+                  }),
                   ...(review && { review }),
                 },
               },

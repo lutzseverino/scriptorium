@@ -19,6 +19,7 @@ export type Hold = {
   reason: string;
   details?: string[];
   brief?: string;
+  retainDetails?: true;
 };
 
 // A hold comment's marker line, keyed by its reason, and the wording of its
@@ -69,7 +70,7 @@ export async function reconcileHolds(
   compact = false,
   comments?: Comment[],
   confirm?: true,
-): Promise<void> {
+): Promise<string | undefined> {
   const observed = comments ?? (await tracker.comments(issue));
   const preClaim = "pre-claim";
   const pending = new Map<string, { reason: string; details?: string[] }>(
@@ -87,7 +88,8 @@ export async function reconcileHolds(
         ]
       : holds.map((hold) => [hold.key, hold]),
   );
-  const updates: { comment?: Comment; body: string }[] = [];
+  const updates: { key: string; comment?: Comment; body: string }[] = [];
+  let compactLink: string | undefined;
   for (const comment of observed) {
     if (comment.author?.bot !== true || !isHoldComment(comment.body)) continue;
     const match = markerLine.exec(comment.body);
@@ -95,15 +97,19 @@ export async function reconcileHolds(
     const key = match[1];
     const hold = pending.get(key);
     const body = holdComment(key, hold?.reason, hold?.details);
-    if (comment.body !== body) updates.push({ comment, body });
+    if (comment.body !== body) updates.push({ key, comment, body });
+    else if (key === preClaim && hold) compactLink = comment.url;
     pending.delete(key);
   }
   for (const [key, hold] of pending)
-    updates.push({ body: holdComment(key, hold.reason, hold.details) });
+    updates.push({ key, body: holdComment(key, hold.reason, hold.details) });
   if (confirm && updates.length)
     return reconcileHolds(tracker, issue, holds, compact);
-  for (const { comment, body } of updates)
-    await upsert(tracker, issue, comment, body);
+  for (const { key, comment, body } of updates) {
+    const saved = await upsert(tracker, issue, comment, body);
+    if (key === preClaim && compact && holds.length) compactLink = saved.url;
+  }
+  return compactLink;
 }
 
 // A marker-keyed comment's write: the comment its marker found, edited only
