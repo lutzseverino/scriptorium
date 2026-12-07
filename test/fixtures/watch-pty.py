@@ -42,10 +42,12 @@ def read_terminal():
 
 try:
     if pending:
-        assert child.stderr.readline() == b"observing\n"
+        if child.stderr.readline() != b"observing\n":
+            raise AssertionError("watch did not start an observation")
         child.send_signal(getattr(signal, name))
         delivered = (name + "\n").encode()
-        assert child.stderr.readline() == delivered
+        if child.stderr.readline() != delivered:
+            raise AssertionError("watch did not acknowledge the first " + name)
         child.send_signal(getattr(signal, name))
         # A default signal exit closes stderr before the second acknowledgement.
         if child.stderr.readline() == delivered:
@@ -54,10 +56,11 @@ try:
     else:
         while b"\x1b[J" not in output:
             chunk = read_terminal()
-            assert chunk, "watch exited before its first draw"
+            if not chunk:
+                raise AssertionError("watch exited before its first draw")
             output.extend(chunk)
         child.send_signal(getattr(signal, name))
-    while chunk := read_terminal():
+    for chunk in iter(read_terminal, b""):
         output.extend(chunk)
     print(json.dumps({
         "code": child.wait(),
