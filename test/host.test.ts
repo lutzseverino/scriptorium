@@ -15255,10 +15255,11 @@ test("host implement limits span providers, persist counts and release ended slo
 
 const bodyBrief = `${contractBrief}\n\n**Seams:** No trigger`;
 
-function keptGrantFixture() {
-  const example = v5.examples.find(
+function keptGrantFixture(
+  example = v5.examples.find(
     ({ name }) => name === "kept grant beside state:triage",
-  )!;
+  )!,
+) {
   const { facts, latestReadyApplication } = example.live;
   const verdict = JSON.parse(
     example.line.slice("<!-- repo-canon:issue-contract-state ".length, -4),
@@ -15273,24 +15274,21 @@ function keptGrantFixture() {
     labels: [...facts.labels],
   });
   protocol.edits[facts.issue] = facts.bodyEdit;
-  protocol.changes.splice(
-    0,
-    1,
-    {
-      id: Number(latestReadyApplication),
-      action: "added",
-      label: "state:ready",
-      actor: { login: verdict.grant.application.actor, bot: false },
-      time: verdict.grant.application.at,
-    },
-    {
+  protocol.changes.splice(0, 1, {
+    id: Number(latestReadyApplication),
+    action: "added",
+    label: "state:ready",
+    actor: { login: verdict.grant.application.actor, bot: false },
+    time: verdict.grant.application.at,
+  });
+  if (facts.labels.some((label) => label === "state:triage"))
+    protocol.changes.push({
       id: Number(latestReadyApplication) + 1,
       action: "added",
       label: "state:triage",
       actor: { login: "owner", bot: false },
       time: "2026-11-26T19:45:00Z",
-    },
-  );
+    });
   const result = {
     id: 99999,
     nodeId: "FEEDBACK",
@@ -15301,24 +15299,72 @@ function keptGrantFixture() {
     url: "https://github.com/acme/widgets/issues/4#issuecomment-99999",
   };
   protocol.comments.push(result);
-  const reevaluate = () => {
-    verdict.observation.digest = contractObservation(
+  const reevaluate = (evaluation = verdict) => {
+    evaluation.observation.digest = contractObservation(
       protocol.issue,
       protocol.comments,
       protocol.changes,
       protocol.edits,
     );
-    verdict.observation.commentEdits = protocol.comments
+    evaluation.observation.commentEdits = protocol.comments
       .filter((comment) => comment !== result)
       .sort((a, b) => Number(a.id) - Number(b.id))
       .map((comment) => ({
         id: String(comment.id),
         edit: protocol.edits[comment.nodeId!],
       }));
-    result.body = `<!-- repo-canon:issue-contract-feedback -->\n<!-- ${contractResult.marker} ${JSON.stringify(verdict)} -->`;
+    result.body = `<!-- repo-canon:issue-contract-feedback -->\n<!-- ${contractResult.marker} ${JSON.stringify(evaluation)} -->`;
   };
   return { protocol, verdict, reevaluate, facts, latestReadyApplication };
 }
+
+test("v5 invalid reevaluations hold implementation until the same grant has a valid contract", async (t) => {
+  const example = (name: string) =>
+    v5.examples.find((entry) => entry.name === name)!;
+  const { protocol, reevaluate, facts, latestReadyApplication } =
+    keptGrantFixture(example("relationship-only invalid keeps grant"));
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: facts.labels }] },
+    remotes: {
+      "acme/widgets": remote(t, {
+        ...kindsFiles,
+        ".scriptorium/config.json": JSON.stringify(contractConfiguration),
+      }),
+    },
+    wrapConnection: protocol.wrap,
+  });
+  const postVerdict = (name: string) =>
+    reevaluate(
+      JSON.parse(
+        example(name).line.slice(`<!-- ${contractResult.marker} `.length, -4),
+      ),
+    );
+  for (const name of [
+    "relationship-only invalid keeps grant",
+    "repeated invalid evaluation keeps grant",
+  ]) {
+    postVerdict(name);
+    await run.tick();
+    assert.equal(run.launched.length, 0, name);
+    assert.match(
+      run.status().repositories[0].held[0].reason,
+      /contract as invalid/,
+    );
+  }
+  postVerdict("restored valid contract keeps grant");
+  await run.tick();
+  assert.equal(run.launched.length, 1, run.reports.join("\n"));
+  assert.match(
+    invocation(run.launched[0].options.prompt) ?? "",
+    /^[$/]implement #4$/,
+  );
+  assert.deepEqual(
+    protocol.changes
+      .filter(({ label }) => label === "state:ready")
+      .map(({ id }) => id),
+    [Number(latestReadyApplication)],
+  );
+});
 
 test("an authorized triage application starts beside a kept v5 grant and accepts it without a new ready event", async (t) => {
   const { protocol, verdict, reevaluate, facts, latestReadyApplication } =

@@ -7,6 +7,10 @@ live issue. The host applies configured live stops and keeps its parent link,
 blocker, execution and delivery gates. A changed source ends the grant, and
 removing readiness withdraws it. A new application requires its own grant.
 Answering a stop can reuse the current grant after reevaluation.
+Execution requires `contract.status: valid` as well as a matching current
+grant. Structural invalidity without a source change holds execution while
+the grant stays current. A fresh valid evaluation can restore eligibility
+on the same application.
 
 This supersedes [ADR 0007](0007-read-the-contract-decision-from-the-validators-posted-result.md)’s
 host-role-narrowing consequence for v5 readiness. A current v5 grant needs
@@ -21,11 +25,9 @@ existing interface, so the two products can ship independently. The bridge
 uses Scriptorium’s reader for v5 and keeps the pre-v5 readers until all served
 repositories have migrated. See the [v5 rollout](../usage/body-contracts.md#v5-grant-verdict-rollout).
 
-The v5 [protocol](https://github.com/lutzseverino/repo-canon/blob/4e71d468302827f74788cf5f35aa23380a5730c8/docs/development/issue-contract-v5.md)
-was published in Repo Canon commit `4e71d468302827f74788cf5f35aa23380a5730c8`.
-Scriptorium copies Repo Canon’s `test/fixtures/issue-contract-v5.schema.json`
-to `src/protocol/issue-contract-v5.schema.json` for the runtime reader and
-`test/fixtures/issue-contract-v5.json` to the same test path for its literal
-examples. Both files retain the pinned bytes. See
-[the schema](https://github.com/lutzseverino/repo-canon/blob/4e71d468302827f74788cf5f35aa23380a5730c8/test/fixtures/issue-contract-v5.schema.json)
-and [examples](https://github.com/lutzseverino/repo-canon/blob/4e71d468302827f74788cf5f35aa23380a5730c8/test/fixtures/issue-contract-v5.json).
+The v5 [protocol clarification](https://github.com/lutzseverino/repo-canon/blob/0105eb3c1da7d75067c3ee0f930dd9dc08bad2d3/docs/development/issue-contract-v5.md)
+pins the reader artifacts to Repo Canon commit `0105eb3c1da7d75067c3ee0f930dd9dc08bad2d3`.
+Scriptorium copies the published artifacts byte for byte:
+
+- `src/protocol/issue-contract-v5.schema.json` from the [Canon schema](https://github.com/lutzseverino/repo-canon/blob/0105eb3c1da7d75067c3ee0f930dd9dc08bad2d3/test/fixtures/issue-contract-v5.schema.json)
+- `test/fixtures/issue-contract-v5.json` from the [Canon literal examples](https://github.com/lutzseverino/repo-canon/blob/0105eb3c1da7d75067c3ee0f930dd9dc08bad2d3/test/fixtures/issue-contract-v5.json)

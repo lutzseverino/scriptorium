@@ -1,6 +1,6 @@
 {
   "name": "@lutzseverino/scriptorium",
-  "version": "5.1.0",
+  "version": "5.1.1",
   "private": true,
   "description": "Host-installed GitHub issue factory",
   "type": "module",

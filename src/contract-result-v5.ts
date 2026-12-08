@@ -243,6 +243,7 @@ export function matchingGrantApplication(
   const application = liveApplication(issue, changes);
   const seen = grant.application;
   if (
+    contract.status !== "valid" ||
     grant.status !== "current" ||
     !issue.labels.includes(ready) ||
     ready !== readyLabel ||
@@ -268,7 +269,7 @@ export function grantVerdictReadiness(
   live: Awaited<ReturnType<typeof grantObservation>>,
   labels: PlatformConventions["labels"],
 ): { at: string } | ReadinessHold {
-  const { grant } = verdict;
+  const { contract, grant } = verdict;
   if (labels.ready !== readyLabel)
     return {
       reason: `is held: v5 grant verdicts name ${readyLabel}; map labels.ready to it`,
@@ -291,6 +292,11 @@ export function grantVerdictReadiness(
     issue.labels.includes(label),
   );
   if (stopped) return { reason: `is held by ${stopped}`, waiting: false };
+  if (contract.status !== "valid")
+    return {
+      reason: `is held: the validator reports its contract as ${contract.status}`,
+      waiting: false,
+    };
   const application = matchingGrantApplication(
     verdict,
     issue,
