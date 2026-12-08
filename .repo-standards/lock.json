@@ -1,9 +1,9 @@
 {
-  "format": "repo-standards/lock/v3",
+  "format": "repo-standards/lock/v4",
   "selection": {
     "cli": {
       "package": "@lutzseverino/repo-standards",
-      "version": "12.0.0"
+      "version": "13.0.0"
     },
     "standards": {
       "repository": "https://github.com/lutzseverino/repo-canon",
@@ -14,7 +14,7 @@
     "platform": "github",
     "checks": "github"
   },
-  "inspection": "sha256:bd59b7f60b75128e273226c421493e9fbc79def3265f350408d307f57d770538",
+  "inspection": "sha256:b26cf63ccc34d8cc89d1ba01f3ad3bb4e0fe8e34d674d21f51828a2c01261f01",
   "files": {
     "docs/agents/README.md": {
       "sha256": "a3754812d9c5866e2f276acd902d58a471a093603e926e1ef45d3c2d4c444da3",
@@ -1129,7 +1129,7 @@
       "executable": false
     },
     ".repo-standards/inputs/scope-history.json": {
-      "sha256": "e9bf15ee01609fdb0a1d0aa2f6970fc79f7ea62eddbfb553b086da30aab1fa38",
+      "sha256": "7541a632bb843d98cbf7849481da3552c82a13851d1f8e03a6df022c0037f977",
       "executable": false
     },
     ".repo-standards/rules/comments.md": {
@@ -1185,7 +1185,7 @@
       "executable": false
     },
     ".repo-standards/selection.yaml": {
-      "sha256": "71a497d9ba82a99a619b714a6d23750c72efcc8e7a69fc79c928a1d199316bcf",
+      "sha256": "dcae06d6462bdc8f6676bf05bd02f298dd7620ff16cb9e8e8499387670fec44a",
       "executable": false
     },
     ".repo-standards/.gitignore": {
@@ -1197,16 +1197,16 @@
       "executable": false
     },
     ".repo-standards/runtime/package.json": {
-      "sha256": "d326e90d2e3e79905d05752f889153407dd265140eac09e67c7b6798c09e11a7",
+      "sha256": "087933c2ad6b7171fcd61d712ca65954f2d825a03faa45e733ef0c330e922c1c",
       "executable": false
     },
     ".repo-standards/runtime/package-lock.json": {
-      "sha256": "1b4562e2c901c15afdda4e9205192e35fb786afa4a1e296beac5d36698609907",
+      "sha256": "f6d301e65d34d96f912468baf931ef331026cf7a26c68fff55600422486dc22c",
       "executable": false
     }
   },
   "state": {
-    "sha256": "205d7d4a7d30a0247bde93268a451b0c9a28ecfc64f051ef555d636dc63e5948",
+    "sha256": "7a26221afb9a53e2063d49657325ecec49edac0e8a76cf9d9618b3031e35d4a5",
     "executable": false
   }
 }

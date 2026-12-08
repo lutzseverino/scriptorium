@@ -2,116 +2,6 @@
   "format": "repo-standards/state/v8",
   "observations": [
     {
-      "phase": "agent",
-      "scope": {
-        "comments": {
-          "paths": [],
-          "directories": []
-        },
-        "documentation": {
-          "paths": [
-            "GLOSSARY.md",
-            "docs/README.md",
-            "docs/adr/0001-keep-the-package-outside-repo-canon-release-inputs.md",
-            "docs/adr/0002-release-scriptorium-from-its-own-repository.md",
-            "docs/adr/0003-hold-each-provider-and-never-override-the-pause-threshold.md",
-            "docs/adr/0004-retain-sandbox-images-the-factory-can-prove-it-owns.md",
-            "docs/adr/0005-default-the-factorys-own-comment-wording.md",
-            "docs/adr/0006-reach-the-hosting-platform-through-postern.md",
-            "docs/adr/0007-read-the-contract-decision-from-the-validators-posted-result.md",
-            "docs/adr/0008-split-work-into-run-kinds-handed-off-by-the-host.md",
-            "docs/adr/0009-stand-in-a-broader-model-at-launch-by-provider-pace.md",
-            "docs/adr/0010-link-run-results-and-mention-whoever-must-act.md",
-            "docs/adr/0011-own-the-formats-the-factory-reads.md",
-            "docs/adr/0012-run-release-as-a-run-kind.md",
-            "docs/adr/0013-detect-github-quota-exhaustion-in-the-host.md",
-            "docs/adr/0014-give-each-run-a-private-git-directory.md",
-            "docs/adr/0015-file-a-runs-findings-from-its-run-result.md",
-            "docs/adr/0016-wait-on-pending-required-checks-in-the-handoff-gate.md",
-            "docs/adr/0017-consolidate-factory-pass-records.md",
-            "docs/adr/0018-read-repo-canons-v5-grant-verdict.md",
-            "docs/adr/README.md",
-            "docs/development/README.md",
-            "docs/development/release.md",
-            "docs/usage/README.md",
-            "docs/usage/body-contracts.md",
-            "docs/usage/factory-configuration.md",
-            "docs/usage/host.md",
-            "docs/usage/sandbox-image.md",
-            "docs/usage/terminal-results.md"
-          ],
-          "directories": []
-        },
-        "factory-sandbox-image": {
-          "paths": [
-            ".scriptorium/Dockerfile",
-            ".factory/Dockerfile",
-            ".factory/config.json"
-          ],
-          "directories": []
-        },
-        "factory-workflow": {
-          "paths": [],
-          "directories": []
-        },
-        "git-attributes": {
-          "paths": [
-            ".gitattributes"
-          ],
-          "directories": []
-        },
-        "github-repository-configuration": {
-          "paths": [],
-          "directories": []
-        },
-        "planning": {
-          "paths": [],
-          "directories": []
-        },
-        "project-agent-guidance": {
-          "paths": [
-            "docs/agents/project.md"
-          ],
-          "directories": []
-        },
-        "project-readmes": {
-          "paths": [],
-          "directories": []
-        },
-        "repository-license": {
-          "paths": [
-            "LICENSE"
-          ],
-          "directories": []
-        },
-        "repository-readme": {
-          "paths": [
-            "README.md"
-          ],
-          "directories": []
-        },
-        "typescript-astro-stack": {
-          "paths": [],
-          "directories": []
-        },
-        "typescript-node-stack": {
-          "paths": [
-            "package.json"
-          ],
-          "directories": []
-        },
-        "typescript-vite-stack": {
-          "paths": [],
-          "directories": []
-        }
-      },
-      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "changes": {},
-      "boundaryChanges": {},
-      "violations": []
-    },
-    {
       "phase": "checks",
       "scope": {
         "documentation": {
@@ -155,8 +45,8 @@
         "id": "documentation-navigation"
       },
       "operationIndex": 0,
-      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "before": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
+      "after": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -175,8 +65,8 @@
         "id": "factory-label-roles"
       },
       "operationIndex": 1,
-      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "before": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
+      "after": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -195,8 +85,8 @@
         "id": "required-checks"
       },
       "operationIndex": 2,
-      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "before": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
+      "after": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -215,8 +105,8 @@
         "id": "pull-request-reviewer"
       },
       "operationIndex": 3,
-      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "before": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
+      "after": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -235,8 +125,8 @@
         "id": "factory-review-policy"
       },
       "operationIndex": 4,
-      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "before": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
+      "after": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -255,8 +145,8 @@
         "id": "project-readme-structure"
       },
       "operationIndex": 5,
-      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "before": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
+      "after": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -277,8 +167,8 @@
         "id": "repository-readme-structure"
       },
       "operationIndex": 6,
-      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "before": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
+      "after": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -299,8 +189,8 @@
         "id": "typescript-node-stack-manifests"
       },
       "operationIndex": 7,
-      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "before": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
+      "after": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -409,8 +299,8 @@
           "directories": []
         }
       },
-      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
-      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "before": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
+      "after": "sha256:486ee855e31ddb0168d20daa10fb2fc244b74e7ca463bac99daf70535332b167",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -558,7 +448,7 @@
       "result": {
         "format": "repo-standards/result/v2",
         "status": "passed",
-        "message": "Repository README structure is valid; factual content still requires maintainer or agent review. The GitHub About description matches the Repository README description."
+        "message": "Repository README structure is valid; factual content still requires maintainer or agent review. The GitHub About description was not compared: Repository README check could not verify lutzseverino/scriptorium: GitHub returned HTTP 403. Retry later. For full details, run gh api --hostname github.com repos/lutzseverino/scriptorium."
       },
       "error": null,
       "stdout": ".repo-standards/local/operations/6.stdout",
@@ -587,421 +477,12 @@
     }
   ],
   "retryHistory": [],
-  "changeSet": [
-    {
-      "path": ".agents/skills/babysit/COMMANDS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/body-links.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/land-deadline.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/land-evidence.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/land-git.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/land-operation.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/land-owner.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/land.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/merge.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/owner-gates.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/platform.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/request.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/required-checks.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime-module.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/.github/scripts/validate-pr-metadata.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/LICENSE",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/module-digests.json",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/operations/lib/canonical-labels.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/scripts/issue-contract-sources.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/scripts/issue-contract-store.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/postern/LICENSE",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/postern/README.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/postern/postern.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/repo-canon/validate-issue-contract.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/trusted-review-config.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/wait.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/runtime/.agents/skills/babysit/owner-gates.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/runtime/.agents/skills/babysit/platform.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/runtime/module-digests.json",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/runtime/runtime-module.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/ACCEPT.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/ready.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/.agents/skills/babysit/platform.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/.agents/skills/babysit/required-checks.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/.agents/skills/babysit/trusted-result-account.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/LICENSE",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/module-digests.json",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/operations/lib/canonical-labels.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/operations/lib/factory-labels.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/operations/lib/rendered-markdown.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/runtime-module.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/scripts/issue-contract-sources.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/scripts/issue-contract-store.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/marked/LICENSE",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/marked/README.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/marked/marked.esm.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/parse5/LICENSE.entities",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/parse5/LICENSE.parse5",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/parse5/README.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/parse5/parse5.esm.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/postern/LICENSE",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/postern/README.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/postern/postern.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/runtime/vendor/repo-canon/validate-issue-contract.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".github/scripts/validate-pr-metadata.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".github/scripts/validate.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".github/workflows/pr-metadata.yml",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".scriptorium/config.json",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "CONTRIBUTING.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "scripts/issue-contract-cutoff.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "scripts/issue-contract-sources.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "scripts/issue-contract-store.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "test/fixtures/issue-contract-v5.schema.json",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "vendor/repo-canon/validate-issue-contract.mjs",
-      "phases": [
-        "installation"
-      ]
-    }
-  ],
+  "changeSet": [],
   "lastComplete": {
-    "run": "c1c2c253-facf-46ae-a428-aa3929dd5ea1",
-    "inspection": "sha256:bd59b7f60b75128e273226c421493e9fbc79def3265f350408d307f57d770538",
-    "completedAt": "2026-12-08T00:14:12.461Z",
-    "head": "cfbe5803f1d677cb60c0b03434ce6ddf2da850d1"
+    "run": "bc6aef3c-29a6-4cd4-953d-ca2315209489",
+    "inspection": "sha256:b26cf63ccc34d8cc89d1ba01f3ad3bb4e0fe8e34d674d21f51828a2c01261f01",
+    "completedAt": "2026-12-08T18:44:18.009Z",
+    "head": "015e49b5a7fc6d628da254ede46ec170137d736c"
   },
   "baselines": {
     "docs/agents/README.md": {
@@ -2052,7 +1533,7 @@
       "result": {
         "format": "repo-standards/result/v2",
         "status": "passed",
-        "message": "Repository README structure is valid; factual content still requires maintainer or agent review. The GitHub About description matches the Repository README description."
+        "message": "Repository README structure is valid; factual content still requires maintainer or agent review. The GitHub About description was not compared: Repository README check could not verify lutzseverino/scriptorium: GitHub returned HTTP 403. Retry later. For full details, run gh api --hostname github.com repos/lutzseverino/scriptorium."
       },
       "error": null,
       "stdout": ".repo-standards/local/operations/6.stdout",
@@ -2084,12 +1565,12 @@
     {
       "format": "repo-standards/assessment/v3",
       "scope": {
-        "inspection": "sha256:bd59b7f60b75128e273226c421493e9fbc79def3265f350408d307f57d770538",
-        "afterFixes": "sha256:757e17d550f174d66b0947813d7177d566089a2197ff996c754a170dad1e8d59"
+        "inspection": "sha256:b26cf63ccc34d8cc89d1ba01f3ad3bb4e0fe8e34d674d21f51828a2c01261f01",
+        "afterFixes": "sha256:96914de6c6aedcea5b465dd4c86b9dbc9edf445a906502b396ea9091457d2de5"
       },
-      "run": "c1c2c253-facf-46ae-a428-aa3929dd5ea1",
-      "selection": "sha256:88eef80b884c3ae382b6197e171b4c84620d39b30bec5c703735c3a9b44684ee",
-      "snapshot": "sha256:757e17d550f174d66b0947813d7177d566089a2197ff996c754a170dad1e8d59",
+      "run": "bc6aef3c-29a6-4cd4-953d-ca2315209489",
+      "selection": "sha256:d7910ce4fe954b15d967511f1214798a3614f8c020433170927ea3d7e3ddc5b0",
+      "snapshot": "sha256:96914de6c6aedcea5b465dd4c86b9dbc9edf445a906502b396ea9091457d2de5",
       "declarations": [
         {
           "id": "comments",
@@ -2452,17 +1933,17 @@
     {
       "declaration": "github-repository-configuration",
       "id": "canonical-labels",
-      "reason": "GitHub CLI (gh) is unavailable; install gh 2.57.0 or newer before GitHub label setup."
+      "reason": "Deferred by a headless update, which never writes to the hosting platform; the next local adopt applies it once its probe is ready. Its probe reports it not ready: GitHub label setup could not verify lutzseverino/scriptorium: GitHub returned HTTP 403. Retry later. For full details, run gh api --hostname github.com repos/lutzseverino/scriptorium."
     },
     {
       "declaration": "github-repository-configuration",
       "id": "pull-request-integration",
-      "reason": "GitHub CLI (gh) is unavailable; install gh 2.57.0 or newer before GitHub PR integration setup."
+      "reason": "Deferred by a headless update, which never writes to the hosting platform; the next local adopt applies it once its probe is ready. Its probe reports it not ready: GitHub PR integration setup could not verify lutzseverino/scriptorium: GitHub returned HTTP 403. Retry later. For full details, run gh api --hostname github.com repos/lutzseverino/scriptorium."
     },
     {
       "declaration": "github-repository-configuration",
       "id": "issue-contract-evaluation",
-      "reason": "Open issue contract evaluation is incomplete. Affected issues: all open issues. GitHub CLI (gh) is unavailable; install gh 2.57.0 or newer before Open issue contract evaluation. Run local adopt after resolving access."
+      "reason": "Deferred by a headless update, which never writes to the hosting platform; the next local adopt applies it once its probe is ready. Its probe reports it not ready: Open issue contract evaluation is incomplete. Affected issues: all open issues. Open issue contract evaluation could not verify lutzseverino/scriptorium: GitHub returned HTTP 403. Retry later. For full details, run gh api --hostname github.com repos/lutzseverino/scriptorium. Run local adopt after resolving access."
     }
   ],
   "reused": [
@@ -2521,6 +2002,36 @@
       }
     },
     {
+      "id": "scope:factory-workflow",
+      "kind": "scope",
+      "evidence": {
+        "discovery": "0e23a4587d04ec99790ffe76f8a99f5477ccfa2428b3f46609327fcdef92d435",
+        "rules": "95ca07e70814357aee4ea3c4fbdefde2651d40ba831efc3aad99fe8ec387b08f",
+        "draft": "none",
+        "paths": []
+      }
+    },
+    {
+      "id": "scope:github-repository-configuration",
+      "kind": "scope",
+      "evidence": {
+        "discovery": "c76ba654f007222e7c7e0ad555ed0ce214ed7ff55bd4647e585b541d071b8e59",
+        "rules": "485be92e0b80fd0e85f2948f253fea29d3dd1df8c4b6d6394b8c5f845eaa3ea5",
+        "draft": "none",
+        "paths": []
+      }
+    },
+    {
+      "id": "scope:planning",
+      "kind": "scope",
+      "evidence": {
+        "discovery": "f44726e7df16c52e3ac784ca0a85f2450b7ae8c76f6bfc0a2e50f57316918395",
+        "rules": "a616d165a85422c74c591a5f357418a21ee27ecfd24294745363234ce0992410",
+        "draft": "none",
+        "paths": []
+      }
+    },
+    {
       "id": "scope:project-readmes",
       "kind": "scope",
       "evidence": {
@@ -2568,6 +2079,32 @@
       }
     },
     {
+      "id": "remote-setup",
+      "kind": "remote-setup",
+      "evidence": {
+        "deferrals": [
+          {
+            "declaration": "github-repository-configuration",
+            "id": "canonical-labels",
+            "reason": "GitHub label setup could not verify lutzseverino/scriptorium: GitHub returned HTTP 403. Retry later. For full details, run gh api --hostname github.com repos/lutzseverino/scriptorium.",
+            "probe": "sha256:2e079cdd2b3b91d9739cb749408ca4c0b34b8e466c09b7d45929588cd1333b30"
+          },
+          {
+            "declaration": "github-repository-configuration",
+            "id": "pull-request-integration",
+            "reason": "GitHub PR integration setup could not verify lutzseverino/scriptorium: GitHub returned HTTP 403. Retry later. For full details, run gh api --hostname github.com repos/lutzseverino/scriptorium.",
+            "probe": "sha256:dd107652795417e39653dfed91b5e07dbce4c5d13bf4cb4d5fd1f3ea0f4866f6"
+          },
+          {
+            "declaration": "github-repository-configuration",
+            "id": "issue-contract-evaluation",
+            "reason": "Open issue contract evaluation is incomplete. Affected issues: all open issues. Open issue contract evaluation could not verify lutzseverino/scriptorium: GitHub returned HTTP 403. Retry later. For full details, run gh api --hostname github.com repos/lutzseverino/scriptorium. Run local adopt after resolving access.",
+            "probe": "sha256:09276bbdc3ebdd139ec2d9442dc894b8ca8bbd04342df6613a7d9876948f1275"
+          }
+        ]
+      }
+    },
+    {
       "id": "assessment:comments",
       "kind": "assessment",
       "evidence": {
@@ -2578,6 +2115,20 @@
         "scope": {
           "basis": "declaration",
           "snapshot": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89"
+        }
+      }
+    },
+    {
+      "id": "assessment:documentation",
+      "kind": "assessment",
+      "evidence": {
+        "judgedAgainst": {
+          "kind": "rules",
+          "sha256": "28073a5d8fea58a6a251b82015ec86dd82f8dc356f502f6d7143cf6488405d28"
+        },
+        "scope": {
+          "basis": "declaration",
+          "snapshot": "sha256:2f709a3018c025a1f02afff91db7c3e885a86ad8c2d927e5e6ffd34460e211cc"
         }
       }
     },
@@ -2596,6 +2147,20 @@
       }
     },
     {
+      "id": "assessment:factory-workflow",
+      "kind": "assessment",
+      "evidence": {
+        "judgedAgainst": {
+          "kind": "rules",
+          "sha256": "95ca07e70814357aee4ea3c4fbdefde2651d40ba831efc3aad99fe8ec387b08f"
+        },
+        "scope": {
+          "basis": "declaration",
+          "snapshot": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89"
+        }
+      }
+    },
+    {
       "id": "assessment:git-attributes",
       "kind": "assessment",
       "evidence": {
@@ -2606,6 +2171,34 @@
         "scope": {
           "basis": "declaration",
           "snapshot": "sha256:406f34d28bdd858309ab9cc12347e8f7c9c62e4e52480e8716993c75b6db6a2a"
+        }
+      }
+    },
+    {
+      "id": "assessment:github-repository-configuration",
+      "kind": "assessment",
+      "evidence": {
+        "judgedAgainst": {
+          "kind": "rules",
+          "sha256": "485be92e0b80fd0e85f2948f253fea29d3dd1df8c4b6d6394b8c5f845eaa3ea5"
+        },
+        "scope": {
+          "basis": "declaration",
+          "snapshot": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89"
+        }
+      }
+    },
+    {
+      "id": "assessment:planning",
+      "kind": "assessment",
+      "evidence": {
+        "judgedAgainst": {
+          "kind": "rules",
+          "sha256": "a616d165a85422c74c591a5f357418a21ee27ecfd24294745363234ce0992410"
+        },
+        "scope": {
+          "basis": "declaration",
+          "snapshot": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89"
         }
       }
     },
@@ -2680,6 +2273,20 @@
       }
     },
     {
+      "id": "assessment:typescript-node-stack",
+      "kind": "assessment",
+      "evidence": {
+        "judgedAgainst": {
+          "kind": "rules",
+          "sha256": "445cd0d96ebcd04d428d19498bf95c5a23447dbb5aade4cfbd61ac07fe2b6799"
+        },
+        "scope": {
+          "basis": "declaration",
+          "snapshot": "sha256:23e45bc4571b4e8cfa84c3884c8b2081a7a96ca5d69417321d6c67639433eda3"
+        }
+      }
+    },
+    {
       "id": "assessment:typescript-vite-stack",
       "kind": "assessment",
       "evidence": {
@@ -2711,7 +2318,7 @@
     "typescript-vite-stack": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89"
   },
   "impact": {
-    "derived": "Contextual update: the run asks for contextual work on documentation, factory-workflow, github-repository-configuration, planning, typescript-node-stack, which needs review before it is committed. Remote setup was deferred for github-repository-configuration/canonical-labels, github-repository-configuration/issue-contract-evaluation, github-repository-configuration/pull-request-integration: resolve it and run adopt again to apply it.",
+    "derived": "Exact update: the run asks for no contextual work. Remote setup was deferred for github-repository-configuration/canonical-labels, github-repository-configuration/issue-contract-evaluation, github-repository-configuration/pull-request-integration: resolve it and run adopt again to apply it.",
     "releases": [
       {
         "version": "v0.35.0",
@@ -2720,7 +2327,6 @@
     ],
     "steps": [
       "Release v0.35.0: Verify v5 readiness readers before merging adoption or an update, upgrade Factory hosts to Scriptorium v5.0.0 or a compatible later release and revise hand-launch guidance, and link standalone Babysit and Triage from the complete release checkout.",
-      "Review the contextual work on documentation, factory-workflow, github-repository-configuration, planning, typescript-node-stack.",
       "Resolve the remote setup for github-repository-configuration/canonical-labels, github-repository-configuration/issue-contract-evaluation, github-repository-configuration/pull-request-integration, then run adopt again to apply it.",
       "Review and commit the update."
     ]
