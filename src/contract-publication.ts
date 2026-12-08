@@ -731,6 +731,13 @@ async function acceptContract(
         return stop(
           `[The configured validator's notice](${v5.comment.url}) names another revision than the reviewed ${requested}; review the current revision`,
         );
+      if (
+        v5.verdict.contract.status === "invalid" &&
+        v5.verdict.grant.status === "current"
+      )
+        throw new ContractPublicationHold(
+          `Keep ${configuration.labels.ready} applied. Restore contract validity on the selected source and wait for a fresh valid verdict so the current grant can qualify again.`,
+        );
       if (!v5.application)
         return hold(
           "The current revision has no matching readiness grant; obtain a new ready application and verdict",

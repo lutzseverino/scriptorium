@@ -15315,7 +15315,19 @@ function keptGrantFixture(
       }));
     result.body = `<!-- repo-canon:issue-contract-feedback -->\n<!-- ${contractResult.marker} ${JSON.stringify(evaluation)} -->`;
   };
-  return { protocol, verdict, reevaluate, facts, latestReadyApplication };
+  const invalidate = () =>
+    reevaluate({
+      ...verdict,
+      contract: { ...verdict.contract, status: "invalid" },
+    });
+  return {
+    protocol,
+    verdict,
+    reevaluate,
+    invalidate,
+    facts,
+    latestReadyApplication,
+  };
 }
 
 test("v5 invalid reevaluations hold implementation until the same grant has a valid contract", async (t) => {
@@ -15364,6 +15376,163 @@ test("v5 invalid reevaluations hold implementation until the same grant has a va
       .map(({ id }) => id),
     [Number(latestReadyApplication)],
   );
+});
+
+test("v5 invalidity holds review, hand-back and retry until the same grant has a valid contract", async (t) => {
+  const { protocol, invalidate, reevaluate, facts, latestReadyApplication } =
+    keptGrantFixture(
+      v5.examples.find(
+        ({ name }) => name === "restored valid contract keeps grant",
+      )!,
+    );
+  const bare = remote(t, {
+    ...kindsFiles,
+    ".scriptorium/config.json": JSON.stringify({
+      ...contractConfiguration,
+      runKinds: {
+        ...contractConfiguration.runKinds,
+        review: kindsConventions.runKinds.review,
+      },
+    }),
+  });
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: facts.labels }] },
+    remotes: { "acme/widgets": bare },
+    wrapConnection: protocol.wrap,
+  });
+  reevaluate();
+  await run.tick();
+  const pr = publishedPR(bare);
+  run.github.find("acme/widgets", 4).pullRequests.push(pr);
+  run.github.drafts.add(pr.number);
+  for (const [phase, command, attempt] of [
+    ["review", "/review #40", 1],
+    ["hand-back", "/implement #4", 1],
+    ["retry", "$implement #4", 2],
+  ] as const) {
+    if (phase === "hand-back")
+      run.github.reviews.set(pr.number, [
+        implementationReview(pr.headCommit, 1, "factory[bot]"),
+      ]);
+    if (phase === "retry") pr.state = "closed";
+    const count = run.launched.length;
+    run.launched[count - 1].finish();
+    await run.drain();
+    for (let pass = 0; pass < 2; pass++) {
+      invalidate();
+      await run.tick();
+      assert.equal(run.launched.length, count, phase);
+      assert.ok(!protocol.issue.labels.includes("factory:failed"), phase);
+    }
+    reevaluate();
+    const [launch] = launchesOf(await run.tick());
+    assert.equal(run.launched.length, count + 1, run.reports.join("\n"));
+    assert.equal(
+      run.launched[count].options.prompt!.split("\n", 1)[0],
+      command,
+    );
+    assert.equal(launch?.continuation.attempt, attempt);
+    assert.equal(launch?.continuation.target?.number, pr.number);
+  }
+  assert.deepEqual(
+    protocol.changes
+      .filter(({ label }) => label === "state:ready")
+      .map(({ id }) => id),
+    [Number(latestReadyApplication)],
+  );
+});
+
+for (const merge of [false, true])
+  test(`v5 invalidity holds ${merge ? "merge relaunch and its recovery" : "interrupted implementation"} until the same grant has a valid contract`, async (t) => {
+    const { protocol, invalidate, reevaluate, latestReadyApplication } =
+      keptGrantFixture(
+        v5.examples.find(
+          ({ name }) => name === "restored valid contract keeps grant",
+        )!,
+      );
+    const bare = remote(t, kindsFiles);
+    const pr = merge ? publishedPR(bare) : undefined;
+    if (pr) {
+      advanceDefault(bare);
+      protocol.issue.labels.push("factory:running");
+    }
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, branchPullRequests: pr ? [pr] : [] }],
+      },
+      remotes: { "acme/widgets": bare },
+      wrapConnection: protocol.wrap,
+    });
+    if (pr) {
+      invalidate();
+      await run.tick();
+      assert.equal(run.launched.length, 0);
+    }
+    reevaluate();
+    const [first] = launchesOf(await run.tick());
+    assert.equal(run.launched.length, 1, run.reports.join("\n"));
+    assert.equal(first?.continuation.mergeRelaunch?.number, pr?.number);
+    run.interrupt();
+    const restarted = run.restart();
+    for (let pass = 0; pass < 2; pass++) {
+      invalidate();
+      await restarted.tick();
+      assert.equal(run.launched.length, 1);
+      assert.ok(!protocol.issue.labels.includes("factory:failed"));
+    }
+    reevaluate();
+    const [resumed] = launchesOf(await restarted.tick());
+    assert.equal(run.launched.length, 2, run.reports.join("\n"));
+    assert.equal(resumed?.continuation.relaunch, true);
+    assert.equal(resumed?.continuation.attempt, first?.continuation.attempt);
+    assert.equal(
+      resumed?.continuation.mergeRelaunch?.headCommit,
+      pr?.headCommit,
+    );
+    assert.deepEqual(
+      protocol.changes
+        .filter(({ label }) => label === "state:ready")
+        .map(({ id }) => id),
+      [Number(latestReadyApplication)],
+    );
+  });
+
+test("v5 withdrawal holds an orphan merge relaunch after the contract becomes valid again", async (t) => {
+  const { protocol, reevaluate } = keptGrantFixture(
+    v5.examples.find(
+      ({ name }) => name === "restored valid contract keeps grant",
+    )!,
+  );
+  protocol.issue.labels = ["factory:running"];
+  protocol.changes.push({
+    id: 102,
+    action: "removed",
+    label: "state:ready",
+    actor: { login: "maintainer", bot: false },
+    time: "2026-11-26T20:04:00Z",
+  });
+  const bare = remote(t, kindsFiles);
+  const pr = publishedPR(bare);
+  advanceDefault(bare);
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, branchPullRequests: [pr] }] },
+    remotes: { "acme/widgets": bare },
+    wrapConnection: protocol.wrap,
+  });
+  for (const name of [
+    "withdrawal during structural invalidity",
+    "valid restoration after invalid withdrawal never revives grant",
+  ]) {
+    const example = v5.examples.find((example) => example.name === name)!;
+    reevaluate(
+      JSON.parse(
+        example.line.slice(`<!-- ${contractResult.marker} `.length, -4),
+      ),
+    );
+    await run.tick();
+    assert.equal(run.launched.length, 0, name);
+    assert.equal(pr.state, "open");
+  }
 });
 
 test("an authorized triage application starts beside a kept v5 grant and accepts it without a new ready event", async (t) => {

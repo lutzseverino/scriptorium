@@ -325,33 +325,37 @@ export function repositoryPlatform(
     worked = false,
   ): Promise<{ continuation?: InputResume; grantVerdict?: true }> {
     continuationObservations.delete(number);
-    if (!comments && (worked || isStopped(labels, configuration.labels)))
+    if (
+      !comments &&
+      (worked ||
+        claimLabels(configuration.labels).some((label) =>
+          labels.includes(label),
+        ) ||
+        isStopped(labels, configuration.labels))
+    )
       try {
         comments = await issueTracker.comments(number);
       } catch (error) {
         if (!(error instanceof PlatformError)) throw error;
       }
     if (!comments) return {};
+    const grant =
+      !labels.includes(configuration.labels.ready) &&
+      latestGrantVerdict(comments, configuration)
+        ? { grantVerdict: true as const }
+        : {};
     try {
       const evidence = await evidenceIds(number, comments);
       continuationObservations.set(number, { comments, evidence });
       const continuation = passContinuation(comments, configuration, evidence);
-      return continuation
-        ? {
-            continuation,
-            ...(!labels.includes(configuration.labels.ready) &&
-              latestGrantVerdict(comments, configuration) && {
-                grantVerdict: true,
-              }),
-          }
-        : {};
+      return { ...grant, ...(continuation && { continuation }) };
     } catch (error) {
       if (
         !(error instanceof PlatformError) &&
         !(error instanceof ContractPublicationHold)
       )
         throw error;
-      return {};
+      return grant;
     }
   }
 

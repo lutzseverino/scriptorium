@@ -296,6 +296,7 @@ export function grantVerdictReadiness(
     return {
       reason: `is held: the validator reports its contract as ${contract.status}`,
       waiting: false,
+      ...(contract.status === "invalid" && { retainedGrant: true }),
     };
   const application = matchingGrantApplication(
     verdict,

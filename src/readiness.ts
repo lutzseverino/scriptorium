@@ -30,8 +30,13 @@ export type Policy = {
   neverAuthorize: string[];
 };
 
-// A permanent refusal or a transient wait for platform or validator facts.
-export type ReadinessHold = { reason: string; waiting: boolean };
+// A refusal or a transient wait for platform or validator facts. A retained
+// grant holds visibly while its contract is invalid and can resume its work.
+export type ReadinessHold = {
+  reason: string;
+  waiting: boolean;
+  retainedGrant?: true;
+};
 
 // Successfully read parent facts under their own policy, plus served paths
 // whose pass may be unreadable. No caller reads an unserved repository.
@@ -60,22 +65,32 @@ export function readinessExclusion(
   openIssues: Issue[],
   policy: Policy,
   repositories?: ParentRepositories,
+  grantsOnly = false,
 ): (ReadinessHold & { key?: HoldKey }) | null {
   return (
-    readinessExclusions(issue, openIssues, policy, repositories)[0] ?? null
+    readinessExclusions(
+      issue,
+      openIssues,
+      policy,
+      repositories,
+      grantsOnly,
+    )[0] ?? null
   );
 }
 
 // All readiness reasons, so one actionable reason cannot hide another's
 // comment. The first still determines pickup's existing exclusion precedence.
+// For pre-v5 continuations, check only the issues carrying v5 grant verdicts.
 export function readinessExclusions(
   issue: Issue,
   openIssues: Issue[],
   policy: Policy,
   repositories?: ParentRepositories,
+  grantsOnly = false,
 ): (ReadinessHold & { key?: HoldKey })[] {
   const holds: (ReadinessHold & { key?: HoldKey })[] = [];
-  const refused = refusal(issue, policy);
+  const checksIssue = !grantsOnly || issue.grantVerdict;
+  const refused = checksIssue && refusal(issue, policy);
   if (refused)
     holds.push({
       ...refused,
@@ -83,21 +98,30 @@ export function readinessExclusions(
       reason: `its readiness ${refused.reason}`,
     });
   if (issue.subIssues.length > 0)
-    return [
-      ...holds,
-      {
-        reason:
-          "an issue with sub-issues never runs; its readiness releases its tickets",
-        waiting: false,
-      },
-    ];
+    return checksIssue
+      ? [
+          ...holds,
+          {
+            reason:
+              "an issue with sub-issues never runs; its readiness releases its tickets",
+            waiting: false,
+          },
+        ]
+      : holds;
   const parent =
     typeof issue.nativeParent === "number" &&
     openIssues.find((other) => other.number === issue.nativeParent);
   const held =
     typeof issue.nativeParent === "string"
-      ? crossRepositoryParentHold(issue, issue.nativeParent, repositories)
-      : parent && parentHold(parent, policy);
+      ? crossRepositoryParentHold(
+          issue,
+          issue.nativeParent,
+          repositories,
+          grantsOnly,
+        )
+      : parent &&
+        (!grantsOnly || parent.grantVerdict) &&
+        parentHold(parent, policy);
   if (held)
     holds.push({
       ...held,
@@ -114,6 +138,7 @@ function crossRepositoryParentHold(
   issue: Issue,
   id: string,
   repositories: ParentRepositories | undefined,
+  grantsOnly: boolean,
 ): (ReadinessHold & { blocked?: true }) | null {
   if (issue.nativeParentState === "closed") return null;
   const [path, number] = id.split("#");
@@ -128,6 +153,7 @@ function crossRepositoryParentHold(
   const parent = repository?.issues.find(
     (other) => other.number === Number(number),
   );
+  if (grantsOnly && !parent?.grantVerdict) return null;
   if (!served)
     return {
       reason:

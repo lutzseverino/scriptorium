@@ -1393,7 +1393,7 @@ function continuationExclusions(
         policy(repository),
         parents,
       );
-      return readiness?.waiting
+      return readiness?.waiting || readiness?.retainedGrant
         ? skipped(next, excluded.reason)
         : [unretried(next.retry, excluded.reason)];
     }
@@ -1402,8 +1402,26 @@ function continuationExclusions(
       if (next.previous)
         return skipped(next, "a factory run for it is still on the host");
     }
+    return null;
   }
-  return null;
+  if (
+    issue.pullRequest ||
+    next.kind === "triage" ||
+    (next.kind === "resume" && next.run.continuation.runKind === "triage")
+  )
+    return null;
+  // Issue-owned continuations use the current v5 readiness decision too.
+  // A skip leaves the claim and the run's target intact for reevaluation.
+  if (issue.grantVerdict && !issue.labels.includes(labels.ready))
+    return skipped(next, `it no longer carries ${labels.ready}`);
+  const held = readinessExclusion(
+    issue,
+    repository.issues,
+    policy(repository),
+    parents,
+    !issue.grantVerdict,
+  );
+  return held ? skipped(next, held.reason, held.key) : null;
 }
 
 // A launch can name several PRs and can write to a branch without naming a

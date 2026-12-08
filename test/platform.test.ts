@@ -663,6 +663,7 @@ test("v5 requires a valid contract for matching a current application and readin
     assert.deepEqual(readiness(verdict), {
       reason: `is held: the validator reports its contract as ${status}`,
       waiting: false,
+      ...(status === "invalid" && { retainedGrant: true }),
     });
   }
   assert.deepEqual(
