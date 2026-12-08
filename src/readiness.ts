@@ -30,12 +30,12 @@ export type Policy = {
   neverAuthorize: string[];
 };
 
-// A refusal or a transient wait for platform or validator facts. A retained
-// grant holds visibly while its contract is invalid and can resume its work.
+// A refusal or a transient wait for platform or validator facts. A visible
+// refusal can keep a pending retry eligible for reevaluation.
 export type ReadinessHold = {
   reason: string;
   waiting: boolean;
-  retainedGrant?: true;
+  retryable?: true;
 };
 
 // Successfully read parent facts under their own policy, plus served paths
@@ -57,6 +57,8 @@ export function closes(issue: Issue, policy: Policy): boolean {
   );
 }
 
+type ReadinessMode = "pickup" | "continuation" | "triage";
+
 // Why a ready-labelled issue's readiness holds its pickup, given its
 // repository's open issues, or null when nothing does: its own readiness, its
 // being a parent, or its native parent's readiness.
@@ -65,63 +67,61 @@ export function readinessExclusion(
   openIssues: Issue[],
   policy: Policy,
   repositories?: ParentRepositories,
-  grantsOnly = false,
+  mode: ReadinessMode = "pickup",
 ): (ReadinessHold & { key?: HoldKey }) | null {
   return (
-    readinessExclusions(
-      issue,
-      openIssues,
-      policy,
-      repositories,
-      grantsOnly,
-    )[0] ?? null
+    readinessExclusions(issue, openIssues, policy, repositories, mode)[0] ??
+    null
   );
 }
 
 // All readiness reasons, so one actionable reason cannot hide another's
-// comment. The first still determines pickup's existing exclusion precedence.
-// For pre-v5 continuations, check only the issues carrying v5 grant verdicts.
+// comment. Legacy continuations keep their own authorization; every child
+// needs its parent's current readiness under the parent's policy.
 export function readinessExclusions(
   issue: Issue,
   openIssues: Issue[],
   policy: Policy,
   repositories?: ParentRepositories,
-  grantsOnly = false,
+  mode: ReadinessMode = "pickup",
 ): (ReadinessHold & { key?: HoldKey })[] {
+  // Triage establishes readiness. An independently claimed PR has no issue grant.
+  if (mode === "triage" || issue.pullRequest) return [];
   const holds: (ReadinessHold & { key?: HoldKey })[] = [];
-  const checksIssue = !grantsOnly || issue.grantVerdict;
-  const refused = checksIssue && refusal(issue, policy);
-  if (refused)
+  const carriesReady = issue.labels.includes(policy.ready);
+  if (!carriesReady && issue.contractUnreadable) {
     holds.push({
-      ...refused,
-      ...(!refused.waiting && { key: holdKeys.readiness }),
-      reason: `its readiness ${refused.reason}`,
+      reason: "its readiness waits: the validator's verdict could not be read",
+      waiting: true,
     });
+  } else if (!carriesReady && (mode === "pickup" || issue.grantVerdict)) {
+    holds.push({
+      reason: `it no longer carries ${policy.ready}`,
+      waiting: false,
+    });
+  } else if (
+    mode === "pickup" ||
+    issue.grantVerdict ||
+    issue.contractUnreadable
+  ) {
+    const refused = refusal(issue, policy);
+    if (refused)
+      holds.push({
+        ...refused,
+        ...(!refused.waiting && { key: holdKeys.readiness }),
+        reason: `its readiness ${refused.reason}`,
+      });
+  }
   if (issue.subIssues.length > 0)
-    return checksIssue
-      ? [
-          ...holds,
-          {
-            reason:
-              "an issue with sub-issues never runs; its readiness releases its tickets",
-            waiting: false,
-          },
-        ]
-      : holds;
-  const parent =
-    typeof issue.nativeParent === "number" &&
-    openIssues.find((other) => other.number === issue.nativeParent);
-  const held =
-    typeof issue.nativeParent === "string"
-      ? crossRepositoryParentHold(
-          issue,
-          issue.nativeParent,
-          repositories,
-          grantsOnly,
-        )
-      : parent &&
-        (!grantsOnly || parent.grantVerdict) &&
-        parentHold(parent, policy);
+    return [
+      ...holds,
+      {
+        reason:
+          "an issue with sub-issues never runs; its readiness releases its tickets",
+        waiting: false,
+      },
+    ];
+  const held = nativeParentHold(issue, openIssues, policy, repositories);
   if (held)
     holds.push({
       ...held,
@@ -131,16 +131,35 @@ export function readinessExclusions(
   return holds;
 }
 
+function nativeParentHold(
+  issue: Issue,
+  openIssues: Issue[],
+  policy: Policy,
+  repositories: ParentRepositories | undefined,
+): (ReadinessHold & { blocked?: true }) | null {
+  const { nativeParent, nativeParentState } = issue;
+  if (nativeParent === null || nativeParentState === "closed") return null;
+  if (typeof nativeParent === "string")
+    return crossRepositoryParentHold(nativeParent, repositories);
+  const parent = openIssues.find(({ number }) => number === nativeParent);
+  if (parent) return parentHold(parent, policy);
+  return nativeParentState === "open" ? unreadableParent() : null;
+}
+
+function unreadableParent(): ReadinessHold {
+  return {
+    reason: "whose readiness waits: its facts could not be read this pass",
+    waiting: true,
+  };
+}
+
 // A parent in another repository is judged from that repository's own pass
 // under its own policy. A closed one holds nothing; one whose served
 // repository has no read this pass waits; an unserved one cannot be read.
 function crossRepositoryParentHold(
-  issue: Issue,
   id: string,
   repositories: ParentRepositories | undefined,
-  grantsOnly: boolean,
 ): (ReadinessHold & { blocked?: true }) | null {
-  if (issue.nativeParentState === "closed") return null;
   const [path, number] = id.split("#");
   const repository = repositories?.read.find(
     (other) => other.name.toLowerCase() === path.toLowerCase(),
@@ -153,18 +172,13 @@ function crossRepositoryParentHold(
   const parent = repository?.issues.find(
     (other) => other.number === Number(number),
   );
-  if (grantsOnly && !parent?.grantVerdict) return null;
   if (!served)
     return {
       reason:
         "whose repository is not served by the host; the factory cannot read its readiness",
       waiting: false,
     };
-  if (!repository || !parent)
-    return {
-      reason: "whose readiness waits: its facts could not be read this pass",
-      waiting: true,
-    };
+  if (!repository || !parent) return unreadableParent();
   return parentHold(parent, repository.policy, path);
 }
 
@@ -179,6 +193,8 @@ function crossRepositoryParentHold(
 function refusal(issue: Issue, policy: Policy, on = ""): ReadinessHold | null {
   const { ready } = policy;
   const reapply = `remove and re-apply ${ready}${on}`;
+  if (issue.contractUnreadable && issue.contractHold)
+    return { ...issue.contractHold, retryable: true };
   // Without an event, the platform projects a contract hold only when a
   // current validator approval vouches for that missing event. It still
   // cannot authorize pickup, parent release or closure.
@@ -187,6 +203,7 @@ function refusal(issue: Issue, policy: Policy, on = ""): ReadinessHold | null {
       issue.contractHold ?? {
         reason: `is refused: no event applying ${ready} was found; ${reapply}`,
         waiting: false,
+        ...(issue.contractUnreadable && { retryable: true }),
       }
     );
   if ("verdict" in issue.ready) return issue.contractHold;

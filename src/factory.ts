@@ -16,7 +16,6 @@ import {
   isStopped,
   priority,
   stopLabels,
-  type Continuing,
 } from "./label-roles.ts";
 import type { ModelPolicy } from "./model-policy.ts";
 import {
@@ -102,6 +101,8 @@ export type Issue = {
   // projected here; otherwise readiness uses its ordinary missing-event refusal.
   contractHold: ReadinessHold | null;
   grantVerdict?: true;
+  // A continuation can use the legacy path only after identifying its verdict.
+  contractUnreadable?: true;
   // Its parent, or null when it has none.
   nativeParent: IssueId | null;
   // The platform's state of that parent, without another repository read.
@@ -555,15 +556,7 @@ export function decideFactory(snapshot: Snapshot, models: Models): Decision[] {
       )
     )) {
       holds.push(
-        ...(reconcile.readiness
-          ? readinessExclusions(
-              issue,
-              repository.issues,
-              policy(repository),
-              parents,
-            )
-          : []
-        ).flatMap((hold) =>
+        ...(reconcile.readiness ? next.readiness : []).flatMap((hold) =>
           hold.key ? [{ hold: hold.key, reason: hold.reason }] : [],
         ),
       );
@@ -970,6 +963,7 @@ type Admission = {
   // Whether the launch asks for a provider other than the implement
   // attempt's that produced its PR, which it names.
   diversity: string | null | undefined;
+  readiness: ReturnType<typeof readinessExclusions>;
   exclusions: Decision[] | null;
   afterModel: Decision[] | null;
   pause: Pause | null;
@@ -1109,7 +1103,6 @@ function continuation(
     handoff,
   );
   const run = resumed ?? previous;
-  const classified = { ...state, repository, issue, previous };
   const recorded = resumed ?? (state.kind === "merge" ? previous : undefined);
   const mergeExcluded = resumed?.continuation.mergeRelaunch
     ? exclusionReason(issue.labels, labels, "merge")
@@ -1221,6 +1214,22 @@ function continuation(
               }),
             }),
   };
+  const claimedReview =
+    state.kind === "review" &&
+    state.claim &&
+    issue.labels.includes(labels.ready);
+  const readiness = readinessExclusions(
+    issue,
+    repository.issues,
+    policy(repository),
+    parents,
+    kind === "triage"
+      ? "triage"
+      : state.kind === "fresh" || state.kind === "retry" || claimedReview
+        ? "pickup"
+        : "continuation",
+  );
+  const classified = { ...state, repository, issue, previous, readiness };
   const expanded = launchArguments(
     configuration,
     kind,
@@ -1252,7 +1261,7 @@ function continuation(
         : undefined,
     exclusions: gatedReview
       ? skipped(classified, "its review is stopped at a gate")
-      : continuationExclusions(classified, parents),
+      : continuationExclusions(classified),
     afterModel: mergeExcluded
       ? skipped(classified, mergeExcluded, undefined, "merge relaunch waits: ")
       : typeof expanded === "object"
@@ -1315,10 +1324,13 @@ function resumes(repository: Repository, claim: Claim): boolean {
 // Exclusions are selected once with the continuation, before admission.
 function continuationExclusions(
   next: ContinuationState &
-    Pick<Admission, "repository" | "issue" | "previous">,
-  parents: ParentRepositories,
+    Pick<Admission, "repository" | "issue" | "previous" | "readiness">,
 ): Decision[] | null {
-  const { repository, issue } = next;
+  const {
+    repository,
+    issue,
+    readiness: [held],
+  } = next;
   const { labels } = repository.configuration;
   const at = { repository: repository.name, issue: issue.number };
   const pause =
@@ -1357,8 +1369,8 @@ function continuationExclusions(
     );
     if (reason) return skipped(next, reason);
     if (answered) {
-      const held = releasedWorkHold(issue, repository, parents);
-      if (held) return skipped(next, held);
+      const blocker = blockerExclusion(issue);
+      if (blocker) return skipped(next, blocker.reason);
     }
     if (
       next.kind !== "merge" &&
@@ -1378,49 +1390,31 @@ function continuationExclusions(
     if (reason) return skipped(next, reason);
   } else {
     // A carried issue reports its disposition even without readiness.
+    const carriesReady = issue.labels.includes(labels.ready);
     if (
-      !issue.labels.includes(labels.ready) &&
+      !carriesReady &&
       !(labels.carried && issue.labels.includes(labels.carried))
-    )
-      return next.kind === "retry"
-        ? [unretried(next.retry, `it no longer carries ${labels.ready}`)]
-        : [];
-    const excluded = exclusion(issue, repository, next.kind, parents);
-    if (next.kind === "retry" && excluded) {
-      const readiness = readinessExclusion(
-        issue,
-        repository.issues,
-        policy(repository),
-        parents,
-      );
-      return readiness?.waiting || readiness?.retainedGrant
-        ? skipped(next, excluded.reason)
-        : [unretried(next.retry, excluded.reason)];
+    ) {
+      if (next.kind === "fresh") return [];
+      if (next.kind === "retry" && !held?.waiting)
+        return [unretried(next.retry, `it no longer carries ${labels.ready}`)];
     }
-    if (next.kind === "fresh") {
-      if (excluded) return skipped(next, excluded.reason, excluded.key);
-      if (next.previous)
-        return skipped(next, "a factory run for it is still on the host");
-    }
+    const labelled = exclusionReason(issue.labels, labels, next.kind);
+    const excluded = labelled
+      ? { reason: labelled }
+      : (held ?? blockerExclusion(issue));
+    if (excluded)
+      return next.kind === "retry" && !held?.waiting && !held?.retryable
+        ? [unretried(next.retry, excluded.reason)]
+        : skipped(
+            next,
+            excluded.reason,
+            next.kind === "fresh" && !labelled ? held?.key : undefined,
+          );
+    if (next.kind === "fresh" && next.previous)
+      return skipped(next, "a factory run for it is still on the host");
     return null;
   }
-  if (
-    issue.pullRequest ||
-    next.kind === "triage" ||
-    (next.kind === "resume" && next.run.continuation.runKind === "triage")
-  )
-    return null;
-  // Issue-owned continuations use the current v5 readiness decision too.
-  // A skip leaves the claim and the run's target intact for reevaluation.
-  if (issue.grantVerdict && !issue.labels.includes(labels.ready))
-    return skipped(next, `it no longer carries ${labels.ready}`);
-  const held = readinessExclusion(
-    issue,
-    repository.issues,
-    policy(repository),
-    parents,
-    !issue.grantVerdict,
-  );
   return held ? skipped(next, held.reason, held.key) : null;
 }
 
@@ -2410,31 +2404,6 @@ function finishes({ issue, launch }: { issue: Issue; launch: Continuation }) {
   );
 }
 
-// A ready-labelled issue's exclusion from pickup or its retry, given its
-// repository, whose open issues may hold it: its labels, then its readiness,
-// then its blockers.
-function exclusion(
-  issue: Issue,
-  repository: Repository,
-  continuing: Continuing,
-  parents: ParentRepositories,
-): { reason: string; key?: HoldKey } | null {
-  const labelled = exclusionReason(
-    issue.labels,
-    repository.configuration.labels,
-    continuing,
-  );
-  if (labelled) return { reason: labelled };
-  const held = readinessExclusion(
-    issue,
-    repository.issues,
-    policy(repository),
-    parents,
-  );
-  if (held) return held;
-  return blockerExclusion(issue);
-}
-
 function blockerExclusion(issue: Issue): { reason: string } | null {
   const blockers = issue.blockedBy.filter(
     (blocker) => blocker.state === "open",
@@ -2450,22 +2419,17 @@ export function releasedWorkHold(
   issue: Issue,
   repository: Repository,
   parents: ParentRepositories,
-  readyRequired = issue.grantVerdict,
+  readyRequired: boolean,
 ): string | undefined {
-  const { labels } = repository.configuration;
+  const { ready } = repository.configuration.labels;
   return (
     blockerExclusion(issue)?.reason ??
-    (issue.pullRequest
-      ? undefined
-      : issue.labels.includes(labels.ready)
-        ? readinessExclusion(
-            issue,
-            repository.issues,
-            policy(repository),
-            parents,
-          )?.reason
-        : readyRequired
-          ? `it no longer carries ${labels.ready}`
-          : undefined)
+    readinessExclusion(
+      issue,
+      repository.issues,
+      policy(repository),
+      parents,
+      readyRequired || issue.labels.includes(ready) ? "pickup" : "continuation",
+    )?.reason
   );
 }

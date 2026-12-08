@@ -1923,7 +1923,7 @@ test("an interrupted run relaunches as the same attempt on its branch without a 
   );
 });
 
-test("an interrupted run continues whatever would now hold its pickup", () => {
+test("a legacy interrupted run keeps its own admission but waits for an unready parent", () => {
   const decisions = decide({
     issues: [
       issue(4, ["factory:running"]),
@@ -1941,8 +1941,9 @@ test("an interrupted run continues whatever would now hold its pickup", () => {
         relaunch,
       }),
     ),
-    [4, 5, 7].map((issue) => ({ issue, attempt: 1, relaunch: true })),
+    [4, 5].map((issue) => ({ issue, attempt: 1, relaunch: true })),
   );
+  assert.match(skipOf(decisions, 7)!, /sub-issue of #8, which is not ready/);
 });
 
 test("an interrupted run takes its issue's turn and waits for its gate and its repository", () => {
@@ -3110,42 +3111,6 @@ test("a reserve raise lifts the drain threshold for new claims only, up to the r
     settings: thresholds,
   });
   assert.equal(running[0].kind, "stop");
-});
-
-test("an interrupted implementation waits for its parent's v5 contract to become valid again", () => {
-  const parent = issue(3, ["state:ready"], {
-    grantVerdict: true,
-    ready: null,
-    contractHold: {
-      reason: "is held: the validator reports its contract as invalid",
-      waiting: false,
-      retainedGrant: true,
-    },
-    subIssues: [{ number: 4, state: "open" }],
-  });
-  const decideResume = (parent: Issue) => {
-    const repo = repository(widgets, [
-      parent,
-      issue(4, ["state:ready", "factory:running"], { nativeParent: 3 }),
-    ]);
-    repo.configuration.labels.ready = "state:ready";
-    return decide({
-      repositories: [repo],
-      runs: [run(4, { ended: { interrupted: true } })],
-    });
-  };
-  const held = decideResume(parent);
-  assert.deepEqual(launches(held), []);
-  assert.match(skipOf(held, 4)!, /sub-issue of #3.*contract as invalid/);
-  const [resumed] = launches(
-    decideResume({
-      ...parent,
-      ready: { at: parent.createdAt, verdict: true },
-      contractHold: null,
-    }),
-  );
-  assert.equal(resumed?.issue, 4);
-  assert.equal(resumed?.continuation.relaunch, true);
 });
 
 test("a merge relaunch retains its attempt and model and uses a cap slot at the pause gate", () => {

@@ -663,7 +663,7 @@ test("v5 requires a valid contract for matching a current application and readin
     assert.deepEqual(readiness(verdict), {
       reason: `is held: the validator reports its contract as ${status}`,
       waiting: false,
-      ...(status === "invalid" && { retainedGrant: true }),
+      ...(status === "invalid" && { retryable: true }),
     });
   }
   assert.deepEqual(
@@ -979,6 +979,7 @@ test("a missing ready event without a current authenticated approval keeps the o
           "its readiness is refused: no event applying ready-for-agent was found; remove and re-apply ready-for-agent",
         waiting: false,
         key: holdKeys.readiness,
+        ...(issues[0].contractUnreadable && { retryable: true }),
       },
       name,
     );
@@ -1767,6 +1768,7 @@ test("open issues reach the core with their readiness, links and times, and with
       url: `https://github.com/acme/widgets/issues/${number}`,
       createdAt: "2026-10-01T00:00:00Z",
       labels: issueLabels,
+      ...(number === 9 && { contractUnreadable: true }),
       ready:
         actor === null || actor === undefined
           ? null

@@ -1065,8 +1065,8 @@ export async function currentGrantNotice(
   comments: Comment[],
   observedIssue?: Issue,
 ) {
-  const posted = latestGrantVerdict(comments, configuration);
-  if (!posted) return null;
+  const posted = readinessVerdict(comments, configuration);
+  if (posted.kind !== "grant") return null;
   const { verdict, comment } = posted;
   if (!verdict)
     return hold("The configured validator's latest v5 verdict is malformed");
@@ -1126,23 +1126,37 @@ function grantNotice(verdict: GrantVerdict, approved = false) {
 }
 
 // A known v5 envelope stays a v5 result even when schema validation fails.
-export function latestGrantVerdict(
+export function readinessVerdict(
   comments: Comment[],
   configuration: PlatformConventions,
 ) {
   const posted = latestResult(comments, configuration.contractResult);
-  if (!posted) return null;
+  if (!posted) return { kind: "unreadable" } as const;
   let value: unknown;
   try {
     value = JSON.parse(posted.line);
   } catch {
-    return null;
+    return { kind: "unreadable" } as const;
   }
-  if (!record(value) || value.format !== grantResultFormat) return null;
-  return {
-    comment: posted.comment,
-    verdict: isGrantVerdict(value) ? value : null,
-  };
+  if (record(value)) {
+    if (value.format === grantResultFormat)
+      return {
+        kind: "grant",
+        comment: posted.comment,
+        verdict: isGrantVerdict(value) ? value : null,
+      } as const;
+    if (
+      typeof value.format === "string" &&
+      [
+        resultFormat,
+        bodyResultFormat,
+        seamsResultFormat,
+        reviewResultFormat,
+      ].includes(value.format)
+    )
+      return { kind: "legacy" } as const;
+  }
+  return { kind: "unreadable" } as const;
 }
 
 // The latest comment by the configured author carrying the configured marker's

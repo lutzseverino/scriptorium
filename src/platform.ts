@@ -45,7 +45,7 @@ import {
 } from "./implementation-attempts.ts";
 import {
   contractResultHold,
-  latestGrantVerdict,
+  readinessVerdict,
   missingReadinessHold,
   triageBacked,
   type ContractReadinessFacts,
@@ -220,6 +220,7 @@ export function repositoryPlatform(
     facts: Omit<ContractReadinessFacts, "comments" | "latestDeletion">,
     now: Date,
   ): Promise<{
+    unreadable?: true;
     hold: ReadinessHold | null;
     triage: boolean;
     missingReady?: boolean;
@@ -228,12 +229,23 @@ export function repositoryPlatform(
     readyAt?: string;
   }> {
     const { number } = issue;
+    let comments: Comment[] | undefined;
     let grantVerdict: true | undefined;
+    let unreadable: true | undefined;
     try {
-      let comments = await issueTracker.comments(number);
-      const posted = latestGrantVerdict(comments, configuration);
-      if (posted) {
-        grantVerdict = true;
+      comments = await issueTracker.comments(number);
+      const posted = readinessVerdict(comments, configuration);
+      if (posted.kind === "grant") grantVerdict = true;
+      if (posted.kind === "unreadable") unreadable = true;
+      if (!issue.labels.includes(labels.ready))
+        return {
+          grantVerdict,
+          unreadable,
+          hold: null,
+          triage: false,
+          comments,
+        };
+      if (posted.kind === "grant") {
         const verdict = posted.verdict;
         const hold = verdict
           ? grantVerdictReadiness(
@@ -253,6 +265,7 @@ export function repositoryPlatform(
               reason:
                 "is refused: the configured validator's latest v5 verdict is malformed",
               waiting: false,
+              retryable: true as const,
             };
         return {
           grantVerdict,
@@ -273,10 +286,10 @@ export function repositoryPlatform(
               number,
               mode,
               configuration.labels.ready,
+              { issue, comments },
             )
           : undefined;
       const sourceFacts = snapshot?.sourceFacts;
-      if (snapshot) comments = snapshot.comments;
       const all = {
         ...facts,
         comments,
@@ -285,6 +298,7 @@ export function repositoryPlatform(
       };
       const missing = missingReadinessHold(all, configuration, now);
       return {
+        unreadable,
         missingReady: missing !== null,
         hold:
           missing ??
@@ -303,6 +317,7 @@ export function repositoryPlatform(
         throw error;
       return {
         grantVerdict,
+        unreadable: comments ? unreadable : true,
         hold:
           grantVerdict || facts.ready
             ? {
@@ -311,51 +326,45 @@ export function repositoryPlatform(
               }
             : null,
         triage: false,
+        comments,
       };
     }
   }
 
-  // A released stop's continuation, for a stopped or `worked` work item whose
-  // comments no other read needed. Unreadable comments find none this pass,
-  // so its claim waits rather than replacing it.
+  function tracksContinuation(labels: string[], worked: boolean): boolean {
+    const roles = configuration.labels;
+    return (
+      worked ||
+      claimLabels(roles).some((label) => labels.includes(label)) ||
+      isStopped(labels, roles)
+    );
+  }
+
+  // Reuse the pass's comments to recover unfinished work from a released stop.
   async function readContinuation(
     number: number,
-    labels: string[],
     comments?: Comment[],
-    worked = false,
-  ): Promise<{ continuation?: InputResume; grantVerdict?: true }> {
+    readComments = false,
+  ): Promise<InputResume | undefined> {
     continuationObservations.delete(number);
-    if (
-      !comments &&
-      (worked ||
-        claimLabels(configuration.labels).some((label) =>
-          labels.includes(label),
-        ) ||
-        isStopped(labels, configuration.labels))
-    )
+    if (!comments && readComments)
       try {
         comments = await issueTracker.comments(number);
       } catch (error) {
         if (!(error instanceof PlatformError)) throw error;
       }
-    if (!comments) return {};
-    const grant =
-      !labels.includes(configuration.labels.ready) &&
-      latestGrantVerdict(comments, configuration)
-        ? { grantVerdict: true as const }
-        : {};
+    if (!comments) return;
     try {
       const evidence = await evidenceIds(number, comments);
       continuationObservations.set(number, { comments, evidence });
-      const continuation = passContinuation(comments, configuration, evidence);
-      return { ...grant, ...(continuation && { continuation }) };
+      return passContinuation(comments, configuration, evidence);
     } catch (error) {
       if (
         !(error instanceof PlatformError) &&
         !(error instanceof ContractPublicationHold)
       )
         throw error;
-      return grant;
+      return undefined;
     }
   }
 
@@ -787,16 +796,16 @@ export function repositoryPlatform(
           if (number !== undefined && node.number !== number) continue;
           const pr = await pullRequests.pullRequest(node.number);
           const prLabels = node.labels.nodes.map((label) => label.name);
+          const continuation = await readContinuation(
+            pr.number,
+            undefined,
+            tracksContinuation(prLabels, worked.has(pr.number)),
+          );
           items.push({
             number: pr.number,
             createdAt: pr.createdAt,
             labels: prLabels,
-            ...(await readContinuation(
-              pr.number,
-              prLabels,
-              undefined,
-              worked.has(pr.number),
-            )),
+            ...(continuation && { continuation }),
             author: await actor(pr.author),
             pullRequest: {
               target: {
@@ -908,19 +917,21 @@ export function repositoryPlatform(
                 change.action === "added" && change.label === labels.carried,
             )
           : undefined;
-        const contract = issue.labels.includes(labels.ready)
-          ? await readContractResult(
-              issue,
-              {
-                ready: ready ?? null,
-                labelChanges: changes,
-                bodyEditTime: capabilities.bodyEditTime
-                  ? issue.bodyEditTime
-                  : undefined,
-              },
-              now,
-            )
-          : null;
+        const contract =
+          issue.labels.includes(labels.ready) ||
+          tracksContinuation(issue.labels, worked.has(issue.number))
+            ? await readContractResult(
+                issue,
+                {
+                  ready: ready ?? null,
+                  labelChanges: changes,
+                  bodyEditTime: capabilities.bodyEditTime
+                    ? issue.bodyEditTime
+                    : undefined,
+                },
+                now,
+              )
+            : null;
         // An older application cannot authorize while the approved re-add is
         // missing. Its actor and parent timings do not describe that event.
         if (contract?.missingReady) ready = undefined;
@@ -929,7 +940,7 @@ export function repositoryPlatform(
             ? await actor(issue.author)
             : undefined;
         const replies = reporter
-          ? await issueTracker.comments(issue.number)
+          ? (contract?.comments ?? (await issueTracker.comments(issue.number)))
           : [];
         const authorReply =
           replies
@@ -949,6 +960,10 @@ export function repositoryPlatform(
           ready && !contract?.grantVerdict
             ? await actor(ready.actor)
             : undefined;
+        const continuation = await readContinuation(
+          issue.number,
+          contract?.comments ?? (reporter ? replies : undefined),
+        );
         issues.push({
           number: issue.number,
           title: issue.title,
@@ -964,13 +979,9 @@ export function repositoryPlatform(
             authorReply,
           }),
           labels: issue.labels,
-          ...(await readContinuation(
-            issue.number,
-            issue.labels,
-            contract?.comments ?? (reporter ? replies : undefined),
-            worked.has(issue.number),
-          )),
+          ...(continuation && { continuation }),
           ...(contract?.grantVerdict && { grantVerdict: true as const }),
+          ...(contract?.unreadable && { contractUnreadable: true as const }),
           ready: contract?.readyAt
             ? { at: contract.readyAt, verdict: true }
             : ready && readyActor
