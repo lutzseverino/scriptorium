@@ -113,6 +113,24 @@ export async function requestData(connection, request) {
   return (await connection.access.request(request)).data;
 }
 
+// GitHub reports some authorization refusals as HTTP 200 GraphQL errors. The
+// typed refusal lets callers distinguish them from unreadable responses.
+function graphqlRefusal(errors, message) {
+  const refusal = Array.isArray(errors)
+    ? errors.find((error) =>
+        ["FORBIDDEN", "INSUFFICIENT_SCOPES", "UNAUTHENTICATED"].includes(
+          error?.type,
+        ),
+      )
+    : undefined;
+  return refusal
+    ? new PlatformError(
+        refusal.type === "UNAUTHENTICATED" ? "unauthenticated" : "forbidden",
+        `${message}: ${refusal.message}`,
+      )
+    : undefined;
+}
+
 export async function pullDestination(connection, pull) {
   const [owner, name] = connection.repository.path.split("/");
   const response = await requestData(connection, {
@@ -136,7 +154,12 @@ export async function pullDestination(connection, pull) {
     current?.baseRef?.name !== pull.baseBranch ||
     target?.__typename !== "Commit"
   )
-    throw new Error("Could not verify the current PR destination and head.");
+    throw new Error("Could not verify the current PR destination and head.", {
+      cause: graphqlRefusal(
+        response?.errors,
+        "Could not read the PR destination",
+      ),
+    });
   return { base: target.oid, head: current.headRefOid };
 }
 
@@ -152,7 +175,9 @@ export async function pinnedFiles(connection, paths, snapshot) {
       body: { query: source, variables: { owner, name, ...variables } },
     });
     if (response?.errors?.length || !response?.data?.repository)
-      throw new Error(`Could not read pinned files for ${repository}.`);
+      throw new Error(`Could not read pinned files for ${repository}.`, {
+        cause: graphqlRefusal(response?.errors, "Could not read pinned files"),
+      });
     return response.data.repository;
   };
   if (!snapshot) {
@@ -327,11 +352,20 @@ export async function checkRollup(connection, head) {
         variables: { owner, name, head, after },
       },
     });
-    if (data?.errors?.length)
+    if (
+      data?.errors !== undefined &&
+      (!Array.isArray(data.errors) || data.errors.length)
+    ) {
+      const refusal = graphqlRefusal(
+        data.errors,
+        "Could not read pull request checks",
+      );
+      if (refusal) throw refusal;
       throw new PlatformError(
         "invalidResponse",
         "Could not read pull request checks.",
       );
+    }
     const rollup = data?.data?.repository?.object?.statusCheckRollup;
     if (rollup === null && after === null) return [];
     const page = rollup?.contexts;
@@ -562,14 +596,25 @@ export async function readyForReviewTime(connection, number) {
 // Whether GitHub recorded the push of the pull request's head, with its time
 // for the reviewer: the recorded time, else the committer date, never before
 // opening.
-export const pushTime = async (pull, connection) => {
+export const pushTime = async (
+  pull,
+  connection,
+  { stopOnRefusal = false } = {},
+) => {
   const head = pull.headCommit;
   const path = `/repos/${connection.repository.path}`;
   const activity = pushActivity(
     await pages(
       connection,
       `${path}/activity?ref=${encodeURIComponent(`refs/heads/${pull.headBranch}`)}&per_page=100`,
-    ).catch(() => []),
+    ).catch((error) => {
+      if (
+        stopOnRefusal &&
+        ["forbidden", "unauthenticated"].includes(error.reason)
+      )
+        throw error;
+      return [];
+    }),
   );
   const recorded = activity.find((entry) => entry.after === head);
   const pushedAt =

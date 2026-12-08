@@ -47,20 +47,24 @@ export function sourceSelection(snapshot, briefs, revisionOf) {
     record: next,
     error: reason,
   });
+  const unavailable = (reason, next = record) => ({
+    ...held(reason, next),
+    missingEvidence: reason,
+  });
   if (
     facts.mode !== "body" ||
     !facts.trusted ||
     !validReceipt(receipt, snapshot.repository) ||
     !facts.cutoff
   )
-    return held(
+    return unavailable(
       "Trusted complete cutoff receipt unavailable; restore the repository's recorded cutoff before reviewing this issue.",
     );
   const identity = String(
     snapshot.issue.node_id ?? snapshot.issue.nodeId ?? snapshot.issue.id,
   );
   if (!record || record.issue !== identity || record.cutoff !== facts.cutoff)
-    return held(
+    return unavailable(
       "Durable issue source record unavailable; recover it or capture original intake before migrating. Reopened issues absent at cutoff must migrate.",
     );
   const bodyBrief = snapshot.bodyBrief;
@@ -115,12 +119,12 @@ export function sourceSelection(snapshot, briefs, revisionOf) {
         next,
       );
     if (!snapshot.bodyRevision?.editId)
-      return held(
+      return unavailable(
         "Exact body edit identity is unavailable; restore authenticated source history.",
         next,
       );
     if (typeof next.intake?.original !== "string")
-      return held(
+      return unavailable(
         "Original intake is unavailable or ambiguous; recover authenticated intake before migration.",
         next,
       );

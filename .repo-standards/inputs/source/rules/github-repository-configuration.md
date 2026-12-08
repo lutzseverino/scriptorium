@@ -34,15 +34,20 @@ descriptions:
 | `wayfinder:grilling`  | `bfd4f2` | Design decision requiring discussion                       |
 | `wayfinder:task`      | `bfd4f2` | Task in a planning map                                     |
 
-An open issue carries exactly one `state:` label naming whom it waits on;
-the planning rules' Readiness section governs its maintenance.
-`state:reporter` is only for a fact the outside reporter holds. Facts the
-owner or filing agent lacks wait in `state:owner`, or `state:grill` for the
-owner's intent. `state:carried` waits on no one: another record or ticket
-carries the request's fate, the factory leaves it, and removing it starts
-nothing. Follow the planning rules' Owner questions section for question
-routing and their Triage section for inference. The repository owns `state:ready` readiness; `wontfix` marks an
-issue closed as will not be actioned.
+A readiness application can coexist with a workflow stop. The live stops
+`state:triage`, `state:owner`, `state:grill`, `state:reporter`, `state:carried`
+and `wontfix` each hold execution. People, the factory and an orchestrating
+agent on the owner's account apply and clear stops as their workflows direct.
+Grantors apply readiness. The factory writes its own machine state and its
+triage result's category, model and priority labels. The issue-contract
+validator writes feedback and makes zero label writes, including on close
+and reopen. `state:reporter` is for facts the reporter holds. `state:carried`
+points to the record that carries the request's fate, and the factory leaves
+it. Facts the owner or filing agent lacks wait in `state:owner`, or
+`state:grill` for the owner's intent. `wontfix` marks an issue that will not be
+actioned. The repository owns `state:ready` readiness. Follow the planning
+rules' Owner questions section for question routing and their Triage section
+for inference.
 
 `type:` labels report classification. Missing, multiple or mismatched category
 labels are reported discrepancies only: they never select a contract, change
@@ -375,6 +380,27 @@ above:
 npm exec --yes --package @lutzseverino/repo-standards@12.0.0 -- repo-standards-update
 ```
 
+### Evaluate open issue contracts after installation
+
+Local adoption and upgrade request one evaluation per open issue at
+`github` after default carries the installed validator and its dispatch
+receiver. Defer the evaluation fix until the installation merges, including
+upgrades over an older validator, and recover with the next local `adopt`.
+Headless updates defer the fix under the ordinary remote-setup rule. At
+`runner`, the repository runner owns evaluation through the neutral entry
+point. At `self-reported` the evaluation fix is inapplicable.
+
+The evaluation report names acknowledged and outstanding requests and their
+recovery. It also lists readiness grants that do not carry over and
+factory-opened issues without the Canon writer line. When account evidence
+is unavailable, the report marks the affected inventory incomplete. A request
+grants no readiness. For the
+breaking grant rollout, the orchestrator records the inventory and adopted
+versions and logs the approved one-time hand re-grants before starting the
+seven-day observation window. Later revisions of legacy factory-opened
+issues without Canon writer provenance require a person's grant. Preserve
+historical notice and writer evidence as published.
+
 ## Trusted review configuration
 
 For each `babysit` request, wait or merge invocation, resolve the destination
@@ -677,54 +703,36 @@ of an absent review is required.
 
 ## Readiness roles
 
-Applying `state:ready` needs the repository `admin`, `maintain`, or `triage`
-role. The `triage` role is the explicit authorization for a triaging agent. A
-`write` role, an author association, a bot identity, or a passing structure
-check supplies no authority, and the issue-contract workflow removes readiness
-that an actor without one of these roles applied.
+A person with repository `admin`, `maintain` or `triage` can grant
+readiness for the exact revision in the validator's notice. Apply
+`state:ready` and remove `state:triage` when granting. An orchestrating agent
+uses the owner account and records each grant. A `write` role, an author
+association, a bot identity or a passing structure check supplies no
+authority.
 
-The factory's own triage run is the one exception. Where `.scriptorium/config.json`
-names the factory's triage result under `triageResult`, readiness its `author`
-account applies counts without a role when the current Agent Brief is the
-triage result that account posted, naming its run, with authenticated proof
-that the selected comment is unedited, and that run did not write the issue.
-Selection itself is independent of that account: an edited brief remains the
-selected contract at a new authenticated source version, requiring fresh notice
-and review, but inherits no factory self-acceptance.
-On a directly authored specification or implementation ticket, that readiness counts without a role when all of these hold:
+The declared factory account can also grant readiness for its own unedited,
+authenticated Agent Brief when the triage run did not write the issue. For a
+direct specification or implementation ticket it needs an independent review
+attestation of the exact selected revision and a validator notice naming that
+attestation. Body-mode triage needs its exact-body publication proof and
+matching notice. An edited or deleted attestation backs no grant, and a review
+attestation backs none on an Agent Brief. A research run that wrote a brief
+never grants its readiness. The validator verifies writer separation and each
+proof at grant time.
 
-- a factory review attestation by that account names its triage run and the
-  exact current body revision;
-- the run did not write the issue;
-- the issue-contract workflow's notice for that revision was evaluated after
-  the attestation.
+The bundled `triage` readiness command waits for the reviewed revision's
+notice before requesting a new grant. It then reports the grantor and revision
+from the validator's verdict and removes `state:triage` when the validator
+confirms the new grant. A repeat request reports the current grant and can
+attach requested missing companions while keeping that grant. The
+[Parent readiness](factory-workflow.md#parent-readiness) gate still applies.
 
-An edited or deleted attestation backs no readiness, and a review attestation
-backs none on an Agent Brief. Without that configuration, readiness comes only
-from the roles above.
-
-Under v1, approval cannot carry across an actual selected-source or
-selected-source-edit change. Authenticated edit identities detect restoration,
-same-second edits and deletion even when restoration repeats the same v1
-content hash; an ended approval never revives. A genuinely
-unchanged selected source keeps its revision bytes and approval across this
-selection change. Category relabeling alone changes neither.
-
-An orchestrating agent that accepts an Agent Brief applies its readiness only
-when the credentials it was given hold one of these roles, and only after the
-issue-contract workflow's revision notice for the brief revision it reviewed.
-With other credentials, or without that notice, it applies no readiness and
-leaves readiness to the owner. A research run that wrote the brief never
-applies its readiness; only the factory's triage run accepts a brief it wrote.
-Readiness it applies is bound to that revision like any other, so an edit to
-the brief removes it until the new revision is reviewed.
-
-These roles authorize an orchestrating agent whose account is a person, bot or
-App alike. It applies readiness through triage's bundled `ready.mjs`, which
-reports the validator's verdict on that same account's event for the reviewed
-revision; its account's eligibility never authorizes manual labels that bypass
-this command or the validator. A failed identity read authorizes no readiness
-writes.
+The posted verdict is the validator's grant judgment. Readers compare its
+application, selected source and observation with live facts and check the
+live stops. A stop keeps the grant intact. Removing ready withdraws it, and
+any subsequent application is a new grant. Changing the selected source or
+its authenticated edit identity permanently ends the old grant. See the
+[issue contract verdict protocol](https://github.com/lutzseverino/repo-canon/blob/8950b2f7c62ca1f6ffbf678955b88afb8ead3991/docs/development/issue-contract-v5.md).
 
 ## Native blockers
 

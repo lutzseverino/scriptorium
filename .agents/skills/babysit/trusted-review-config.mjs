@@ -33,16 +33,14 @@ export class InvalidTrustedReviewConfiguration extends Error {
 
 export async function trustedReviewConfiguration(
   connection,
-  options = { requiredChecks: false },
+  { requiredChecks: readChecks = false, hostedOnly = false } = {},
 ) {
   let snapshot;
   try {
     snapshot = await pinnedFiles(connection, {
       policy: policyTarget,
       reviewer: reviewerTarget,
-      ...(options.requiredChecks
-        ? { requiredChecks: requiredChecksTarget }
-        : {}),
+      ...(readChecks ? { requiredChecks: requiredChecksTarget } : {}),
     });
   } catch (error) {
     throw new Error(
@@ -60,7 +58,7 @@ export async function trustedReviewConfiguration(
     }
   };
   let requiredChecks;
-  if (options.requiredChecks) {
+  if (readChecks) {
     if (snapshot.files.requiredChecks === null)
       throw new InvalidTrustedReviewConfiguration(
         evidence,
@@ -78,7 +76,7 @@ export async function trustedReviewConfiguration(
     requiredChecks,
     location,
     resultAccount:
-      location === "runner"
+      location === "runner" && !hostedOnly
         ? await runnerAccount(connection, evidence)
         : null,
     policy: parseFile(snapshot.files.policy, policyTarget, parseReviewPolicy),

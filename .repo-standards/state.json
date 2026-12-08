@@ -2,46 +2,6 @@
   "format": "repo-standards/state/v8",
   "observations": [
     {
-      "phase": "fixes",
-      "scope": {
-        "github-repository-configuration": {
-          "paths": [],
-          "directories": []
-        }
-      },
-      "operation": {
-        "phase": "fixes",
-        "declaration": "github-repository-configuration",
-        "id": "canonical-labels"
-      },
-      "operationIndex": 0,
-      "before": "sha256:656641005f1315b9ff9887c6adb8977c4e58c5dc2cf0f79b792ae35fc4482d8e",
-      "after": "sha256:656641005f1315b9ff9887c6adb8977c4e58c5dc2cf0f79b792ae35fc4482d8e",
-      "changes": {},
-      "boundaryChanges": {},
-      "violations": []
-    },
-    {
-      "phase": "fixes",
-      "scope": {
-        "github-repository-configuration": {
-          "paths": [],
-          "directories": []
-        }
-      },
-      "operation": {
-        "phase": "fixes",
-        "declaration": "github-repository-configuration",
-        "id": "pull-request-integration"
-      },
-      "operationIndex": 1,
-      "before": "sha256:656641005f1315b9ff9887c6adb8977c4e58c5dc2cf0f79b792ae35fc4482d8e",
-      "after": "sha256:656641005f1315b9ff9887c6adb8977c4e58c5dc2cf0f79b792ae35fc4482d8e",
-      "changes": {},
-      "boundaryChanges": {},
-      "violations": []
-    },
-    {
       "phase": "agent",
       "scope": {
         "comments": {
@@ -145,167 +105,8 @@
           "directories": []
         }
       },
-      "before": "sha256:656641005f1315b9ff9887c6adb8977c4e58c5dc2cf0f79b792ae35fc4482d8e",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "changes": {
-        "docs/adr/0001-keep-the-package-outside-repo-canon-release-inputs.md": {
-          "before": {
-            "type": "file",
-            "sha256": "e8085e08549de016bf4802f4f3670e359f8d096842546339559dfaa10db026e6",
-            "executable": false
-          },
-          "after": {
-            "type": "file",
-            "sha256": "7e5918ab0c55bd1c23a6bd3b5f21cf41ca78c13b314519e8398ad964c7c64072",
-            "executable": false
-          }
-        },
-        "docs/adr/README.md": {
-          "before": {
-            "type": "file",
-            "sha256": "77a721183f1df25d2df4c06f771b8958b7caeeee087032d742fd6462e3ecd54d",
-            "executable": false
-          },
-          "after": {
-            "type": "file",
-            "sha256": "7eef143fadefcb67547065daf83f18b15bbe6cf73b173dc71b9ac17d8569777b",
-            "executable": false
-          }
-        },
-        "docs/usage/factory-configuration.md": {
-          "before": {
-            "type": "file",
-            "sha256": "740c118086edae171af0e8901f44f2806ae7b5786c1f303b865f989e78f32d16",
-            "executable": false
-          },
-          "after": {
-            "type": "file",
-            "sha256": "94f4542b958380d178d37c54202f18c28a885f4ea276474470709f2bb0d0eab6",
-            "executable": false
-          }
-        },
-        "docs/usage/host.md": {
-          "before": {
-            "type": "file",
-            "sha256": "3a17e6b8dfa38f717f537979274d08cc57d0791a0c517b04d4055c743c14f342",
-            "executable": false
-          },
-          "after": {
-            "type": "file",
-            "sha256": "a4b35506834765f38a9de068594bb1a181c382c6412ea0ead9e44934ec8efe96",
-            "executable": false
-          }
-        }
-      },
-      "boundaryChanges": {},
-      "violations": []
-    },
-    {
-      "phase": "agent",
-      "scope": {
-        "comments": {
-          "paths": [],
-          "directories": []
-        },
-        "documentation": {
-          "paths": [
-            "GLOSSARY.md",
-            "docs/README.md",
-            "docs/adr/0001-keep-the-package-outside-repo-canon-release-inputs.md",
-            "docs/adr/0002-release-scriptorium-from-its-own-repository.md",
-            "docs/adr/0003-hold-each-provider-and-never-override-the-pause-threshold.md",
-            "docs/adr/0004-retain-sandbox-images-the-factory-can-prove-it-owns.md",
-            "docs/adr/0005-default-the-factorys-own-comment-wording.md",
-            "docs/adr/0006-reach-the-hosting-platform-through-postern.md",
-            "docs/adr/0007-read-the-contract-decision-from-the-validators-posted-result.md",
-            "docs/adr/0008-split-work-into-run-kinds-handed-off-by-the-host.md",
-            "docs/adr/0009-stand-in-a-broader-model-at-launch-by-provider-pace.md",
-            "docs/adr/0010-link-run-results-and-mention-whoever-must-act.md",
-            "docs/adr/0011-own-the-formats-the-factory-reads.md",
-            "docs/adr/0012-run-release-as-a-run-kind.md",
-            "docs/adr/0013-detect-github-quota-exhaustion-in-the-host.md",
-            "docs/adr/0014-give-each-run-a-private-git-directory.md",
-            "docs/adr/0015-file-a-runs-findings-from-its-run-result.md",
-            "docs/adr/0016-wait-on-pending-required-checks-in-the-handoff-gate.md",
-            "docs/adr/0017-consolidate-factory-pass-records.md",
-            "docs/adr/0018-read-repo-canons-v5-grant-verdict.md",
-            "docs/adr/README.md",
-            "docs/development/README.md",
-            "docs/development/release.md",
-            "docs/usage/README.md",
-            "docs/usage/body-contracts.md",
-            "docs/usage/factory-configuration.md",
-            "docs/usage/host.md",
-            "docs/usage/sandbox-image.md",
-            "docs/usage/terminal-results.md"
-          ],
-          "directories": []
-        },
-        "factory-sandbox-image": {
-          "paths": [
-            ".scriptorium/Dockerfile",
-            ".factory/Dockerfile",
-            ".factory/config.json"
-          ],
-          "directories": []
-        },
-        "factory-workflow": {
-          "paths": [],
-          "directories": []
-        },
-        "git-attributes": {
-          "paths": [
-            ".gitattributes"
-          ],
-          "directories": []
-        },
-        "github-repository-configuration": {
-          "paths": [],
-          "directories": []
-        },
-        "planning": {
-          "paths": [],
-          "directories": []
-        },
-        "project-agent-guidance": {
-          "paths": [
-            "docs/agents/project.md"
-          ],
-          "directories": []
-        },
-        "project-readmes": {
-          "paths": [],
-          "directories": []
-        },
-        "repository-license": {
-          "paths": [
-            "LICENSE"
-          ],
-          "directories": []
-        },
-        "repository-readme": {
-          "paths": [
-            "README.md"
-          ],
-          "directories": []
-        },
-        "typescript-astro-stack": {
-          "paths": [],
-          "directories": []
-        },
-        "typescript-node-stack": {
-          "paths": [
-            "package.json"
-          ],
-          "directories": []
-        },
-        "typescript-vite-stack": {
-          "paths": [],
-          "directories": []
-        }
-      },
-      "before": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
+      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -353,9 +154,9 @@
         "declaration": "documentation",
         "id": "documentation-navigation"
       },
-      "operationIndex": 2,
-      "before": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
+      "operationIndex": 0,
+      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -373,9 +174,9 @@
         "declaration": "factory-workflow",
         "id": "factory-label-roles"
       },
-      "operationIndex": 3,
-      "before": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
+      "operationIndex": 1,
+      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -393,9 +194,9 @@
         "declaration": "github-repository-configuration",
         "id": "required-checks"
       },
-      "operationIndex": 4,
-      "before": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
+      "operationIndex": 2,
+      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -413,9 +214,9 @@
         "declaration": "github-repository-configuration",
         "id": "pull-request-reviewer"
       },
-      "operationIndex": 5,
-      "before": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
+      "operationIndex": 3,
+      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -433,9 +234,9 @@
         "declaration": "github-repository-configuration",
         "id": "factory-review-policy"
       },
-      "operationIndex": 6,
-      "before": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
+      "operationIndex": 4,
+      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -453,9 +254,9 @@
         "declaration": "project-readmes",
         "id": "project-readme-structure"
       },
-      "operationIndex": 7,
-      "before": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
+      "operationIndex": 5,
+      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -475,9 +276,9 @@
         "declaration": "repository-readme",
         "id": "repository-readme-structure"
       },
-      "operationIndex": 8,
-      "before": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
+      "operationIndex": 6,
+      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -497,9 +298,9 @@
         "declaration": "typescript-node-stack",
         "id": "typescript-node-stack-manifests"
       },
-      "operationIndex": 9,
-      "before": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
+      "operationIndex": 7,
+      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
@@ -608,56 +409,14 @@
           "directories": []
         }
       },
-      "before": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
-      "after": "sha256:9589b3a37c438c771cac67aefac3760754bad790f5d4bb8c697ca73738571b33",
+      "before": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
+      "after": "sha256:76631cd4429ee16e6918c508dcb99726438279ae7cf07fae84ecfea5e1dc7e59",
       "changes": {},
       "boundaryChanges": {},
       "violations": []
     }
   ],
   "operations": [
-    {
-      "operation": {
-        "declaration": "github-repository-configuration",
-        "phase": "fixes",
-        "id": "canonical-labels"
-      },
-      "process": {
-        "exitCode": 0,
-        "signal": null,
-        "error": null,
-        "timedOut": false
-      },
-      "result": {
-        "format": "repo-standards/result/v2",
-        "status": "unchanged",
-        "message": "GitHub labels already match the canonical configuration for lutzseverino/scriptorium."
-      },
-      "error": null,
-      "stdout": ".repo-standards/local/operations/0.stdout",
-      "stderr": ".repo-standards/local/operations/0.stderr"
-    },
-    {
-      "operation": {
-        "declaration": "github-repository-configuration",
-        "phase": "fixes",
-        "id": "pull-request-integration"
-      },
-      "process": {
-        "exitCode": 0,
-        "signal": null,
-        "error": null,
-        "timedOut": false
-      },
-      "result": {
-        "format": "repo-standards/result/v2",
-        "status": "unchanged",
-        "message": "GitHub PR integration already matches the canonical configuration for lutzseverino/scriptorium."
-      },
-      "error": null,
-      "stdout": ".repo-standards/local/operations/1.stdout",
-      "stderr": ".repo-standards/local/operations/1.stderr"
-    },
     {
       "operation": {
         "declaration": "documentation",
@@ -676,8 +435,8 @@
         "message": "Documentation navigation is valid; content placement and usefulness still require maintainer or agent review."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/2.stdout",
-      "stderr": ".repo-standards/local/operations/2.stderr"
+      "stdout": ".repo-standards/local/operations/0.stdout",
+      "stderr": ".repo-standards/local/operations/0.stderr"
     },
     {
       "operation": {
@@ -697,8 +456,8 @@
         "message": "No factory label-role overrides are configured."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/3.stdout",
-      "stderr": ".repo-standards/local/operations/3.stderr"
+      "stdout": ".repo-standards/local/operations/1.stdout",
+      "stderr": ".repo-standards/local/operations/1.stderr"
     },
     {
       "operation": {
@@ -718,8 +477,8 @@
         "message": ".github/required-checks.json is valid."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/4.stdout",
-      "stderr": ".repo-standards/local/operations/4.stderr"
+      "stdout": ".repo-standards/local/operations/2.stdout",
+      "stderr": ".repo-standards/local/operations/2.stderr"
     },
     {
       "operation": {
@@ -739,8 +498,8 @@
         "message": ".github/pull-request-reviewer.json is valid."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/5.stdout",
-      "stderr": ".repo-standards/local/operations/5.stderr"
+      "stdout": ".repo-standards/local/operations/3.stdout",
+      "stderr": ".repo-standards/local/operations/3.stderr"
     },
     {
       "operation": {
@@ -760,8 +519,8 @@
         "message": ".github/factory-review-policy.json is valid."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/6.stdout",
-      "stderr": ".repo-standards/local/operations/6.stderr"
+      "stdout": ".repo-standards/local/operations/4.stdout",
+      "stderr": ".repo-standards/local/operations/4.stderr"
     },
     {
       "operation": {
@@ -781,8 +540,8 @@
         "message": "Project README structure and shared setup and contribution links are valid for 0 concrete targets; Project membership, purpose, commands, configuration, documentation, and duplication of shared instructions still require maintainer or agent review."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/7.stdout",
-      "stderr": ".repo-standards/local/operations/7.stderr"
+      "stdout": ".repo-standards/local/operations/5.stdout",
+      "stderr": ".repo-standards/local/operations/5.stderr"
     },
     {
       "operation": {
@@ -802,8 +561,8 @@
         "message": "Repository README structure is valid; factual content still requires maintainer or agent review. The GitHub About description matches the Repository README description."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/8.stdout",
-      "stderr": ".repo-standards/local/operations/8.stderr"
+      "stdout": ".repo-standards/local/operations/6.stdout",
+      "stderr": ".repo-standards/local/operations/6.stderr"
     },
     {
       "operation": {
@@ -823,18 +582,12 @@
         "message": "The pnpm, lockfile, Node.js, oxlint, Prettier and validate script facts of the typescript-node stack are valid for 1 Project; TypeScript 7, node --test, required pull request checks running validate, and each Project's Setup and validation section still require the contextual assessment."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/9.stdout",
-      "stderr": ".repo-standards/local/operations/9.stderr"
+      "stdout": ".repo-standards/local/operations/7.stdout",
+      "stderr": ".repo-standards/local/operations/7.stderr"
     }
   ],
   "retryHistory": [],
   "changeSet": [
-    {
-      "path": ".agents/skills/babysit/BRANCH-UPDATE.md",
-      "phases": [
-        "installation"
-      ]
-    },
     {
       "path": ".agents/skills/babysit/COMMANDS.md",
       "phases": [
@@ -860,19 +613,49 @@
       ]
     },
     {
-      "path": ".agents/skills/babysit/branch-update.mjs",
+      "path": ".agents/skills/babysit/land-deadline.mjs",
       "phases": [
         "installation"
       ]
     },
     {
-      "path": ".agents/skills/babysit/declared-deletions.mjs",
+      "path": ".agents/skills/babysit/land-evidence.mjs",
+      "phases": [
+        "installation"
+      ]
+    },
+    {
+      "path": ".agents/skills/babysit/land-git.mjs",
+      "phases": [
+        "installation"
+      ]
+    },
+    {
+      "path": ".agents/skills/babysit/land-operation.mjs",
+      "phases": [
+        "installation"
+      ]
+    },
+    {
+      "path": ".agents/skills/babysit/land-owner.mjs",
+      "phases": [
+        "installation"
+      ]
+    },
+    {
+      "path": ".agents/skills/babysit/land.mjs",
       "phases": [
         "installation"
       ]
     },
     {
       "path": ".agents/skills/babysit/merge.mjs",
+      "phases": [
+        "installation"
+      ]
+    },
+    {
+      "path": ".agents/skills/babysit/owner-gates.mjs",
       "phases": [
         "installation"
       ]
@@ -896,13 +679,13 @@
       ]
     },
     {
-      "path": ".agents/skills/babysit/review-outcome.mjs",
+      "path": ".agents/skills/babysit/runtime-module.mjs",
       "phases": [
         "installation"
       ]
     },
     {
-      "path": ".agents/skills/babysit/runtime-module.mjs",
+      "path": ".agents/skills/babysit/runtime/.github/scripts/validate-pr-metadata.mjs",
       "phases": [
         "installation"
       ]
@@ -926,12 +709,6 @@
       ]
     },
     {
-      "path": ".agents/skills/babysit/runtime/operations/lib/rendered-markdown.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
       "path": ".agents/skills/babysit/runtime/scripts/issue-contract-sources.mjs",
       "phases": [
         "installation"
@@ -939,48 +716,6 @@
     },
     {
       "path": ".agents/skills/babysit/runtime/scripts/issue-contract-store.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/marked/LICENSE",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/marked/README.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/marked/marked.esm.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/parse5/LICENSE.entities",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/parse5/LICENSE.parse5",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/parse5/README.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/babysit/runtime/vendor/parse5/parse5.esm.mjs",
       "phases": [
         "installation"
       ]
@@ -1010,12 +745,6 @@
       ]
     },
     {
-      "path": ".agents/skills/babysit/trusted-result-account.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
       "path": ".agents/skills/babysit/trusted-review-config.mjs",
       "phases": [
         "installation"
@@ -1023,156 +752,6 @@
     },
     {
       "path": ".agents/skills/babysit/wait.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/code-review/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/code-review/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/codebase-design/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/codebase-design/OWNERSHIP.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/codebase-design/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/domain-modeling/ADR-FORMAT.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/domain-modeling/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/domain-modeling/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/factory/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/grill-with-docs/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/grill-with-docs/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/grilling/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/grilling/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/implement/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/implement/DELEGATION.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/implement/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/improve-codebase-architecture/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/improve-codebase-architecture/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/release/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/release/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/repository-standards/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/references/resumption.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/references/self-reported-reruns.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/round.mjs",
       "phases": [
         "installation"
       ]
@@ -1190,18 +769,6 @@
       ]
     },
     {
-      "path": ".agents/skills/review/runtime/.agents/skills/babysit/review-outcome.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/runtime/LICENSE",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
       "path": ".agents/skills/review/runtime/module-digests.json",
       "phases": [
         "installation"
@@ -1214,127 +781,13 @@
       ]
     },
     {
-      "path": ".agents/skills/review/runtime/vendor/marked/LICENSE",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/runtime/vendor/marked/README.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/runtime/vendor/marked/marked.esm.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/runtime/vendor/postern/LICENSE",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/runtime/vendor/postern/README.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/review/runtime/vendor/postern/postern.mjs",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/tdd/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/tdd/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/to-spec/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/to-spec/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/to-tickets/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/to-tickets/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/to-tickets/publication.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/to-tickets/special-slices.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
       "path": ".agents/skills/triage/ACCEPT.md",
       "phases": [
         "installation"
       ]
     },
     {
-      "path": ".agents/skills/triage/AGENT-BRIEF.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
       "path": ".agents/skills/triage/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/FACTORY.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/ORCHESTRATING.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/OUT-OF-SCOPE.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/triage/REVIEW.md",
       "phases": [
         "installation"
       ]
@@ -1484,31 +937,7 @@
       ]
     },
     {
-      "path": ".agents/skills/writing-for-agents/CREDITS.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/writing-for-agents/POSTING-CHECK.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/writing-for-agents/POSTING.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".agents/skills/writing-for-agents/SKILL.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".claude/skills/release",
+      "path": ".github/scripts/validate-pr-metadata.mjs",
       "phases": [
         "installation"
       ]
@@ -1520,79 +949,19 @@
       ]
     },
     {
-      "path": ".github/workflows/issue-contracts.yml",
+      "path": ".github/workflows/pr-metadata.yml",
       "phases": [
         "installation"
       ]
     },
     {
-      "path": ".github/workflows/sandbox-image.yml",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": ".github/workflows/standards-update.yml",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "AGENTS.md",
+      "path": ".scriptorium/config.json",
       "phases": [
         "installation"
       ]
     },
     {
       "path": "CONTRIBUTING.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "docs/adr/0001-keep-the-package-outside-repo-canon-release-inputs.md",
-      "phases": [
-        "agent"
-      ]
-    },
-    {
-      "path": "docs/adr/README.md",
-      "phases": [
-        "agent"
-      ]
-    },
-    {
-      "path": "docs/agents/README.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "docs/agents/domain.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "docs/agents/issue-tracker.md",
-      "phases": [
-        "installation"
-      ]
-    },
-    {
-      "path": "docs/usage/factory-configuration.md",
-      "phases": [
-        "agent"
-      ]
-    },
-    {
-      "path": "docs/usage/host.md",
-      "phases": [
-        "agent"
-      ]
-    },
-    {
-      "path": "operations/lib/rendered-markdown.mjs",
       "phases": [
         "installation"
       ]
@@ -1616,7 +985,7 @@
       ]
     },
     {
-      "path": "vendor/repo-canon/sandbox-image.mjs",
+      "path": "test/fixtures/issue-contract-v5.schema.json",
       "phases": [
         "installation"
       ]
@@ -1626,19 +995,13 @@
       "phases": [
         "installation"
       ]
-    },
-    {
-      "path": "vendor/repo-canon/validate.mjs",
-      "phases": [
-        "installation"
-      ]
     }
   ],
   "lastComplete": {
-    "run": "e58e7349-40cf-462a-bae2-e7a44f60bd74",
-    "inspection": "sha256:8652289a9800803027267cc4e447866a2994cff45e2bb356ee84aae4dbc8e143",
-    "completedAt": "2026-12-04T10:49:01.189Z",
-    "head": "77eafb0b7a4f6b1867bc06486fd71b0b35bc57ee"
+    "run": "c1c2c253-facf-46ae-a428-aa3929dd5ea1",
+    "inspection": "sha256:bd59b7f60b75128e273226c421493e9fbc79def3265f350408d307f57d770538",
+    "completedAt": "2026-12-08T00:14:12.461Z",
+    "head": "cfbe5803f1d677cb60c0b03434ce6ddf2da850d1"
   },
   "baselines": {
     "docs/agents/README.md": {
@@ -1658,7 +1021,7 @@
       "executable": false
     },
     "CONTRIBUTING.md": {
-      "sha256": "7bc23221191218cde1682a4b259bfb86bbe1625d68f2331aa5a12c7b783bc38c",
+      "sha256": "7acfc1dc036f744848f0e2d363c9399db758dfb02132095e24f82fa19e198036",
       "executable": false
     },
     "docs/agents/domain.md": {
@@ -1666,7 +1029,7 @@
       "executable": false
     },
     ".scriptorium/config.json": {
-      "sha256": "8754cf4cda0209ecaf1ea221525c5b0383dd8a9bbc2b538fc85c72fae8c9b0de",
+      "sha256": "8d7fa33b4061bf97a3ad68bb79e26256a902ca3f6ec261aa4046184691c186a8",
       "executable": false
     },
     "operations/lib/factory-labels.mjs": {
@@ -1686,7 +1049,7 @@
       "executable": false
     },
     ".github/scripts/validate.mjs": {
-      "sha256": "88db999bb427265291d686ef70590d7ce01d70a696a25a668a512376bc97222a",
+      "sha256": "6fce01f3ed6536ada72a9fbde432d78f814b9a195943ce77c1c2280b2d59f6a7",
       "executable": false
     },
     ".agents/skills/LICENSE.humanlayer-skills": {
@@ -1698,19 +1061,23 @@
       "executable": false
     },
     "scripts/issue-contract-cutoff.mjs": {
-      "sha256": "15945aa6cfdf75ed724987641bc32bf44fcef11b5577c0e4eedf4a42c832882f",
+      "sha256": "a60ac366d2e13e5a6550ac678bbb08f952db0d25fdbea0b1fd65b026298794ce",
       "executable": false
     },
     "scripts/issue-contract-sources.mjs": {
-      "sha256": "75edba9b1ac66854ddd7775694c7f604c71dd90efa7e15838e6cb986015703ae",
+      "sha256": "cd451e73d560e0abee73c67fb11b017a1adeb2543889f138a4a3c77eb082c2dd",
       "executable": false
     },
     "scripts/issue-contract-store.mjs": {
-      "sha256": "c10b8f9ca2464b0bb9b7671fb9664a9e2f12499aa1347bd2acff3c3f7601c37c",
+      "sha256": "8d1209cf7942a3a81d48f95c55054f15100af1c9271248bc730167c9b05251a6",
       "executable": false
     },
     "vendor/repo-canon/validate-issue-contract.mjs": {
-      "sha256": "9b2ca625e3eae5aedd5ec5f8d8cfaef05d1301be8a5f84c88810b9573a24d063",
+      "sha256": "8e6ed8ad7d6663b1b4501c1729553a6218fdd6a861c6ad1165b002b8302e5cce",
+      "executable": false
+    },
+    "test/fixtures/issue-contract-v5.schema.json": {
+      "sha256": "19b1047bca968aa2c289949fca98f83da8d92749e4b97bd7e8981748b77dd5e6",
       "executable": false
     },
     ".github/workflows/issue-contracts.yml": {
@@ -1766,11 +1133,11 @@
       "executable": false
     },
     ".github/scripts/validate-pr-metadata.mjs": {
-      "sha256": "a32f66c1652ca938b67da552e8e424e830be305e66c3b6d154925a597aa94dcc",
+      "sha256": "4a8da846f6d6bbcfc4990e618ae1f3e628998b967f1fc4b3737fc84a95b3e3e8",
       "executable": false
     },
     ".github/workflows/pr-metadata.yml": {
-      "sha256": "fb3629bf7df1ecb16607247e75287a148cbe54f72944ad5f71f1e2f38a887791",
+      "sha256": "2cd5c9149b14b69e160dbfc626de2ef4f3a71a0e8ba5c283767336c2d249c63b",
       "executable": false
     },
     ".github/PULL_REQUEST_TEMPLATE.md": {
@@ -1786,19 +1153,19 @@
       "executable": false
     },
     ".agents/skills/babysit/COMMANDS.md": {
-      "sha256": "02d8d37014b334e360486158ce0adb36f2b2e797c21ea416985cd9ba56628a2c",
+      "sha256": "281c9a04d19d6a6caa38f01609eb8e4a6ee80bbc33fbf7a772bd6c3da0c15eed",
       "executable": false
     },
     ".agents/skills/babysit/CREDITS.md": {
-      "sha256": "13654c5f668303db13fe0033c83a5b2f89e36f41be5c873474edbc9864cdcd75",
+      "sha256": "36ec61589142d86f92249c8911d6dad7dc10bc8c1de3c9ed0f6bf57ed488fdd6",
       "executable": false
     },
     ".agents/skills/babysit/SKILL.md": {
-      "sha256": "afbec04e17654f1d6482183ed12972896fe79ed38af9b5b5023373fb2ae3a38e",
+      "sha256": "8ef81e443c3a1eb0c62a6e1ab117ac9326d557614a2b55a5dd042446cd664279",
       "executable": false
     },
     ".agents/skills/babysit/body-links.mjs": {
-      "sha256": "a0acd2f5cc97aa493c2b4865c81495efc17c990c3b7acd158b5e90493893849f",
+      "sha256": "e92cf3141e0beed3590594e47d53ac6d4fa7ae17d16fa30a519e32f220f787b6",
       "executable": false
     },
     ".agents/skills/babysit/branch-update.mjs": {
@@ -1809,16 +1176,40 @@
       "sha256": "c0b5c230441317839e29ca37d3c54be449cc2c996f08343d600bc91c65d330fc",
       "executable": false
     },
+    ".agents/skills/babysit/land-deadline.mjs": {
+      "sha256": "d3c927a1a20140ca183cc0d6c014fdfb6682bdf5238fc2e4a3b613c94d745b22",
+      "executable": false
+    },
+    ".agents/skills/babysit/land-evidence.mjs": {
+      "sha256": "3310634a5ef8e9db9a4fdcbedd7cd2385cdeb1e1628d814590463e98997048d0",
+      "executable": false
+    },
+    ".agents/skills/babysit/land-git.mjs": {
+      "sha256": "f5d53ef6d74fa16463600ed0697572bced56ed12028ef6376ea6cd0e1e6a54df",
+      "executable": false
+    },
+    ".agents/skills/babysit/land-operation.mjs": {
+      "sha256": "ebf9f0977509de0b82e242220a09a760c286715f9d1c45ebc496d542be3ee700",
+      "executable": false
+    },
+    ".agents/skills/babysit/land-owner.mjs": {
+      "sha256": "80c7926ac84bc1c3aea306ca2a3bd52e8b0938e0296f7b9d42b02e83e8fd109c",
+      "executable": false
+    },
+    ".agents/skills/babysit/land.mjs": {
+      "sha256": "7ca875a32fa26581f2623dedda3d8b95f5ad1c79e085da178ef0f6ecf382e854",
+      "executable": false
+    },
     ".agents/skills/babysit/merge.mjs": {
-      "sha256": "6bb74430ad8357e87fadb3a80868b63ff6e4cc849ed6f0d95b4f79b9cee38d2a",
+      "sha256": "88d14a96d946c5545224057b257c84221d11112d9b9c4e439ed42f734700ba8f",
       "executable": false
     },
     ".agents/skills/babysit/owner-gates.mjs": {
-      "sha256": "2d0beceaf2c1a39c52f9dc046240483a2383941fac0e14ec528d9e9d52f344e1",
+      "sha256": "27c0a9875eeb2cb3e0bade1b4a2b466e1a65c0a9bfeb5b52043089b383271e74",
       "executable": false
     },
     ".agents/skills/babysit/platform.mjs": {
-      "sha256": "d73a22496182f45feb8e72b86fd5ace32bdb3c124ad78e3403358926b202481f",
+      "sha256": "9d6884b664ee06e740e3a65d88fb66ff1184401cb2c3bf2293136c94c3e5b83c",
       "executable": false
     },
     ".agents/skills/babysit/pull-request-reviewer.mjs": {
@@ -1826,11 +1217,11 @@
       "executable": false
     },
     ".agents/skills/babysit/request.mjs": {
-      "sha256": "fb2ce884f5e57a7d8097b0ccd0afb35874f765aabb39883e3a45ee8859e83662",
+      "sha256": "ba4208705892565a2df807b64945048e85284d6abc487438a866e1542ef96117",
       "executable": false
     },
     ".agents/skills/babysit/required-checks.mjs": {
-      "sha256": "c6575e5f752ed254d5fe8912c817db52ab71e74e284eb27c0c7566891af98db3",
+      "sha256": "509c8b91630b9a6689e40bad860d6ce9ffd5ac8067c3a29fc7da00dc228ca3b0",
       "executable": false
     },
     ".agents/skills/babysit/review-outcome.mjs": {
@@ -1845,28 +1236,16 @@
       "sha256": "1bb1964291f043d5eea4f54247bfaa12f05201458ef5a1fdac38ded3efde3564",
       "executable": false
     },
-    ".agents/skills/babysit/runtime/LICENSE": {
-      "sha256": "c5bc99cbf0340755fec02d57c955e76b591ce83e5b4cb323a54038f4cd4152b4",
+    ".agents/skills/babysit/runtime/.github/scripts/validate-pr-metadata.mjs": {
+      "sha256": "2dc621132fc57cbf307dd9ea422145de7aaae7217befd8a1656f7d311f774b03",
       "executable": false
     },
     ".agents/skills/babysit/runtime/module-digests.json": {
-      "sha256": "ba5cbbf8c3e395fe4b3a6756e4fe83abba6338af16b7931d0c56d400aef367f4",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/operations/lib/canonical-labels.mjs": {
-      "sha256": "5cbff3cc62b3276823d787d269a4eaf5e9649920f54bb6d73dfffcc713b5147d",
+      "sha256": "46d949d9407a7f2dcf2a5eb11fe1b1e8e419d5f8685ae9d1a23393784093af5b",
       "executable": false
     },
     ".agents/skills/babysit/runtime/operations/lib/rendered-markdown.mjs": {
       "sha256": "15436c60a94db2886ffc2e4d64bee0d5a94428f1f96bdb33096e1a58888a6808",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/scripts/issue-contract-sources.mjs": {
-      "sha256": "75edba9b1ac66854ddd7775694c7f604c71dd90efa7e15838e6cb986015703ae",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/scripts/issue-contract-store.mjs": {
-      "sha256": "e1c54676a05fb4dbce2ab2116088d2fcbf60ec7c8f4d5fb0b33c6af8df41ee34",
       "executable": false
     },
     ".agents/skills/babysit/runtime/vendor/marked/LICENSE": {
@@ -1897,24 +1276,8 @@
       "sha256": "bdf861eb0bce411afe5fcc312c770c3fe18dac9b5296771d40217d52a6ae7a93",
       "executable": false
     },
-    ".agents/skills/babysit/runtime/vendor/postern/LICENSE": {
-      "sha256": "a4b5f0efcfeb828c1b344150f3c93af8031174df6147219e00b6a0bd995db6ef",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/vendor/postern/README.md": {
-      "sha256": "08844d40cc709ee193871cefb2d92aed29c26f3e08654458ff6621f9b2715fe8",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/vendor/postern/postern.mjs": {
-      "sha256": "5203c7e825a065c33aaa02ea4b6dbe776704ccd55b220aee75eb82427a8b83d5",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/vendor/repo-canon/validate-issue-contract.mjs": {
-      "sha256": "b3f3502882e4ccbf71848898dad71cbd704397808ddf792dbfa43993bf6ef3bd",
-      "executable": false
-    },
     ".agents/skills/babysit/runtime-module.mjs": {
-      "sha256": "0592ebc0a71ec14e31e94a8d77ac9a19725ba37ae6ca967a8a7d593c32304b81",
+      "sha256": "b539b31a558d902e7f44e03aedf08a4481011037afaea9051de93b22379cb560",
       "executable": false
     },
     ".agents/skills/babysit/trusted-result-account.mjs": {
@@ -1922,11 +1285,11 @@
       "executable": false
     },
     ".agents/skills/babysit/trusted-review-config.mjs": {
-      "sha256": "d3c679da0700bcd6a648aef7daa3f0afa576eebc3518b28b871de15fa7d45fd6",
+      "sha256": "d463fde8fd4e355c2b4beee7987f4be3f2d812a3db2992771666e26d844d6f64",
       "executable": false
     },
     ".agents/skills/babysit/wait.mjs": {
-      "sha256": "d49820e016334413a2c5057170e3835081b9c117889305cec34efce49beaf0d4",
+      "sha256": "ee0ddef0b9a61c222f4cf23867086d35d789ed74133d3a49f8f7d67dfc64064a",
       "executable": false
     },
     ".agents/skills/code-review/CREDITS.md": {
@@ -2142,11 +1505,11 @@
       "executable": false
     },
     ".agents/skills/review/runtime/.agents/skills/babysit/owner-gates.mjs": {
-      "sha256": "2d0beceaf2c1a39c52f9dc046240483a2383941fac0e14ec528d9e9d52f344e1",
+      "sha256": "27c0a9875eeb2cb3e0bade1b4a2b466e1a65c0a9bfeb5b52043089b383271e74",
       "executable": false
     },
     ".agents/skills/review/runtime/.agents/skills/babysit/platform.mjs": {
-      "sha256": "cc68571f1e4744bb14ce01ef6af74d09c15add395689e2b9de9871abfe7c3b5e",
+      "sha256": "4f51c898a117fb153cf6c2bc2cf7524994993038d1bd02fbc64dc72775505f98",
       "executable": false
     },
     ".agents/skills/review/runtime/.agents/skills/babysit/review-outcome.mjs": {
@@ -2158,11 +1521,11 @@
       "executable": false
     },
     ".agents/skills/review/runtime/module-digests.json": {
-      "sha256": "1dbdb10a463b5029c4f87e3720b04baa20e2ea89b1bc7c5adb050eaa5506f913",
+      "sha256": "6d6ba9bc338e1f7775689c29cd9a68f90cf0355b35245b8be590a9fbc6c0952f",
       "executable": false
     },
     ".agents/skills/review/runtime/runtime-module.mjs": {
-      "sha256": "c66dea599656c62cd49b295b588cf9b845f1f914e70a9fb50077e91906008cbe",
+      "sha256": "2801aaa1bb76fe6e7d6d42ddd2e8547c3bcdb495079737d91c20b3e1cc48a485",
       "executable": false
     },
     ".agents/skills/review/runtime/vendor/marked/LICENSE": {
@@ -2242,7 +1605,7 @@
       "executable": false
     },
     ".agents/skills/triage/ACCEPT.md": {
-      "sha256": "ceaf4bef11c01e4a7b8e7ca3eee84ef0ac6892ec0a6cd3f70b06d53efe7a3641",
+      "sha256": "493f9f23dcefc917ae090c96714bfd7b37c3599931e279f4268676bcf15eded6",
       "executable": false
     },
     ".agents/skills/triage/AGENT-BRIEF.md": {
@@ -2250,7 +1613,7 @@
       "executable": false
     },
     ".agents/skills/triage/CREDITS.md": {
-      "sha256": "a6e4dbed035ebc4c519420ca3c1b806643f753d242d059e41e1ca4978a0157a6",
+      "sha256": "1b7844f9d65c9f83620f79bad42dd4882303eccdd984e86814ecd80636d0f97c",
       "executable": false
     },
     ".agents/skills/triage/FACTORY.md": {
@@ -2270,7 +1633,7 @@
       "executable": false
     },
     ".agents/skills/triage/SKILL.md": {
-      "sha256": "fee301896a123f46106e8255cf3949375234c895bb6ef2c028f763f6aa976cca",
+      "sha256": "ad559ffeae90cc8b3de2c76a9cb038fc82c16e22830c5a648a279e79bdfae572",
       "executable": false
     },
     ".agents/skills/triage/agents/openai.yaml": {
@@ -2278,95 +1641,7 @@
       "executable": false
     },
     ".agents/skills/triage/ready.mjs": {
-      "sha256": "0a0074ef79eb77b20ccfdcce19a7444914ad8c98e3fe9d196795816107786420",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/.agents/skills/babysit/platform.mjs": {
-      "sha256": "cc68571f1e4744bb14ce01ef6af74d09c15add395689e2b9de9871abfe7c3b5e",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/.agents/skills/babysit/required-checks.mjs": {
-      "sha256": "c6575e5f752ed254d5fe8912c817db52ab71e74e284eb27c0c7566891af98db3",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/.agents/skills/babysit/trusted-result-account.mjs": {
-      "sha256": "f42855a89729e726810a4b5ea63ae3cf3d4cd7f036a110cef62457830291dfaa",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/LICENSE": {
-      "sha256": "c5bc99cbf0340755fec02d57c955e76b591ce83e5b4cb323a54038f4cd4152b4",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/module-digests.json": {
-      "sha256": "78b9d800164892d0ad636cc556ac0e8afed4758822d91ffde632b5a0275a2c2e",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/operations/lib/canonical-labels.mjs": {
-      "sha256": "5cbff3cc62b3276823d787d269a4eaf5e9649920f54bb6d73dfffcc713b5147d",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/operations/lib/factory-labels.mjs": {
-      "sha256": "5205c0558cab9568a910ad34621eae4d80871a4c2cd994134364b88d56924cec",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/operations/lib/rendered-markdown.mjs": {
-      "sha256": "15436c60a94db2886ffc2e4d64bee0d5a94428f1f96bdb33096e1a58888a6808",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/runtime-module.mjs": {
-      "sha256": "c66dea599656c62cd49b295b588cf9b845f1f914e70a9fb50077e91906008cbe",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/scripts/issue-contract-sources.mjs": {
-      "sha256": "75edba9b1ac66854ddd7775694c7f604c71dd90efa7e15838e6cb986015703ae",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/scripts/issue-contract-store.mjs": {
-      "sha256": "c10b8f9ca2464b0bb9b7671fb9664a9e2f12499aa1347bd2acff3c3f7601c37c",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/marked/LICENSE": {
-      "sha256": "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/marked/README.md": {
-      "sha256": "c1f9e95c649e297b482a842c72814efa04b0277f1a3a3c181e637d949b5bedc7",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/marked/marked.esm.mjs": {
-      "sha256": "2e70fea3ee49f98ab67ee395e5af51cc6bee4fafed15910da9ccb7f650df8014",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/parse5/LICENSE.entities": {
-      "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/parse5/LICENSE.parse5": {
-      "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/parse5/README.md": {
-      "sha256": "bb5904a74bace3cfbcf0f7f817f2a3f808a21f4d60c1b1b118e1464d6d096855",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/parse5/parse5.esm.mjs": {
-      "sha256": "bdf861eb0bce411afe5fcc312c770c3fe18dac9b5296771d40217d52a6ae7a93",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/postern/LICENSE": {
-      "sha256": "a4b5f0efcfeb828c1b344150f3c93af8031174df6147219e00b6a0bd995db6ef",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/postern/README.md": {
-      "sha256": "08844d40cc709ee193871cefb2d92aed29c26f3e08654458ff6621f9b2715fe8",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/postern/postern.mjs": {
-      "sha256": "5203c7e825a065c33aaa02ea4b6dbe776704ccd55b220aee75eb82427a8b83d5",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/repo-canon/validate-issue-contract.mjs": {
-      "sha256": "54bf00dcdd8947b94cbb65b6ee869eb04f2279c2703a0ad7e4c44d6269a6cfe6",
+      "sha256": "a75cf9ffd9e55307a38631f7dc3e19d672c2aba80d53d9fb67e5b9b3158534d6",
       "executable": false
     },
     ".agents/skills/wayfinder/CREDITS.md": {
@@ -2439,6 +1714,12 @@
       "body-links.mjs",
       "branch-update.mjs",
       "declared-deletions.mjs",
+      "land-deadline.mjs",
+      "land-evidence.mjs",
+      "land-git.mjs",
+      "land-operation.mjs",
+      "land-owner.mjs",
+      "land.mjs",
       "merge.mjs",
       "owner-gates.mjs",
       "platform.mjs",
@@ -2449,12 +1730,9 @@
       "review-policy.mjs",
       "reviewer.mjs",
       "runtime-module.mjs",
-      "runtime/LICENSE",
+      "runtime/.github/scripts/validate-pr-metadata.mjs",
       "runtime/module-digests.json",
-      "runtime/operations/lib/canonical-labels.mjs",
       "runtime/operations/lib/rendered-markdown.mjs",
-      "runtime/scripts/issue-contract-sources.mjs",
-      "runtime/scripts/issue-contract-store.mjs",
       "runtime/vendor/marked/LICENSE",
       "runtime/vendor/marked/README.md",
       "runtime/vendor/marked/marked.esm.mjs",
@@ -2462,10 +1740,6 @@
       "runtime/vendor/parse5/LICENSE.parse5",
       "runtime/vendor/parse5/README.md",
       "runtime/vendor/parse5/parse5.esm.mjs",
-      "runtime/vendor/postern/LICENSE",
-      "runtime/vendor/postern/README.md",
-      "runtime/vendor/postern/postern.mjs",
-      "runtime/vendor/repo-canon/validate-issue-contract.mjs",
       "trusted-result-account.mjs",
       "trusted-review-config.mjs",
       "wait.mjs"
@@ -2592,29 +1866,7 @@
       "REVIEW.md",
       "SKILL.md",
       "agents/openai.yaml",
-      "ready.mjs",
-      "runtime/.agents/skills/babysit/platform.mjs",
-      "runtime/.agents/skills/babysit/required-checks.mjs",
-      "runtime/.agents/skills/babysit/trusted-result-account.mjs",
-      "runtime/LICENSE",
-      "runtime/module-digests.json",
-      "runtime/operations/lib/canonical-labels.mjs",
-      "runtime/operations/lib/factory-labels.mjs",
-      "runtime/operations/lib/rendered-markdown.mjs",
-      "runtime/runtime-module.mjs",
-      "runtime/scripts/issue-contract-sources.mjs",
-      "runtime/scripts/issue-contract-store.mjs",
-      "runtime/vendor/marked/LICENSE",
-      "runtime/vendor/marked/README.md",
-      "runtime/vendor/marked/marked.esm.mjs",
-      "runtime/vendor/parse5/LICENSE.entities",
-      "runtime/vendor/parse5/LICENSE.parse5",
-      "runtime/vendor/parse5/README.md",
-      "runtime/vendor/parse5/parse5.esm.mjs",
-      "runtime/vendor/postern/LICENSE",
-      "runtime/vendor/postern/README.md",
-      "runtime/vendor/postern/postern.mjs",
-      "runtime/vendor/repo-canon/validate-issue-contract.mjs"
+      "ready.mjs"
     ],
     ".agents/skills/wayfinder": [
       "CREDITS.md",
@@ -2677,8 +1929,8 @@
         "message": "Documentation navigation is valid; content placement and usefulness still require maintainer or agent review."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/2.stdout",
-      "stderr": ".repo-standards/local/operations/2.stderr"
+      "stdout": ".repo-standards/local/operations/0.stdout",
+      "stderr": ".repo-standards/local/operations/0.stderr"
     },
     {
       "operation": {
@@ -2698,8 +1950,8 @@
         "message": "No factory label-role overrides are configured."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/3.stdout",
-      "stderr": ".repo-standards/local/operations/3.stderr"
+      "stdout": ".repo-standards/local/operations/1.stdout",
+      "stderr": ".repo-standards/local/operations/1.stderr"
     },
     {
       "operation": {
@@ -2719,8 +1971,8 @@
         "message": ".github/required-checks.json is valid."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/4.stdout",
-      "stderr": ".repo-standards/local/operations/4.stderr"
+      "stdout": ".repo-standards/local/operations/2.stdout",
+      "stderr": ".repo-standards/local/operations/2.stderr"
     },
     {
       "operation": {
@@ -2740,8 +1992,8 @@
         "message": ".github/pull-request-reviewer.json is valid."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/5.stdout",
-      "stderr": ".repo-standards/local/operations/5.stderr"
+      "stdout": ".repo-standards/local/operations/3.stdout",
+      "stderr": ".repo-standards/local/operations/3.stderr"
     },
     {
       "operation": {
@@ -2761,8 +2013,8 @@
         "message": ".github/factory-review-policy.json is valid."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/6.stdout",
-      "stderr": ".repo-standards/local/operations/6.stderr"
+      "stdout": ".repo-standards/local/operations/4.stdout",
+      "stderr": ".repo-standards/local/operations/4.stderr"
     },
     {
       "operation": {
@@ -2782,8 +2034,8 @@
         "message": "Project README structure and shared setup and contribution links are valid for 0 concrete targets; Project membership, purpose, commands, configuration, documentation, and duplication of shared instructions still require maintainer or agent review."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/7.stdout",
-      "stderr": ".repo-standards/local/operations/7.stderr"
+      "stdout": ".repo-standards/local/operations/5.stdout",
+      "stderr": ".repo-standards/local/operations/5.stderr"
     },
     {
       "operation": {
@@ -2803,8 +2055,8 @@
         "message": "Repository README structure is valid; factual content still requires maintainer or agent review. The GitHub About description matches the Repository README description."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/8.stdout",
-      "stderr": ".repo-standards/local/operations/8.stderr"
+      "stdout": ".repo-standards/local/operations/6.stdout",
+      "stderr": ".repo-standards/local/operations/6.stderr"
     },
     {
       "operation": {
@@ -2824,20 +2076,20 @@
         "message": "The pnpm, lockfile, Node.js, oxlint, Prettier and validate script facts of the typescript-node stack are valid for 1 Project; TypeScript 7, node --test, required pull request checks running validate, and each Project's Setup and validation section still require the contextual assessment."
       },
       "error": null,
-      "stdout": ".repo-standards/local/operations/9.stdout",
-      "stderr": ".repo-standards/local/operations/9.stderr"
+      "stdout": ".repo-standards/local/operations/7.stdout",
+      "stderr": ".repo-standards/local/operations/7.stderr"
     }
   ],
   "assessments": [
     {
       "format": "repo-standards/assessment/v3",
       "scope": {
-        "inspection": "sha256:8652289a9800803027267cc4e447866a2994cff45e2bb356ee84aae4dbc8e143",
-        "afterFixes": "sha256:f0b0bd9b38e6dc4b4dda671671107cbac1af663957055b326ad866bbe726f344"
+        "inspection": "sha256:bd59b7f60b75128e273226c421493e9fbc79def3265f350408d307f57d770538",
+        "afterFixes": "sha256:757e17d550f174d66b0947813d7177d566089a2197ff996c754a170dad1e8d59"
       },
-      "run": "e58e7349-40cf-462a-bae2-e7a44f60bd74",
-      "selection": "sha256:10ce83054122c3d138e855150473673c6eec4bd7cf3e5c9fa1b97dfc387b2bf5",
-      "snapshot": "sha256:0a763eddeacb09c990953c2a92a692ad6f487d7764a9e59a6be3fdf0cce5cdc9",
+      "run": "c1c2c253-facf-46ae-a428-aa3929dd5ea1",
+      "selection": "sha256:88eef80b884c3ae382b6197e171b4c84620d39b30bec5c703735c3a9b44684ee",
+      "snapshot": "sha256:757e17d550f174d66b0947813d7177d566089a2197ff996c754a170dad1e8d59",
       "declarations": [
         {
           "id": "comments",
@@ -2876,44 +2128,34 @@
         {
           "id": "documentation",
           "status": "satisfied",
-          "explanation": "The docs root and development setup describe the actual repository and supported tooling. ADR 0001 is fully replaced and cited, so it remains at its numbered address and title with a pointer to ADR 0002 and a permalink to its last full revision. The index follows the current decision. ADRs 0003, 0005, 0007 and 0010 retain active or legacy-compatible rationale after partial amendments. The host and factory configuration guides now describe content-based classification, the off-Actions version floor and credential limits, and hand resumption of gate-only waits.",
-          "changedPaths": [
-            "docs/adr/0001-keep-the-package-outside-repo-canon-release-inputs.md",
-            "docs/adr/README.md",
-            "docs/usage/factory-configuration.md",
-            "docs/usage/host.md"
-          ],
+          "explanation": "The docs index links the usage, development and decision records. The development guide matches the required checks and supported toolchains. The host migration guide already describes the pinned hand-launch rule, and ADR 0018 records the v5 reader boundary.",
+          "changedPaths": [],
           "evidence": [
             "docs/README.md",
-            "docs/adr/README.md",
-            "docs/adr/0001-keep-the-package-outside-repo-canon-release-inputs.md",
-            "docs/adr/0002-release-scriptorium-from-its-own-repository.md",
             "docs/development/README.md",
-            "docs/usage/factory-configuration.md",
-            "docs/usage/host.md"
+            "docs/usage/host.md",
+            "docs/adr/0018-read-repo-canons-v5-grant-verdict.md"
           ],
           "scopeValidity": {
             "afterFixes": {
               "status": "valid",
-              "explanation": "After fixes and on the current tree, the reviewed draft includes GLOSSARY.md and tracked docs, including ADRs 0017 and 0018. It excludes the four exact agent documents, root README, installed skills and vendor content. No extra documentation root or missing category index was found.",
+              "explanation": "The scope covers the glossary and maintained documentation under the confirmed roots. Exact agent documents, installed assets and the root README have separate declarations. No documentation root or in-scope Markdown path was added by this update.",
               "evidence": [
                 "docs/README.md",
-                "docs/adr/README.md",
-                "docs/adr/0001-keep-the-package-outside-repo-canon-release-inputs.md",
-                "docs/adr/0002-release-scriptorium-from-its-own-repository.md",
-                "docs/development/README.md"
+                "docs/development/README.md",
+                "docs/usage/host.md",
+                "docs/adr/0018-read-repo-canons-v5-grant-verdict.md"
               ],
               "additionalPaths": []
             },
             "current": {
               "status": "valid",
-              "explanation": "After fixes and on the current tree, the reviewed draft includes GLOSSARY.md and tracked docs, including ADRs 0017 and 0018. It excludes the four exact agent documents, root README, installed skills and vendor content. No extra documentation root or missing category index was found.",
+              "explanation": "The scope covers the glossary and maintained documentation under the confirmed roots. Exact agent documents, installed assets and the root README have separate declarations. No documentation root or in-scope Markdown path was added by this update.",
               "evidence": [
                 "docs/README.md",
-                "docs/adr/README.md",
-                "docs/adr/0001-keep-the-package-outside-repo-canon-release-inputs.md",
-                "docs/adr/0002-release-scriptorium-from-its-own-repository.md",
-                "docs/development/README.md"
+                "docs/development/README.md",
+                "docs/usage/host.md",
+                "docs/adr/0018-read-repo-canons-v5-grant-verdict.md"
               ],
               "additionalPaths": []
             }
@@ -2934,34 +2176,31 @@
         {
           "id": "factory-workflow",
           "status": "satisfied",
-          "explanation": "Configuration version 3 selects triage, implement and separate review. Generated workflow changes follow the direct worker route. This update installs the R1 role bridge and gate waiting rules while leaving repository and host-owned model settings and the legacy label-role readers in service.",
+          "explanation": "Factory configuration v3 retains the triage, implement and review stages. The installed model selection guidance links Scriptorium v5.0.0, binds the issue-selected model, and tells hand launchers to verify authority and applicable gates. The canonical carried role and factory schema reference are installed by the separate exact config declaration.",
           "changedPaths": [],
           "evidence": [
             ".scriptorium/config.json",
             ".repo-standards/rules/factory-workflow.md",
-            ".github/workflows/issue-contracts.yml",
-            ".github/factory-review-policy.json"
+            "docs/usage/host.md"
           ],
           "scopeValidity": {
             "afterFixes": {
               "status": "valid",
-              "explanation": "The factory governance scope is empty at both reviews. The exact factory configuration and workflow files keep their separate owners.",
+              "explanation": "The workflow rules apply across the repository. The exact factory configuration and workflow files keep their separate declarations, so the contextual file scope is empty.",
               "evidence": [
                 ".scriptorium/config.json",
                 ".repo-standards/rules/factory-workflow.md",
-                ".github/workflows/issue-contracts.yml",
-                ".github/factory-review-policy.json"
+                "docs/usage/host.md"
               ],
               "additionalPaths": []
             },
             "current": {
               "status": "valid",
-              "explanation": "The factory governance scope is empty at both reviews. The exact factory configuration and workflow files keep their separate owners.",
+              "explanation": "The workflow rules apply across the repository. The exact factory configuration and workflow files keep their separate declarations, so the contextual file scope is empty.",
               "evidence": [
                 ".scriptorium/config.json",
                 ".repo-standards/rules/factory-workflow.md",
-                ".github/workflows/issue-contracts.yml",
-                ".github/factory-review-policy.json"
+                "docs/usage/host.md"
               ],
               "additionalPaths": []
             }
@@ -2981,34 +2220,34 @@
         {
           "id": "github-repository-configuration",
           "status": "satisfied",
-          "explanation": "The factory keeps GitHub checks PR metadata and Test. The canonical-label and PR-integration fixes both read back matching settings and returned unchanged.",
+          "explanation": "Scriptorium is public. GitHub remains the check location with PR metadata and Test required. The repository-owned reviewer and factory review policy remain in place. Authorized remote setup is deferred until the adoption and its validator reach main.",
           "changedPaths": [],
           "evidence": [
             ".github/required-checks.json",
             ".github/pull-request-reviewer.json",
             ".github/factory-review-policy.json",
-            "GitHub ruleset 25312029 and the adoption operation results"
+            ".github/workflows/pr-metadata.yml"
           ],
           "scopeValidity": {
             "afterFixes": {
               "status": "valid",
-              "explanation": "The remote configuration declaration has no content paths after fixes or now. Required-check and reviewer data belong to the repository and their checks passed.",
+              "explanation": "The remote configuration declaration has no contextual file targets. Required-check and reviewer declarations belong to the repository, and the installed workflow is owned by its exact declaration.",
               "evidence": [
                 ".github/required-checks.json",
                 ".github/pull-request-reviewer.json",
                 ".github/factory-review-policy.json",
-                "GitHub ruleset 25312029 and the adoption operation results"
+                ".github/workflows/pr-metadata.yml"
               ],
               "additionalPaths": []
             },
             "current": {
               "status": "valid",
-              "explanation": "The remote configuration declaration has no content paths after fixes or now. Required-check and reviewer data belong to the repository and their checks passed.",
+              "explanation": "The remote configuration declaration has no contextual file targets. Required-check and reviewer declarations belong to the repository, and the installed workflow is owned by its exact declaration.",
               "evidence": [
                 ".github/required-checks.json",
                 ".github/pull-request-reviewer.json",
                 ".github/factory-review-policy.json",
-                "GitHub ruleset 25312029 and the adoption operation results"
+                ".github/workflows/pr-metadata.yml"
               ],
               "additionalPaths": []
             }
@@ -3017,7 +2256,7 @@
         {
           "id": "planning",
           "status": "satisfied",
-          "explanation": "The current planning rules govern repository-wide intake, tracker contract publication and delegated decisions. The December 3 owner answer 'Yes to all five' authorizes reversible in-repository decisions under the exact-revision gate, including cross-provider challenge for affected breaking changes. The separate workbench executes its own policy.",
+          "explanation": "The installed rules govern repository-wide intake, exact-revision readiness and delegated decisions. The accepted adoption uses the existing hand-delivery route because its generated PR metadata workflow changes.",
           "changedPaths": [],
           "evidence": [
             ".repo-standards/rules/planning.md",
@@ -3027,7 +2266,7 @@
           "scopeValidity": {
             "afterFixes": {
               "status": "valid",
-              "explanation": "No planning-content target exists after fixes or on the current tree. The operations library implements runtime helpers, and planning records belong to the tracker and the separate workbench.",
+              "explanation": "Planning lives in the issue tracker and separate workbench. Its repository-wide rules apply without adopting any project-content path.",
               "evidence": [
                 ".repo-standards/rules/planning.md",
                 "CONTRIBUTING.md",
@@ -3037,7 +2276,7 @@
             },
             "current": {
               "status": "valid",
-              "explanation": "No planning-content target exists after fixes or on the current tree. The operations library implements runtime helpers, and planning records belong to the tracker and the separate workbench.",
+              "explanation": "Planning lives in the issue tracker and separate workbench. Its repository-wide rules apply without adopting any project-content path.",
               "evidence": [
                 ".repo-standards/rules/planning.md",
                 "CONTRIBUTING.md",
@@ -3137,7 +2376,7 @@
         {
           "id": "typescript-node-stack",
           "status": "satisfied",
-          "explanation": "The single package uses pinned pnpm 11.28.8, TypeScript 7, Node.js 24 and 26, oxlint, Prettier and node --test. The development guide names the same pnpm validate command as both hosted CI jobs, with Test aggregating them. The type-and-tool manifest check passed.",
+          "explanation": "The single package uses pnpm 11.28.8, TypeScript 7, oxlint 1, Prettier 3 and node --test. The development guide and both Node.js 24 and 26 hosted jobs run pnpm validate, with Test aggregating the jobs.",
           "changedPaths": [],
           "evidence": [
             "package.json",
@@ -3149,7 +2388,7 @@
           "scopeValidity": {
             "afterFixes": {
               "status": "valid",
-              "explanation": "The package at the root remains the single Node Project after fixes and on the current tree. No workspace member or fixture package enters this scope.",
+              "explanation": "The root manifest remains the only maintained Node Project. There are no additional workspace Projects or web stacks in the confirmed scope.",
               "evidence": [
                 "package.json",
                 "pnpm-lock.yaml",
@@ -3161,7 +2400,7 @@
             },
             "current": {
               "status": "valid",
-              "explanation": "The package at the root remains the single Node Project after fixes and on the current tree. No workspace member or fixture package enters this scope.",
+              "explanation": "The root manifest remains the only maintained Node Project. There are no additional workspace Projects or web stacks in the confirmed scope.",
               "evidence": [
                 "package.json",
                 "pnpm-lock.yaml",
@@ -3209,8 +2448,78 @@
       ]
     }
   ],
-  "deferred": [],
+  "deferred": [
+    {
+      "declaration": "github-repository-configuration",
+      "id": "canonical-labels",
+      "reason": "GitHub CLI (gh) is unavailable; install gh 2.57.0 or newer before GitHub label setup."
+    },
+    {
+      "declaration": "github-repository-configuration",
+      "id": "pull-request-integration",
+      "reason": "GitHub CLI (gh) is unavailable; install gh 2.57.0 or newer before GitHub PR integration setup."
+    },
+    {
+      "declaration": "github-repository-configuration",
+      "id": "issue-contract-evaluation",
+      "reason": "Open issue contract evaluation is incomplete. Affected issues: all open issues. GitHub CLI (gh) is unavailable; install gh 2.57.0 or newer before Open issue contract evaluation. Run local adopt after resolving access."
+    }
+  ],
   "reused": [
+    {
+      "id": "scope:comments",
+      "kind": "scope",
+      "evidence": {
+        "discovery": "2e8f42521e7dd6c22c2386bf8411689a470fd976722400f6c42474bcbea76c6d",
+        "rules": "4fb9a0cc80187baf950ae6c36e0abd3911f19a97335dca219875b3a14effd1f2",
+        "draft": "none",
+        "paths": []
+      }
+    },
+    {
+      "id": "scope:documentation",
+      "kind": "scope",
+      "evidence": {
+        "discovery": "6ddffc023dfc46f7d11f292a245f8b9ffeffb77dff2f102baa20256af1dc8bfc",
+        "rules": "28073a5d8fea58a6a251b82015ec86dd82f8dc356f502f6d7143cf6488405d28",
+        "draft": "decided-from",
+        "paths": [
+          "GLOSSARY.md",
+          "docs/README.md",
+          "docs/adr/0001-keep-the-package-outside-repo-canon-release-inputs.md",
+          "docs/adr/0002-release-scriptorium-from-its-own-repository.md",
+          "docs/adr/0003-hold-each-provider-and-never-override-the-pause-threshold.md",
+          "docs/adr/0004-retain-sandbox-images-the-factory-can-prove-it-owns.md",
+          "docs/adr/0005-default-the-factorys-own-comment-wording.md",
+          "docs/adr/0006-reach-the-hosting-platform-through-postern.md",
+          "docs/adr/0007-read-the-contract-decision-from-the-validators-posted-result.md",
+          "docs/adr/0008-split-work-into-run-kinds-handed-off-by-the-host.md",
+          "docs/adr/0009-stand-in-a-broader-model-at-launch-by-provider-pace.md",
+          "docs/adr/0010-link-run-results-and-mention-whoever-must-act.md",
+          "docs/adr/0011-own-the-formats-the-factory-reads.md",
+          "docs/adr/0012-run-release-as-a-run-kind.md",
+          "docs/adr/0013-detect-github-quota-exhaustion-in-the-host.md",
+          "docs/adr/0014-give-each-run-a-private-git-directory.md",
+          "docs/adr/0015-file-a-runs-findings-from-its-run-result.md",
+          "docs/adr/0016-wait-on-pending-required-checks-in-the-handoff-gate.md",
+          "docs/adr/0017-consolidate-factory-pass-records.md",
+          "docs/adr/0018-read-repo-canons-v5-grant-verdict.md",
+          "docs/adr/README.md",
+          "docs/agents/README.md",
+          "docs/agents/domain.md",
+          "docs/agents/issue-tracker.md",
+          "docs/agents/triage-labels.md",
+          "docs/development/README.md",
+          "docs/development/release.md",
+          "docs/usage/README.md",
+          "docs/usage/body-contracts.md",
+          "docs/usage/factory-configuration.md",
+          "docs/usage/host.md",
+          "docs/usage/sandbox-image.md",
+          "docs/usage/terminal-results.md"
+        ]
+      }
+    },
     {
       "id": "scope:project-readmes",
       "kind": "scope",
@@ -3259,6 +2568,20 @@
       }
     },
     {
+      "id": "assessment:comments",
+      "kind": "assessment",
+      "evidence": {
+        "judgedAgainst": {
+          "kind": "rules",
+          "sha256": "4fb9a0cc80187baf950ae6c36e0abd3911f19a97335dca219875b3a14effd1f2"
+        },
+        "scope": {
+          "basis": "declaration",
+          "snapshot": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89"
+        }
+      }
+    },
+    {
       "id": "assessment:factory-sandbox-image",
       "kind": "assessment",
       "evidence": {
@@ -3269,6 +2592,34 @@
         "scope": {
           "basis": "declaration",
           "snapshot": "sha256:489cf062b5c63504c325dc60218770d1c68d885cc4139b4f8fd3b4e07b2e950d"
+        }
+      }
+    },
+    {
+      "id": "assessment:git-attributes",
+      "kind": "assessment",
+      "evidence": {
+        "judgedAgainst": {
+          "kind": "rules",
+          "sha256": "7f6c4abe63a0f2eba738f093a6d90a7302b7c7849dffadc0daf54b3c0a9599e5"
+        },
+        "scope": {
+          "basis": "declaration",
+          "snapshot": "sha256:406f34d28bdd858309ab9cc12347e8f7c9c62e4e52480e8716993c75b6db6a2a"
+        }
+      }
+    },
+    {
+      "id": "assessment:project-agent-guidance",
+      "kind": "assessment",
+      "evidence": {
+        "judgedAgainst": {
+          "kind": "rules",
+          "sha256": "78aedd689f3d336705aa89b1e40c305c14c4eff714e51de8aac10a3a9a3547bb"
+        },
+        "scope": {
+          "basis": "declaration",
+          "snapshot": "sha256:67b9c06fe3913237451f2af02f10eb806dfdb18131c8e2639a769e21c37c3c9b"
         }
       }
     },
@@ -3301,6 +2652,20 @@
       }
     },
     {
+      "id": "assessment:repository-readme",
+      "kind": "assessment",
+      "evidence": {
+        "judgedAgainst": {
+          "kind": "rules",
+          "sha256": "8e3944080212359f8043ceca04415082ebcd28d45d309c2a173b4822ac1748af"
+        },
+        "scope": {
+          "basis": "declaration",
+          "snapshot": "sha256:8a77db5e79555db8ad1a1aefdfa0edd9bb63e435ac372ae11482be7703604184"
+        }
+      }
+    },
+    {
       "id": "assessment:typescript-astro-stack",
       "kind": "assessment",
       "evidence": {
@@ -3313,11 +2678,25 @@
           "snapshot": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89"
         }
       }
+    },
+    {
+      "id": "assessment:typescript-vite-stack",
+      "kind": "assessment",
+      "evidence": {
+        "judgedAgainst": {
+          "kind": "guidance",
+          "sha256": "bdfbb9c42dd0a84b4a191e5fb5d654ab89303bd24ba7a6ecf11dc7aada732017"
+        },
+        "scope": {
+          "basis": "declaration",
+          "snapshot": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89"
+        }
+      }
     }
   ],
   "assessedScopes": {
     "comments": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89",
-    "documentation": "sha256:29fb5fc4d5352928f57deffc0b39dd16db0e788c6bf2f59267fabb3d09425d04",
+    "documentation": "sha256:2f709a3018c025a1f02afff91db7c3e885a86ad8c2d927e5e6ffd34460e211cc",
     "factory-sandbox-image": "sha256:489cf062b5c63504c325dc60218770d1c68d885cc4139b4f8fd3b4e07b2e950d",
     "factory-workflow": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89",
     "git-attributes": "sha256:406f34d28bdd858309ab9cc12347e8f7c9c62e4e52480e8716993c75b6db6a2a",
@@ -3328,28 +2707,21 @@
     "repository-license": "sha256:fb816d84f8490f401fed9da0509dfee09760d5dde05b314b1c9ea7cd706529c4",
     "repository-readme": "sha256:8a77db5e79555db8ad1a1aefdfa0edd9bb63e435ac372ae11482be7703604184",
     "typescript-astro-stack": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89",
-    "typescript-node-stack": "sha256:b027bc4ec1321dee799e574673088356af5513401f21708c68f18ca616e3d8e4",
+    "typescript-node-stack": "sha256:23e45bc4571b4e8cfa84c3884c8b2081a7a96ca5d69417321d6c67639433eda3",
     "typescript-vite-stack": "sha256:f61bb6b747466f440a7bfe1ad8ac8d9c6cc81dd9a69aeeaef10fd61e5e7cfe89"
   },
   "impact": {
-    "derived": "Contextual update: the run asks for contextual work on comments, documentation, factory-workflow, git-attributes, github-repository-configuration, planning, project-agent-guidance, repository-readme, typescript-node-stack, typescript-vite-stack, which needs review before it is committed.",
+    "derived": "Contextual update: the run asks for contextual work on documentation, factory-workflow, github-repository-configuration, planning, typescript-node-stack, which needs review before it is committed. Remote setup was deferred for github-repository-configuration/canonical-labels, github-repository-configuration/issue-contract-evaluation, github-repository-configuration/pull-request-integration: resolve it and run adopt again to apply it.",
     "releases": [
       {
-        "version": "v0.32.0",
-        "action": null
-      },
-      {
-        "version": "v0.33.0",
-        "action": null
-      },
-      {
-        "version": "v0.34.0",
-        "action": "Record execution-lane policy before resuming execution handoffs, verify source-reader visibility for cross-repository readiness, audit superseded ADR links, and update gate-wait queries where applicable."
+        "version": "v0.35.0",
+        "action": "Verify v5 readiness readers before merging adoption or an update, upgrade Factory hosts to Scriptorium v5.0.0 or a compatible later release and revise hand-launch guidance, and link standalone Babysit and Triage from the complete release checkout."
       }
     ],
     "steps": [
-      "Release v0.34.0: Record execution-lane policy before resuming execution handoffs, verify source-reader visibility for cross-repository readiness, audit superseded ADR links, and update gate-wait queries where applicable.",
-      "Review the contextual work on comments, documentation, factory-workflow, git-attributes, github-repository-configuration, planning, project-agent-guidance, repository-readme, typescript-node-stack, typescript-vite-stack.",
+      "Release v0.35.0: Verify v5 readiness readers before merging adoption or an update, upgrade Factory hosts to Scriptorium v5.0.0 or a compatible later release and revise hand-launch guidance, and link standalone Babysit and Triage from the complete release checkout.",
+      "Review the contextual work on documentation, factory-workflow, github-repository-configuration, planning, typescript-node-stack.",
+      "Resolve the remote setup for github-repository-configuration/canonical-labels, github-repository-configuration/issue-contract-evaluation, github-repository-configuration/pull-request-integration, then run adopt again to apply it.",
       "Review and commit the update."
     ]
   }

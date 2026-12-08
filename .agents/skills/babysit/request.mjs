@@ -51,93 +51,12 @@ export const main = async (argv = process.argv.slice(2), connection) => {
         "Usage: request.mjs <number> [--fixes-review] [--repo <owner/name>] [--updated-from <base>:<head>:<new base>]",
       );
     connection ??= connectionFor(repository);
-    const { policy, reviewer, evidence } =
-      await trustedReviewConfiguration(connection);
-    const pull = await connection.pullRequests.pullRequest(Number(number));
-    await checkBodyLinks(pull, connection);
-    const previous =
-      updatedFrom === undefined
-        ? null
-        : unchangedUpdate(updatedFrom, await pullDestination(connection, pull));
-    const author = pull.author?.login;
-    const result = (phrase) => {
-      process.stdout.write(`${pull.headCommit}: ${phrase}; ${evidence}\n`);
-      return 0;
-    };
-    if (skipsExternalReview(policy, author))
-      return result("external review skipped by app-author policy");
-    if (!reviewer) return result("no reviewer configured");
-
-    const path = `/repos/${connection.repository.path}/issues/${number}/comments`;
-    const comments = conversationComments(
-      await pages(connection, `${path}?per_page=100`),
-    );
-    const requestedAt = reviewRequestedAt(
-      Date.parse(pull.createdAt),
-      comments,
-      reviewer,
-      {
-        policy,
-        author,
-        readyAt: reviewer.request.onOpen
-          ? await readyForReviewTime(connection, number)
-          : null,
-      },
-    );
-    if (previous) {
-      const [reviews, inline] = await Promise.all([
-        connection.pullRequests.reviews(Number(number)),
-        pages(
-          connection,
-          `/repos/${connection.repository.path}/pulls/${number}/comments?per_page=100`,
-        ),
-      ]);
-      const reviewThreads = reviewComments(inline);
-      const state = reviewerState(reviewer, {
-        policy,
-        author,
-        head: previous,
-        requestedAt,
-        evidenceRequestedAt: reviewRequestedAt(
-          Date.parse(pull.createdAt),
-          comments,
-          reviewer,
-          { policy, author },
-        ),
-        pushedAt: Date.parse(pull.createdAt),
-        comments,
-        now: Date.now(),
-        reviews: reviews.map((review) => ({
-          user: review.author,
-          commit_id: review.commit,
-          state: review.state,
-          body: review.body,
-          comments: reviewThreads.filter(
-            (comment) => comment.pull_request_review_id === review.id,
-          ),
-        })),
-      });
-      if (state === "reviewed")
-        return result(
-          `unchanged non-overlapping update; retain review of ${previous}`,
-        );
-    }
-    if (requestedAt !== null) {
-      if (
-        reviewRequestCount(comments, reviewer) >= reviewer.bounds.reviewRequests
-      )
-        return result("review request bound reached");
-      if (!fixesReview) return result("request rule requires no new request");
-      const { pushedAt } = await pushTime(pull, connection);
-      if (requestedAt >= pushedAt)
-        return result("review already requested for this head");
-    }
-    await requestData(connection, {
-      method: "POST",
-      path,
-      body: { body: reviewer.request.comment },
+    const { pull, phrase, evidence } = await requestReview(number, connection, {
+      fixesReview,
+      updatedFrom,
     });
-    return result("review requested");
+    process.stdout.write(`${pull.headCommit}: ${phrase}; ${evidence}\n`);
+    return 0;
   } catch (error) {
     process.stderr.write(`request.mjs: ${error.message}\n`);
     return error instanceof InvalidTrustedReviewConfiguration
@@ -147,6 +66,108 @@ export const main = async (argv = process.argv.slice(2), connection) => {
         : 1;
   }
 };
+
+// Landing applies the request rules without granting permission to post.
+export async function requestReview(
+  number,
+  connection,
+  {
+    fixesReview = false,
+    updatedFrom = undefined,
+    configuration = undefined,
+    allowRequest = true,
+    verifyUpdate = unchangedUpdate,
+  } = {},
+) {
+  const { policy, reviewer, evidence } =
+    configuration ?? (await trustedReviewConfiguration(connection));
+  const pull = await connection.pullRequests.pullRequest(Number(number));
+  await checkBodyLinks(pull, connection, {
+    allowAdoptionSummary: allowRequest,
+  });
+  const previous =
+    updatedFrom === undefined
+      ? null
+      : await verifyUpdate(
+          updatedFrom,
+          await pullDestination(connection, pull),
+        );
+  const author = pull.author?.login;
+  const result = (phrase) => ({ pull, phrase, evidence });
+  if (skipsExternalReview(policy, author))
+    return result("external review skipped by app-author policy");
+  if (!reviewer) return result("no reviewer configured");
+
+  const path = `/repos/${connection.repository.path}/issues/${number}/comments`;
+  const comments = conversationComments(
+    await pages(connection, `${path}?per_page=100`),
+  );
+  const requestedAt = reviewRequestedAt(
+    Date.parse(pull.createdAt),
+    comments,
+    reviewer,
+    {
+      policy,
+      author,
+      readyAt: reviewer.request.onOpen
+        ? await readyForReviewTime(connection, number)
+        : null,
+    },
+  );
+  if (previous) {
+    const reviews = await connection.pullRequests.reviews(Number(number));
+    const inline = await pages(
+      connection,
+      `/repos/${connection.repository.path}/pulls/${number}/comments?per_page=100`,
+    );
+    const reviewThreads = reviewComments(inline);
+    const state = reviewerState(reviewer, {
+      policy,
+      author,
+      head: previous,
+      requestedAt,
+      evidenceRequestedAt: reviewRequestedAt(
+        Date.parse(pull.createdAt),
+        comments,
+        reviewer,
+        { policy, author },
+      ),
+      pushedAt: Date.parse(pull.createdAt),
+      comments,
+      now: Date.now(),
+      reviews: reviews.map((review) => ({
+        user: review.author,
+        commit_id: review.commit,
+        state: review.state,
+        body: review.body,
+        comments: reviewThreads.filter(
+          (comment) => comment.pull_request_review_id === review.id,
+        ),
+      })),
+    });
+    if (state === "reviewed")
+      return result(
+        `unchanged non-overlapping update; retain review of ${previous}`,
+      );
+  }
+  if (!allowRequest) return result("review request left to the caller");
+  if (requestedAt !== null) {
+    if (
+      reviewRequestCount(comments, reviewer) >= reviewer.bounds.reviewRequests
+    )
+      return result("review request bound reached");
+    if (!fixesReview) return result("request rule requires no new request");
+    const { pushedAt } = await pushTime(pull, connection);
+    if (requestedAt >= pushedAt)
+      return result("review already requested for this head");
+  }
+  await requestData(connection, {
+    method: "POST",
+    path,
+    body: { body: reviewer.request.comment },
+  });
+  return result("review requested");
+}
 
 if (import.meta.main ?? executedAsScript(import.meta.url)) {
   process.exitCode = await main();

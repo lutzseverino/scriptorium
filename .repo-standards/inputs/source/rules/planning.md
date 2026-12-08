@@ -100,28 +100,21 @@ need no amendment. Decision rights determines who answers an amendment grill.
 
 ## Readiness
 
-Applying `state:ready` is the review action, and the
-`github-repository-configuration` rules name the roles it needs, the factory
-triage run's exception to them for its own brief and for a direct contract it
-reviewed, and the labels. After revising a contract or
-posting an Agent Brief, wait for the issue-contract workflow's revision notice
-before applying readiness. Editing a contract removes its readiness. The workflow keeps one workflow state label on
-an issue, a `state:` label or the closing `wontfix` in its place: authorized
-readiness or a newly applied state replaces the previous one, and an issue left with none gets
-`state:triage` on every run, even if it has never carried a state. This applies
-to open intake requests, specifications, tickets, and unrecognized issues;
-Wayfinder maps and children stay outside workflow states. The validator's own
-`state:triage` is a fallback and never supersedes authorized readiness bound to
-the current revision, even when applied after its review. A person's later
-workflow state still supersedes readiness. A closed issue loses every
-`state:`, `gate:` and `factory:` label, preserving `wontfix`, `type:`,
-`priority:`, `model:`, unrelated labels and feedback. Reopening restores no
-removed labels; normal validation applies.
-Reviewers apply readiness through `triage`'s bundled `ready.mjs`; success
-confirms the validator approved the reviewed revision for the acting account.
-Without the matching notice or authority, leave readiness to the maintainer
-and report the missing requirement under the comment rules. A specification
-or ticket can be ready while its blockers are open.
+Applying `state:ready` is the review action. Grantors and factory exceptions
+follow the GitHub rules' Readiness roles. Wait for the validator's notice of
+the exact revision after publication or a source edit. When granting, remove
+`state:triage` and apply `state:ready`. The validator publishes the grant
+verdict and makes zero label writes, including on close and reopen. Wayfinder
+maps and children stay outside workflow states. Without the matching notice or
+authority, leave readiness to the maintainer and report the missing
+requirement under the comment rules.
+
+The grant survives stops and unrelated relabeling while its source and
+application stay current. Removing `state:ready` withdraws it. A selected-source
+change ends it permanently, including when later edits restore the original
+text. Readers check live stops and factual freshness. A specification or ticket
+can carry a grant while its blockers are open. Parent readiness and other
+execution gates still apply independently.
 
 ## Findings
 

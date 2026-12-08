@@ -7,7 +7,10 @@ const query = `query OwnerGates($owner: String!, $name: String!, $number: Int!) 
     pullRequest(number: $number) {
       labels(first: 100) { nodes { name } pageInfo { hasNextPage } }
       closingIssuesReferences(first: 50) {
-        nodes { number labels(first: 100) { nodes { name } pageInfo { hasNextPage } } }
+        nodes {
+          number repository { nameWithOwner }
+          labels(first: 100) { nodes { name } pageInfo { hasNextPage } }
+        }
         pageInfo { hasNextPage }
       }
     }
@@ -60,31 +63,52 @@ export async function ownerGates(connection, number, extra = []) {
     pull?.closingIssuesReferences,
     `PR #${number}'s closing issues`,
   ).map((issue) => {
-    if (!Number.isSafeInteger(issue?.number) || issue.number <= 0)
+    const repository = issue?.repository?.nameWithOwner;
+    if (
+      !Number.isSafeInteger(issue?.number) ||
+      issue.number <= 0 ||
+      !/^[\w.-]+\/[\w.-]+$/.test(repository ?? "")
+    )
       throw new Error(`Could not read a closing issue for PR #${number}.`);
     return {
       number: issue.number,
+      repository,
       labels: labelNames(
         completeNodes(issue.labels, `#${issue.number}`),
         `#${issue.number}`,
       ),
     };
   });
-  for (const issue of new Set(extra)) {
-    if (issues.some(({ number }) => number === issue)) continue;
+  for (const reference of extra) {
+    const { number, repository } =
+      typeof reference === "number"
+        ? { number: reference, repository: connection.repository.path }
+        : reference;
+    if (
+      issues.some(
+        (issue) =>
+          issue.number === number &&
+          issue.repository.toLowerCase() === repository.toLowerCase(),
+      )
+    )
+      continue;
     const read = await requestData(connection, {
       method: "GET",
-      path: `/repos/${connection.repository.path}/issues/${issue}`,
+      path: `/repos/${repository}/issues/${number}`,
     });
     issues.push({
-      number: issue,
-      labels: labelNames(read?.labels, `#${issue}`),
+      number,
+      repository,
+      labels: labelNames(read?.labels, `${repository}#${number}`),
     });
   }
   const gates = [
     ...labels.map((label) => [label, "the PR"]),
-    ...issues.flatMap(({ number, labels }) =>
-      labels.map((label) => [label, `#${number}`]),
+    ...issues.flatMap(({ number, repository, labels }) =>
+      labels.map((label) => [
+        label,
+        `${repository.toLowerCase() === connection.repository.path.toLowerCase() ? "" : repository}#${number}`,
+      ]),
     ),
   ]
     .filter(([label]) => label.startsWith("gate:"))

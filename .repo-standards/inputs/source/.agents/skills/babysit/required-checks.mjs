@@ -175,7 +175,7 @@ export function workflowAttempts(runs) {
   };
 }
 
-function attemptJobs(pages, run) {
+export function attemptJobs(pages, run) {
   const evidence = `jobs for workflow run ${run.id} attempt ${run.run_attempt}`;
   const count = pages[0]?.total_count;
   const jobs = new Map();
@@ -319,14 +319,16 @@ export async function currentHeadValidation(
   { rollup, runs, readAttemptJobs },
   names,
   creator,
+  { serial = false } = {},
 ) {
   const workflows = workflowAttempts(runs);
   const jobsByRun = new Map(
-    await Promise.all(
-      workflows.latestRuns.map(async (run) => {
+    await readEvidence(
+      workflows.latestRuns.map((run) => async () => {
         const jobs = attemptJobs(await readAttemptJobs(run), run);
         return /** @type {const} */ ([run.id, jobs]);
       }),
+      serial,
     ),
   );
   const checks = validationCheckStates(
@@ -336,5 +338,25 @@ export async function currentHeadValidation(
     jobsByRun,
     creator,
   );
-  return { checks, ...checkVerdict(checks, runs) };
+  return {
+    checks,
+    rollup,
+    runs,
+    latestRuns: workflows.latestRuns,
+    readAttemptJobs,
+    ...checkVerdict(checks, runs),
+  };
+}
+
+// Landing stops at the first refusal without starting later evidence reads.
+/** @template {readonly (() => Promise<any>)[]} Reads
+ * @param {Reads} reads @param {boolean} serial
+ * @returns {Promise<{ -readonly [K in keyof Reads]: Awaited<ReturnType<Reads[K]>> }>}
+ */
+export async function readEvidence(reads, serial) {
+  if (!serial)
+    return /** @type {any} */ (await Promise.all(reads.map((read) => read())));
+  const results = [];
+  for (const read of reads) results.push(await read());
+  return /** @type {any} */ (results);
 }

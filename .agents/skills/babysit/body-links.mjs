@@ -136,7 +136,11 @@ function rebuiltSummary(pull, details) {
   }
 }
 
-export async function checkBodyLinks(pull, connection) {
+export async function checkBodyLinks(
+  pull,
+  connection,
+  { allowAdoptionSummary = true } = {},
+) {
   if (!pull.body) return;
   // The port reports destination identity; Access supplies source identity for forks
   // and the immutable base needed to rebuild an adoption's pre-commit state.
@@ -157,6 +161,8 @@ export async function checkBodyLinks(pull, connection) {
   if (!links.length) return;
   let reason;
   try {
+    if (!allowAdoptionSummary)
+      throw new Error("Landing requires commit-SHA links");
     const summary = rebuiltSummary(pull, details);
     if (pull.body.startsWith(summary)) {
       links = headLinks(

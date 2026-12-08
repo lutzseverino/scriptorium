@@ -1,8 +1,19 @@
 #!/usr/bin/env node
 
 import { appendFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { interpretMarkdown } from "../../operations/lib/rendered-markdown.mjs";
 import { marked } from "../../vendor/marked/marked.esm.js";
+
+export const metadataEditAnnotation = "Repo Canon PR metadata body edit";
+
+// The trusted Actions trigger publishes this digest only for a successful
+// body edit validation. The landing command consumes the same evidence.
+export function metadataEditDigest({ number, head, title, body }) {
+  return createHash("sha256")
+    .update(JSON.stringify([number, head, title, body]))
+    .digest("hex");
+}
 
 const allowedTypes = [
   "feat",
@@ -393,7 +404,7 @@ function writeSummary(errors, adoptionRecord) {
   appendFileSync(summaryPath, `${lines.join("\n")}\n`, "utf8");
 }
 
-export function validatePullRequestMetadata(pullRequest) {
+export function evaluatePullRequestMetadata(pullRequest) {
   if (!pullRequest || typeof pullRequest.title !== "string") {
     throw new Error("Provide neutral pull request title and body metadata.");
   }
@@ -411,6 +422,11 @@ export function validatePullRequestMetadata(pullRequest) {
   }
 
   validateTitle(pullRequest.title, document.content, sections, errors);
+  return { errors, adoptionRecord };
+}
+
+export function validatePullRequestMetadata(pullRequest) {
+  const { errors, adoptionRecord } = evaluatePullRequestMetadata(pullRequest);
   writeSummary(errors, adoptionRecord);
 
   if (errors.length) {

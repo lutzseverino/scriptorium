@@ -67,20 +67,25 @@ export async function main(
       const comments = await connection.issueTracker.comments(number);
       const events = await connection.issueTracker.labelChanges(number);
       const { state } = issueContractResult(comments, resultAccount.login);
+      const observation =
+        state?.format === "repo-canon/issue-contract-state/v5"
+          ? state.observation.digest
+          : state?.format === "repo-canon/issue-contract-state/v2" ||
+              state?.baseFormat === "repo-canon/issue-contract-state/v2"
+            ? state.observation
+            : null;
       result = {
         state,
-        current:
-          state?.format === "repo-canon/issue-contract-state/v2" ||
-          state?.baseFormat === "repo-canon/issue-contract-state/v2"
-            ? state.observation ===
-              (await readIssueContractObservation(
-                connection,
-                issue,
-                comments,
-                events,
-                resultAccount.login,
-              ))
-            : null,
+        current: observation
+          ? observation ===
+            (await readIssueContractObservation(
+              connection,
+              issue,
+              comments,
+              events,
+              resultAccount.login,
+            ))
+          : null,
       };
     }
     console.log(
