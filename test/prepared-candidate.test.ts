@@ -106,25 +106,20 @@ function legacyDecision(id: string) {
 
 const preparedNotice = v5.examples.find(
   ({ name }) => name === "issue 920 exempt Seams grant",
-)!;
-const verdict = JSON.parse(
-  preparedNotice.line.slice("<!-- repo-canon:issue-contract-state ".length, -4),
-);
+)!.line;
+
+function v5Decision(id: string) {
+  // Keep the selected source consistent across the recorded decision and grant.
+  const notice = preparedNotice.replaceAll('"6730346641"', JSON.stringify(id));
+  return JSON.parse(
+    notice.slice("<!-- repo-canon:issue-contract-state ".length, -4),
+  );
+}
 
 for (const [format, decision] of [
   ["v1", legacyDecision],
   ["v3 base-v1", (id: string) => seamsState(legacyDecision(id))],
-  [
-    "v5",
-    (id: string) => {
-      const source = { ...verdict.contract.source, id };
-      return {
-        ...verdict,
-        contract: { ...verdict.contract, source },
-        seamsExemption: { ...verdict.seamsExemption, source },
-      };
-    },
-  ],
+  ["v5", v5Decision],
 ] as const) {
   test(`prepared publication holds when Canon's ${format} decision selects the earlier comment`, async () => {
     const { fixture, publish } = setup(decision(String(previous.id)));
