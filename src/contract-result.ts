@@ -137,8 +137,8 @@ export function preparedBriefFrame(comment: string): string {
     : comment;
 }
 
-// The hypothetical comment can be selected structurally but has no platform
-// identity, authenticated edits or readiness authority.
+// The hypothetical comment's edit identity is local to this structural check.
+// The posted notice must still authenticate the real comment after publication.
 export async function assessPreparedCandidate(
   connection: ConnectionWithLinkAdditions,
   configuration: PlatformConventions,
@@ -182,6 +182,9 @@ export async function assessPreparedCandidate(
     event: { kind: "commentCreated", actor },
     parent: issue.parent,
     blockedBy: issue.blockedBy,
+    sourceEdits: {
+      [candidateId]: { id: `created:${candidateId}`, editedAt: null },
+    },
     bodyRevision: {
       id: issue.nodeId ?? issue.id,
       lastEditedAt: issue.bodyEditTime,
@@ -198,21 +201,47 @@ export async function assessPreparedCandidate(
     triageResult: configuration.triageResult,
     seamsBoundary,
   });
-  const result = decision.feedback
-    ? issueContractResult(
-        [{ body: decision.feedback.body, user: { login: validatorLogin } }],
-        validatorLogin,
-      ).state
-    : null;
-  if (
-    !result ||
-    !["awaiting-review", "approved"].includes(result.status) ||
-    result.source?.type !== "comment" ||
-    result.source.id !== candidateId
-  )
+  if (!candidateSelected(decision.feedback?.body, validatorLogin, candidateId))
     hold(
       `Prepared Agent Brief did not pass Canon's candidate check: ${decision.message}`,
     );
+}
+
+function candidateSelected(
+  feedback: string | undefined,
+  validatorLogin: string,
+  candidateId: string,
+): boolean {
+  if (!feedback) return false;
+  const line = resultLine(feedback, "repo-canon:issue-contract-state");
+  if (!line) return false;
+  let state: unknown;
+  try {
+    state = JSON.parse(line);
+  } catch {
+    return false;
+  }
+  // This notice is produced in process from the hypothetical snapshot.
+  // Only selection and structure are meaningful without a live observation.
+  if (record(state) && state.format === grantResultFormat) {
+    const { contract } = state;
+    return (
+      record(contract) &&
+      contract.status === "valid" &&
+      record(contract.source) &&
+      contract.source.type === "comment" &&
+      contract.source.id === candidateId
+    );
+  }
+  const { state: legacy } = issueContractResult(
+    [{ body: feedback, user: { login: validatorLogin } }],
+    validatorLogin,
+  );
+  return (
+    ["awaiting-review", "approved"].includes(legacy?.status) &&
+    legacy.source?.type === "comment" &&
+    legacy.source.id === candidateId
+  );
 }
 
 async function preparedSeamsBoundary(
@@ -1122,24 +1151,26 @@ function latestResult(
   comments: Comment[],
   { marker, author }: FactoryConfiguration["contractResult"],
 ): { comment: Comment; line: string } | null {
-  const prefix = `<!-- ${marker} `;
-  const suffix = " -->";
   let latest: { comment: Comment; line: string } | null = null;
   for (const comment of comments) {
     if (comment.author?.login.toLowerCase() !== author.toLowerCase()) continue;
-    const lines = comment.body
-      .split(/\r\n?|\n/)
-      .filter((line) => line.startsWith(prefix));
-    if (lines.length && (latest === null || comment.id > latest.comment.id))
-      latest = {
-        comment,
-        line:
-          lines.length === 1 && lines[0].endsWith(suffix)
-            ? lines[0].slice(prefix.length, -suffix.length)
-            : "ambiguous result lines",
-      };
+    const line = resultLine(comment.body, marker);
+    if (line !== null && (latest === null || comment.id > latest.comment.id))
+      latest = { comment, line };
   }
   return latest;
+}
+
+function resultLine(body: string, marker: string): string | null {
+  const prefix = `<!-- ${marker} `;
+  const suffix = " -->";
+  const lines = body
+    .split(/\r\n?|\n/)
+    .filter((line) => line.startsWith(prefix));
+  if (!lines.length) return null;
+  return lines.length === 1 && lines[0].endsWith(suffix)
+    ? lines[0].slice(prefix.length, -suffix.length)
+    : "ambiguous result lines";
 }
 
 // Keep comment selection repository-owned. Only Canon validates the v3 and v4

@@ -26,6 +26,7 @@ import {
 } from "../src/runner.ts";
 import { hostGitEnvironment, localGitEnvironment } from "../src/git.ts";
 import { githubRunnerReads } from "../src/runner-github.ts";
+import { grantResultFormat } from "../src/contract-result-v5.ts";
 import { directTicket } from "./contract-fixture.ts";
 import { runnerWorld } from "./runner-world.ts";
 
@@ -971,6 +972,9 @@ function installedValidator(): Record<string, string> {
         join(root, "scripts", name),
         "utf8",
       );
+  const verdictSchema = "test/fixtures/issue-contract-v5.schema.json";
+  if (existsSync(join(root, verdictSchema)))
+    files[verdictSchema] = readFileSync(join(root, verdictSchema), "utf8");
   return files;
 }
 
@@ -1021,6 +1025,16 @@ function notice(world: ReturnType<typeof runnerWorld>, number: number) {
     : null;
 }
 
+function assertAwaitingReview(state: ReturnType<typeof notice>) {
+  assert.ok(state, "the validator posted a notice");
+  if (state.format === grantResultFormat) {
+    assert.equal(state.contract.status, "valid");
+    assert.equal(state.grant.status, "absent");
+  } else {
+    assert.equal(state.status, "awaiting-review");
+  }
+}
+
 test("the installed validator records an authorized reviewer's readiness delivered as its labeled event", async (t) => {
   const s = setup(t, {
     files: installedValidator(),
@@ -1032,7 +1046,7 @@ test("the installed validator records an authorized reviewer's readiness deliver
     labels: ["state:triage"],
   });
   await s.pass();
-  assert.equal(notice(s.world, issue.number)?.status, "awaiting-review");
+  assertAwaitingReview(notice(s.world, issue.number));
   s.runs.length = 0;
   s.world.label(issue.number, "state:ready", "maintainer");
   await s.pass();
@@ -1042,9 +1056,18 @@ test("the installed validator records an authorized reviewer's readiness deliver
     [{ login: "maintainer", bot: false }, "state:ready"],
   );
   const state = notice(s.world, issue.number);
-  assert.equal(state.status, "approved", JSON.stringify(state));
-  assert.equal(state.label, "state:ready");
-  assert.equal(state.reviewer, "maintainer");
+  assert.ok(state, "the validator posted a notice");
+  if (state.format === grantResultFormat) {
+    assert.equal(state.contract.status, "valid");
+    assert.equal(state.grant.status, "current", JSON.stringify(state));
+    assert.equal(state.grant.grantor, "maintainer");
+    assert.equal(state.grant.application.label, "state:ready");
+    assert.equal(state.grant.application.actor, "maintainer");
+  } else {
+    assert.equal(state.status, "approved", JSON.stringify(state));
+    assert.equal(state.label, "state:ready");
+    assert.equal(state.reviewer, "maintainer");
+  }
 });
 
 test("Scriptorium's own evaluation request reaches the installed validator without a workflow", async (t) => {
@@ -1064,7 +1087,7 @@ test("Scriptorium's own evaluation request reaches the installed validator witho
     events(s.runs).map((event) => [event.kind, event.actor.login]),
     [["edited", "factory[bot]"]],
   );
-  assert.equal(notice(s.world, issue.number)?.status, "awaiting-review");
+  assertAwaitingReview(notice(s.world, issue.number));
   assert.equal(
     s.world.requests.some((request) => request.path.endsWith("/dispatches")),
     false,
