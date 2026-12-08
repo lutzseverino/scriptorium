@@ -10,7 +10,13 @@ import {
 } from "@lutzseverino/postern";
 import { relationshipSections, repositoryPlatform } from "../src/platform.ts";
 import { closes, readinessExclusion } from "../src/readiness.ts";
-import { grantVerdictReadiness } from "../src/contract-result-v5.ts";
+import {
+  grantObservation,
+  grantVerdictReadiness,
+  isGrantVerdict,
+  matchingGrantApplication,
+  type GrantVerdict,
+} from "../src/contract-result-v5.ts";
 import v5 from "./fixtures/issue-contract-v5.json" with { type: "json" };
 import {
   briefComment,
@@ -477,19 +483,32 @@ function v5Platform(
       });
     if (request.endsWith("/permission") && options.linkActor)
       return reply({ permission: "write", role_name: "write" });
-    if (request.endsWith("/events"))
+    if (request.endsWith("/events")) {
+      if (latestReadyApplication)
+        return reply([
+          labeled(
+            Number(latestReadyApplication),
+            user(application?.actor ?? "maintainer"),
+            application?.at ?? "2026-11-26T19:30:00Z",
+            grantLabels.ready,
+          ),
+        ]);
       return reply(
-        latestReadyApplication
+        facts.observedEventId
           ? [
-              labeled(
-                Number(latestReadyApplication),
-                user(application?.actor ?? "maintainer"),
-                application?.at ?? "2026-11-26T19:30:00Z",
-                grantLabels.ready,
-              ),
+              {
+                ...labeled(
+                  Number(facts.observedEventId),
+                  user(application.actor),
+                  verdict.grant.endedBy.at,
+                  grantLabels.ready,
+                ),
+                event: "unlabeled",
+              },
             ]
           : [],
       );
+    }
     if (request.endsWith("/comments"))
       return reply([
         ...commentNodes,
@@ -532,6 +551,14 @@ function v5Platform(
 test("v5 verdicts follow the published grant, latest application and live source observations", async (t) => {
   for (const example of v5.examples)
     await t.test(example.name, async () => {
+      assert.ok(
+        isGrantVerdict(
+          JSON.parse(
+            example.line.slice(`<!-- ${contractResult.marker} `.length, -4),
+          ),
+        ),
+        "accepts the published verdict as valid wire data",
+      );
       const { connection, requests } = v5Platform(example);
       const [issue] = await repositoryPlatform(connection, {
         labels: grantLabels,
@@ -588,6 +615,66 @@ test("v5 requires the configured verdict author and the full schema", async () =
   assert.match(
     malformedIssue.contractHold!.reason,
     /latest v5 verdict is malformed/,
+  );
+
+  const invalid = v5.examples.find(
+    ({ name }) => name === "relationship-only invalid keeps grant",
+  )!;
+  const invalidVerdict: GrantVerdict = JSON.parse(
+    invalid.line.slice(`<!-- ${contractResult.marker} `.length, -4),
+  );
+  for (const field of ["revision", "source"] as const)
+    assert.equal(
+      isGrantVerdict({
+        ...invalidVerdict,
+        contract: { ...invalidVerdict.contract, [field]: null },
+      }),
+      false,
+      `a current grant requires a selected contract ${field}`,
+    );
+});
+
+test("v5 requires a valid contract for matching a current application and readiness", async () => {
+  const example = v5.examples.find(({ name }) => name === "person grant")!;
+  const { connection } = v5Platform(example);
+  const tracker = connection.issueTracker;
+  const [issue] = await tracker.issues();
+  const changes = await tracker.labelChanges(issue.number);
+  const comments = await tracker.comments(issue.number);
+  const live = await grantObservation(
+    connection,
+    issue,
+    comments,
+    changes,
+    contractResult.author,
+  );
+  const valid: GrantVerdict = JSON.parse(
+    example.line.slice(`<!-- ${contractResult.marker} `.length, -4),
+  );
+  const match = (verdict: GrantVerdict) =>
+    matchingGrantApplication(verdict, issue, changes, live, grantLabels.ready);
+  const readiness = (verdict: GrantVerdict) =>
+    grantVerdictReadiness(verdict, issue, changes, live, grantLabels);
+  assert.deepEqual(match(valid), valid.grant.application);
+  assert.deepEqual(readiness(valid), { at: valid.grant.application!.at });
+  for (const status of ["invalid", "absent"] as const) {
+    const verdict = { ...valid, contract: { ...valid.contract, status } };
+    assert.equal(match(verdict), null, status);
+    assert.deepEqual(readiness(verdict), {
+      reason: `is held: the validator reports its contract as ${status}`,
+      waiting: false,
+      ...(status === "invalid" && { retryable: true }),
+    });
+  }
+  assert.deepEqual(
+    grantVerdictReadiness(
+      { ...valid, contract: { ...valid.contract, status: "invalid" } },
+      { ...issue, labels: [...issue.labels, grantLabels.owner] },
+      changes,
+      live,
+      grantLabels,
+    ),
+    { reason: "is held by state:owner", waiting: false },
   );
 });
 
@@ -658,6 +745,39 @@ test("v5 keeps parent links as a separate gate and requires readiness for closur
     requests.filter((call) => call.endsWith("/permission")),
     ["GET /repos/acme/widgets/collaborators/linker/permission"],
   );
+});
+
+test("v5 current grants on invalid parents hold ready children and prevent parent closure", async () => {
+  const config = { labels: grantLabels, contractResult };
+  const policy = {
+    ready: grantLabels.ready,
+    authorizedRoles: ["write"],
+    neverAuthorize: [],
+  };
+  const read = async (name: string) => {
+    const example = v5.examples.find((example) => example.name === name)!;
+    const { connection } = v5Platform(example, {
+      parent: true,
+      linkActor: "linker",
+    });
+    const [parent] = await repositoryPlatform(connection, config).readIssues();
+    return parent;
+  };
+  const invalid = await read("relationship-only invalid keeps grant");
+  const restored = await read("restored valid contract keeps grant");
+  const child = {
+    ...restored,
+    number: 2,
+    subIssues: [],
+    nativeParent: restored.number,
+  };
+  assert.equal(closes(invalid, policy), false);
+  assert.match(
+    readinessExclusion(child, [invalid, child], policy)!.reason,
+    /whose readiness .*contract as invalid/,
+  );
+  assert.equal(closes(restored, policy), true);
+  assert.equal(readinessExclusion(child, [restored, child], policy), null);
 });
 
 test("observed stops are informational and the host applies only its configured roles", async () => {
@@ -859,6 +979,7 @@ test("a missing ready event without a current authenticated approval keeps the o
           "its readiness is refused: no event applying ready-for-agent was found; remove and re-apply ready-for-agent",
         waiting: false,
         key: holdKeys.readiness,
+        ...(issues[0].contractUnreadable && { retryable: true }),
       },
       name,
     );
@@ -1647,6 +1768,7 @@ test("open issues reach the core with their readiness, links and times, and with
       url: `https://github.com/acme/widgets/issues/${number}`,
       createdAt: "2026-10-01T00:00:00Z",
       labels: issueLabels,
+      ...(number === 9 && { contractUnreadable: true }),
       ready:
         actor === null || actor === undefined
           ? null

@@ -927,9 +927,12 @@ export function createHost(
             ),
           ]
         : [];
+      const worked = new Set(retained);
+      for (const run of runs)
+        if (run.repository === name) worked.add(run.issue);
       const open = (observedIssues = await platform.readIssues(
         ports.now(),
-        new Set(retained),
+        worked,
       ));
       const reviews = runKind(pass.configuration, "review");
       // The issue inventory excludes PRs. A clone missing from it can still
@@ -2391,7 +2394,7 @@ export function createHost(
               ),
             ],
           }),
-          !resume?.review || current.grantVerdict,
+          !resume?.review,
         ) ??
         repositoryGate(repository)?.reason;
       return { facts: { state: "paused", reason, waits: undefined } };

@@ -1923,7 +1923,7 @@ test("an interrupted run relaunches as the same attempt on its branch without a 
   );
 });
 
-test("an interrupted run continues whatever would now hold its pickup", () => {
+test("a legacy interrupted run keeps its own admission but waits for an unready parent", () => {
   const decisions = decide({
     issues: [
       issue(4, ["factory:running"]),
@@ -1941,8 +1941,9 @@ test("an interrupted run continues whatever would now hold its pickup", () => {
         relaunch,
       }),
     ),
-    [4, 5, 7].map((issue) => ({ issue, attempt: 1, relaunch: true })),
+    [4, 5].map((issue) => ({ issue, attempt: 1, relaunch: true })),
   );
+  assert.match(skipOf(decisions, 7)!, /sub-issue of #8, which is not ready/);
 });
 
 test("an interrupted run takes its issue's turn and waits for its gate and its repository", () => {

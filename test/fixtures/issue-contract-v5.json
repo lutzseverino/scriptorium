@@ -30,7 +30,359 @@
           }
         },
         "latestReadyApplication": "101",
-        "expectedReady": true
+        "expectedReady": true,
+        "nativeBlockers": ["BLOCKER_7"]
+      }
+    },
+    {
+      "name": "relationship-only invalid keeps grant",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"status\":\"invalid\",\"publishedAt\":\"2026-11-26T19:15:00Z\",\"rejectionReason\":\"Blocked by is empty and no native blocker is linked.\",\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"current\",\"grantor\":\"maintainer\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":null,\"reason\":null},\"selection\":null,\"observation\":{\"digest\":\"sha256:e408ce67a8bbdc419bf47bb1473601a1828c8c00fefb773d28773c5669d369fe\",\"bodyEdit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"},\"commentEdits\":[]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"dependenciesChanged\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":null},\"evaluatedAt\":\"2026-11-26T20:01:00Z\",\"observedEventId\":\"101\",\"sourceInvalidation\":null}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          },
+          "labels": ["state:ready"],
+          "comments": [],
+          "observedEventId": "101"
+        },
+        "source": {
+          "type": "issue-body",
+          "id": "ISSUE_42",
+          "edit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          }
+        },
+        "latestReadyApplication": "101",
+        "expectedReady": false,
+        "nativeBlockers": []
+      }
+    },
+    {
+      "name": "repeated invalid evaluation keeps grant",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"status\":\"invalid\",\"publishedAt\":\"2026-11-26T19:15:00Z\",\"rejectionReason\":\"Blocked by is empty and no native blocker is linked.\",\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"current\",\"grantor\":\"maintainer\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":null,\"reason\":null},\"selection\":null,\"observation\":{\"digest\":\"sha256:e408ce67a8bbdc419bf47bb1473601a1828c8c00fefb773d28773c5669d369fe\",\"bodyEdit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"},\"commentEdits\":[]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"dependenciesChanged\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":null},\"evaluatedAt\":\"2026-11-26T20:02:00Z\",\"observedEventId\":\"101\",\"sourceInvalidation\":null}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          },
+          "labels": ["state:ready"],
+          "comments": [],
+          "observedEventId": "101"
+        },
+        "source": {
+          "type": "issue-body",
+          "id": "ISSUE_42",
+          "edit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          }
+        },
+        "latestReadyApplication": "101",
+        "expectedReady": false,
+        "nativeBlockers": []
+      }
+    },
+    {
+      "name": "restored valid contract keeps grant",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"status\":\"valid\",\"publishedAt\":\"2026-11-26T19:15:00Z\",\"rejectionReason\":null,\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"current\",\"grantor\":\"maintainer\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":null,\"reason\":null},\"selection\":null,\"observation\":{\"digest\":\"sha256:e408ce67a8bbdc419bf47bb1473601a1828c8c00fefb773d28773c5669d369fe\",\"bodyEdit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"},\"commentEdits\":[]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"dependenciesChanged\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":null},\"evaluatedAt\":\"2026-11-26T20:03:00Z\",\"observedEventId\":\"101\",\"sourceInvalidation\":null}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          },
+          "labels": ["state:ready"],
+          "comments": [],
+          "observedEventId": "101"
+        },
+        "source": {
+          "type": "issue-body",
+          "id": "ISSUE_42",
+          "edit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          }
+        },
+        "latestReadyApplication": "101",
+        "expectedReady": true,
+        "nativeBlockers": ["BLOCKER_7"]
+      }
+    },
+    {
+      "name": "relationship-only invalid comment grant",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:18021d6ecff5188304e3952025ada25f57a6463085c34808d7c9ed3040b5879e\",\"source\":{\"type\":\"comment\",\"id\":\"13\",\"edit\":{\"id\":\"created:COMMENT_13\",\"editedAt\":null}},\"status\":\"invalid\",\"publishedAt\":\"2026-11-26T19:15:00Z\",\"rejectionReason\":\"Blocked by is empty and no native blocker is linked.\",\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"current\",\"grantor\":\"maintainer\",\"revision\":\"sha256:18021d6ecff5188304e3952025ada25f57a6463085c34808d7c9ed3040b5879e\",\"source\":{\"type\":\"comment\",\"id\":\"13\",\"edit\":{\"id\":\"created:COMMENT_13\",\"editedAt\":null}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":null,\"reason\":null},\"selection\":null,\"observation\":{\"digest\":\"sha256:90f8793ffdd65e5d3ac0caf87efab168f4f5aad62280fd31b9f7287bf6d970d1\",\"bodyEdit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"},\"commentEdits\":[{\"id\":\"13\",\"edit\":{\"id\":\"created:COMMENT_13\",\"editedAt\":null}}]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"dependenciesChanged\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":null},\"evaluatedAt\":\"2026-11-26T20:01:00Z\",\"observedEventId\":\"101\",\"sourceInvalidation\":null}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          },
+          "labels": ["state:ready"],
+          "comments": [
+            {
+              "id": "13",
+              "body": "Selected contract with an empty Blocked by section.",
+              "author": "maintainer",
+              "editedAt": "2026-11-26T19:00:00Z",
+              "edit": {
+                "id": "created:COMMENT_13",
+                "editedAt": null
+              }
+            }
+          ],
+          "observedEventId": "101"
+        },
+        "source": {
+          "type": "comment",
+          "id": "13",
+          "edit": {
+            "id": "created:COMMENT_13",
+            "editedAt": null
+          }
+        },
+        "latestReadyApplication": "101",
+        "expectedReady": false,
+        "nativeBlockers": []
+      }
+    },
+    {
+      "name": "edit during structural invalidity",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:9fa8a75af20e51f5354906475ac45991fd28e7d63a5c53a390a0eb08789e0f1f\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_2\",\"editedAt\":\"2026-11-26T20:04:00Z\"}},\"status\":\"invalid\",\"publishedAt\":null,\"rejectionReason\":\"Blocked by is empty and no native blocker is linked.\",\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"stale\",\"grantor\":\"maintainer\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":{\"kind\":\"source-changed\",\"id\":\"EDIT_BODY_2\",\"at\":\"2026-11-26T20:04:00Z\"},\"reason\":\"The selected source changed.\"},\"selection\":null,\"observation\":{\"digest\":\"sha256:84e9c1ec62c40d7b3c449afa7075f4acde3b2964b046856544c56538f1cb058a\",\"bodyEdit\":{\"id\":\"EDIT_BODY_2\",\"editedAt\":\"2026-11-26T20:04:00Z\"},\"commentEdits\":[]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"edited\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":null},\"evaluatedAt\":\"2026-11-26T20:04:00Z\",\"observedEventId\":\"101\",\"sourceInvalidation\":\"source-change:b90f0886439411c42d7995b01ebf009f3a8573a250467ad0cded5f5557398fff\"}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Edited intake.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_2",
+            "editedAt": "2026-11-26T20:04:00Z"
+          },
+          "labels": ["state:ready"],
+          "comments": [],
+          "observedEventId": "101"
+        },
+        "source": {
+          "type": "issue-body",
+          "id": "ISSUE_42",
+          "edit": {
+            "id": "EDIT_BODY_2",
+            "editedAt": "2026-11-26T20:04:00Z"
+          }
+        },
+        "latestReadyApplication": "101",
+        "expectedReady": false,
+        "nativeBlockers": []
+      }
+    },
+    {
+      "name": "valid restoration after invalid edit never revives grant",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:9629b9033944cb1a547a09d6efdc968fc8b7d893e88b6ea726e5e72e50002edd\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_3\",\"editedAt\":\"2026-11-26T20:05:00Z\"}},\"status\":\"valid\",\"publishedAt\":null,\"rejectionReason\":null,\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"stale\",\"grantor\":\"maintainer\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":{\"kind\":\"source-changed\",\"id\":\"EDIT_BODY_2\",\"at\":\"2026-11-26T20:04:00Z\"},\"reason\":\"The selected source changed.\"},\"selection\":null,\"observation\":{\"digest\":\"sha256:3dce88ff78f2da5f15636f742c89457f843ff5145e3faf3dc0f932c5bd0281d0\",\"bodyEdit\":{\"id\":\"EDIT_BODY_3\",\"editedAt\":\"2026-11-26T20:05:00Z\"},\"commentEdits\":[]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"dependenciesChanged\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":null},\"evaluatedAt\":\"2026-11-26T20:05:00Z\",\"observedEventId\":\"101\",\"sourceInvalidation\":\"source-change:b90f0886439411c42d7995b01ebf009f3a8573a250467ad0cded5f5557398fff\"}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_3",
+            "editedAt": "2026-11-26T20:05:00Z"
+          },
+          "labels": ["state:ready"],
+          "comments": [],
+          "observedEventId": "101"
+        },
+        "source": {
+          "type": "issue-body",
+          "id": "ISSUE_42",
+          "edit": {
+            "id": "EDIT_BODY_3",
+            "editedAt": "2026-11-26T20:05:00Z"
+          }
+        },
+        "latestReadyApplication": "101",
+        "expectedReady": false,
+        "nativeBlockers": ["BLOCKER_7"]
+      }
+    },
+    {
+      "name": "replacement during structural invalidity",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:897f1fe7e18eed807f7052e9e1a58540f4995b832bc7fd2ee53b21734a230371\",\"source\":{\"type\":\"comment\",\"id\":\"300\",\"edit\":{\"id\":\"created:COMMENT_300\",\"editedAt\":null}},\"status\":\"invalid\",\"publishedAt\":null,\"rejectionReason\":\"Blocked by is empty and no native blocker is linked.\",\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"stale\",\"grantor\":\"maintainer\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":{\"kind\":\"source-changed\",\"id\":\"created:COMMENT_300\",\"at\":\"2026-11-26T20:04:00Z\"},\"reason\":\"The selected source was replaced.\"},\"selection\":null,\"observation\":{\"digest\":\"sha256:46629bcbc111641d34030ba8abdb3bc81c9e56c8516666d7173a7f1bad838de2\",\"bodyEdit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"},\"commentEdits\":[{\"id\":\"300\",\"edit\":{\"id\":\"created:COMMENT_300\",\"editedAt\":null}}]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"commentCreated\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":\"300\"},\"evaluatedAt\":\"2026-11-26T20:04:00Z\",\"observedEventId\":\"101\",\"sourceInvalidation\":\"source-change:b5c4155762d6987b311eefb79a9a6e11511871351c4c73c618769f37d9b960a3\"}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          },
+          "labels": ["state:ready"],
+          "comments": [
+            {
+              "id": "300",
+              "body": "Replacement contract with no native blocker.",
+              "author": "maintainer",
+              "editedAt": "2026-11-26T20:04:00Z",
+              "edit": {
+                "id": "created:COMMENT_300",
+                "editedAt": null
+              }
+            }
+          ],
+          "observedEventId": "101"
+        },
+        "source": {
+          "type": "comment",
+          "id": "300",
+          "edit": {
+            "id": "created:COMMENT_300",
+            "editedAt": null
+          }
+        },
+        "latestReadyApplication": "101",
+        "expectedReady": false,
+        "nativeBlockers": []
+      }
+    },
+    {
+      "name": "valid restoration after invalid replacement never revives grant",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"status\":\"valid\",\"publishedAt\":\"2026-11-26T19:15:00Z\",\"rejectionReason\":null,\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"stale\",\"grantor\":\"maintainer\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":{\"kind\":\"source-changed\",\"id\":\"created:COMMENT_300\",\"at\":\"2026-11-26T20:04:00Z\"},\"reason\":\"The selected source was replaced.\"},\"selection\":null,\"observation\":{\"digest\":\"sha256:e408ce67a8bbdc419bf47bb1473601a1828c8c00fefb773d28773c5669d369fe\",\"bodyEdit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"},\"commentEdits\":[]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"dependenciesChanged\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":null},\"evaluatedAt\":\"2026-11-26T20:05:00Z\",\"observedEventId\":\"101\",\"sourceInvalidation\":\"source-change:b5c4155762d6987b311eefb79a9a6e11511871351c4c73c618769f37d9b960a3\"}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          },
+          "labels": ["state:ready"],
+          "comments": [],
+          "observedEventId": "101"
+        },
+        "source": {
+          "type": "issue-body",
+          "id": "ISSUE_42",
+          "edit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          }
+        },
+        "latestReadyApplication": "101",
+        "expectedReady": false,
+        "nativeBlockers": ["BLOCKER_7"]
+      }
+    },
+    {
+      "name": "deletion during structural invalidity",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"intake request\",\"revision\":null,\"source\":null,\"status\":\"absent\",\"publishedAt\":null,\"rejectionReason\":\"The previously invalid selected source was deleted.\",\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"stale\",\"grantor\":\"maintainer\",\"revision\":\"sha256:18021d6ecff5188304e3952025ada25f57a6463085c34808d7c9ed3040b5879e\",\"source\":{\"type\":\"comment\",\"id\":\"13\",\"edit\":{\"id\":\"created:COMMENT_13\",\"editedAt\":null}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":{\"kind\":\"source-changed\",\"id\":\"deleted-comment:COMMENT_13\",\"at\":\"2026-11-26T20:04:00Z\"},\"reason\":\"The selected Agent Brief comment was deleted; the intake body fallback starts ungranted.\"},\"selection\":null,\"observation\":{\"digest\":\"sha256:e408ce67a8bbdc419bf47bb1473601a1828c8c00fefb773d28773c5669d369fe\",\"bodyEdit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"},\"commentEdits\":[]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"commentDeleted\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":\"13\"},\"evaluatedAt\":\"2026-11-26T20:04:00Z\",\"observedEventId\":\"101\",\"sourceInvalidation\":\"deleted-comment:COMMENT_13\"}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          },
+          "labels": ["state:ready"],
+          "comments": [],
+          "observedEventId": "101"
+        },
+        "source": null,
+        "latestReadyApplication": "101",
+        "expectedReady": false,
+        "nativeBlockers": []
+      }
+    },
+    {
+      "name": "valid restoration after invalid deletion never revives grant",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"status\":\"valid\",\"publishedAt\":\"2026-11-26T19:15:00Z\",\"rejectionReason\":null,\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"stale\",\"grantor\":\"maintainer\",\"revision\":\"sha256:18021d6ecff5188304e3952025ada25f57a6463085c34808d7c9ed3040b5879e\",\"source\":{\"type\":\"comment\",\"id\":\"13\",\"edit\":{\"id\":\"created:COMMENT_13\",\"editedAt\":null}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":{\"kind\":\"source-changed\",\"id\":\"deleted-comment:COMMENT_13\",\"at\":\"2026-11-26T20:04:00Z\"},\"reason\":\"The selected Agent Brief comment was deleted; the intake body fallback starts ungranted.\"},\"selection\":null,\"observation\":{\"digest\":\"sha256:e408ce67a8bbdc419bf47bb1473601a1828c8c00fefb773d28773c5669d369fe\",\"bodyEdit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"},\"commentEdits\":[]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"dependenciesChanged\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":null},\"evaluatedAt\":\"2026-11-26T20:05:00Z\",\"observedEventId\":\"101\",\"sourceInvalidation\":\"deleted-comment:COMMENT_13\"}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          },
+          "labels": ["state:ready"],
+          "comments": [],
+          "observedEventId": "101"
+        },
+        "source": {
+          "type": "issue-body",
+          "id": "ISSUE_42",
+          "edit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          }
+        },
+        "latestReadyApplication": "101",
+        "expectedReady": false,
+        "nativeBlockers": ["BLOCKER_7"]
+      }
+    },
+    {
+      "name": "withdrawal during structural invalidity",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"status\":\"invalid\",\"publishedAt\":\"2026-11-26T19:15:00Z\",\"rejectionReason\":\"Blocked by is empty and no native blocker is linked.\",\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"withdrawn\",\"grantor\":\"maintainer\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":{\"kind\":\"ready-removed\",\"id\":\"102\",\"at\":\"2026-11-26T20:04:00Z\"},\"reason\":\"Readiness was removed.\"},\"selection\":null,\"observation\":{\"digest\":\"sha256:cd7554bbf56a006f59505a1a25bd51b98d453a227a4eca10e9601a5f3023fc01\",\"bodyEdit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"},\"commentEdits\":[]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"unlabeled\",\"actor\":\"maintainer\",\"label\":\"state:ready\",\"commentId\":null},\"evaluatedAt\":\"2026-11-26T20:04:00Z\",\"observedEventId\":\"102\",\"sourceInvalidation\":null}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          },
+          "labels": [],
+          "comments": [],
+          "observedEventId": "102"
+        },
+        "source": {
+          "type": "issue-body",
+          "id": "ISSUE_42",
+          "edit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          }
+        },
+        "latestReadyApplication": null,
+        "expectedReady": false,
+        "nativeBlockers": []
+      }
+    },
+    {
+      "name": "valid restoration after invalid withdrawal never revives grant",
+      "line": "<!-- repo-canon:issue-contract-state {\"format\":\"repo-canon/issue-contract-state/v5\",\"contract\":{\"kind\":\"implementation ticket\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"status\":\"valid\",\"publishedAt\":\"2026-11-26T19:15:00Z\",\"rejectionReason\":null,\"rejectedCreationLabel\":null},\"grant\":{\"status\":\"withdrawn\",\"grantor\":\"maintainer\",\"revision\":\"sha256:07f6ca8432a2ce50d04dbd119527757e996d5e6fb92a5a7477cdbfd7b375e838\",\"source\":{\"type\":\"issue-body\",\"id\":\"ISSUE_42\",\"edit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"}},\"application\":{\"id\":\"101\",\"label\":\"state:ready\",\"actor\":\"maintainer\",\"at\":\"2026-11-26T19:30:00Z\"},\"attestation\":null,\"endedBy\":{\"kind\":\"ready-removed\",\"id\":\"102\",\"at\":\"2026-11-26T20:04:00Z\"},\"reason\":\"Readiness was removed.\"},\"selection\":null,\"observation\":{\"digest\":\"sha256:cd7554bbf56a006f59505a1a25bd51b98d453a227a4eca10e9601a5f3023fc01\",\"bodyEdit\":{\"id\":\"EDIT_BODY_1\",\"editedAt\":\"2026-11-26T19:00:00Z\"},\"commentEdits\":[]},\"observedStops\":[],\"factoryTriage\":null,\"factoryReview\":null,\"seamsExemption\":null,\"evaluation\":{\"event\":{\"kind\":\"dependenciesChanged\",\"actor\":\"maintainer\",\"label\":null,\"commentId\":null},\"evaluatedAt\":\"2026-11-26T20:05:00Z\",\"observedEventId\":\"102\",\"sourceInvalidation\":null}} -->",
+      "live": {
+        "facts": {
+          "issue": "ISSUE_42",
+          "body": "Intake body protocol example.",
+          "bodyEdit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          },
+          "labels": [],
+          "comments": [],
+          "observedEventId": "102"
+        },
+        "source": {
+          "type": "issue-body",
+          "id": "ISSUE_42",
+          "edit": {
+            "id": "EDIT_BODY_1",
+            "editedAt": "2026-11-26T19:00:00Z"
+          }
+        },
+        "latestReadyApplication": null,
+        "expectedReady": false,
+        "nativeBlockers": ["BLOCKER_7"]
       }
     },
     {

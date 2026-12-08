@@ -15255,15 +15255,19 @@ test("host implement limits span providers, persist counts and release ended slo
 
 const bodyBrief = `${contractBrief}\n\n**Seams:** No trigger`;
 
-function keptGrantFixture() {
-  const example = v5.examples.find(
-    ({ name }) => name === "kept grant beside state:triage",
-  )!;
+const v5Example = (name: string) =>
+  v5.examples.find((example) => example.name === name)!;
+
+const v5Verdict = (example: ReturnType<typeof v5Example>) =>
+  JSON.parse(example.line.slice(`<!-- ${contractResult.marker} `.length, -4));
+
+function keptGrantFixture(
+  example = v5Example("kept grant beside state:triage"),
+  repository = "acme/widgets",
+) {
   const { facts, latestReadyApplication } = example.live;
-  const verdict = JSON.parse(
-    example.line.slice("<!-- repo-canon:issue-contract-state ".length, -4),
-  );
-  const protocol = contractFixture();
+  const verdict = v5Verdict(example);
+  const protocol = contractFixture(4, repository);
   protocol.controls.mode = "prepared";
   protocol.controls.missingResult = true;
   Object.assign(protocol.issue, {
@@ -15273,24 +15277,21 @@ function keptGrantFixture() {
     labels: [...facts.labels],
   });
   protocol.edits[facts.issue] = facts.bodyEdit;
-  protocol.changes.splice(
-    0,
-    1,
-    {
-      id: Number(latestReadyApplication),
-      action: "added",
-      label: "state:ready",
-      actor: { login: verdict.grant.application.actor, bot: false },
-      time: verdict.grant.application.at,
-    },
-    {
+  protocol.changes.splice(0, 1, {
+    id: Number(latestReadyApplication),
+    action: "added",
+    label: "state:ready",
+    actor: { login: verdict.grant.application.actor, bot: false },
+    time: verdict.grant.application.at,
+  });
+  if (facts.labels.some((label) => label === "state:triage"))
+    protocol.changes.push({
       id: Number(latestReadyApplication) + 1,
       action: "added",
       label: "state:triage",
       actor: { login: "owner", bot: false },
       time: "2026-11-26T19:45:00Z",
-    },
-  );
+    });
   const result = {
     id: 99999,
     nodeId: "FEEDBACK",
@@ -15301,24 +15302,373 @@ function keptGrantFixture() {
     url: "https://github.com/acme/widgets/issues/4#issuecomment-99999",
   };
   protocol.comments.push(result);
-  const reevaluate = () => {
-    verdict.observation.digest = contractObservation(
+  const reevaluate = (evaluation = verdict) => {
+    evaluation.observation.digest = contractObservation(
       protocol.issue,
       protocol.comments,
       protocol.changes,
       protocol.edits,
     );
-    verdict.observation.commentEdits = protocol.comments
+    evaluation.observation.commentEdits = protocol.comments
       .filter((comment) => comment !== result)
       .sort((a, b) => Number(a.id) - Number(b.id))
       .map((comment) => ({
         id: String(comment.id),
         edit: protocol.edits[comment.nodeId!],
       }));
-    result.body = `<!-- repo-canon:issue-contract-feedback -->\n<!-- ${contractResult.marker} ${JSON.stringify(verdict)} -->`;
+    result.body = `<!-- repo-canon:issue-contract-feedback -->\n<!-- ${contractResult.marker} ${JSON.stringify(evaluation)} -->`;
   };
-  return { protocol, verdict, reevaluate, facts, latestReadyApplication };
+  const invalidate = () =>
+    reevaluate(v5Verdict(v5Example("relationship-only invalid keeps grant")));
+  return {
+    protocol,
+    verdict,
+    reevaluate,
+    invalidate,
+    malform() {
+      result.body = `<!-- repo-canon:issue-contract-feedback -->\n<!-- ${contractResult.marker} {"format": -->`;
+    },
+    facts,
+    latestReadyApplication,
+  };
 }
+
+test("v5 invalid reevaluations hold implementation until the same grant has a valid contract", async (t) => {
+  const { protocol, reevaluate, facts, latestReadyApplication } =
+    keptGrantFixture(v5Example("relationship-only invalid keeps grant"));
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: facts.labels }] },
+    remotes: {
+      "acme/widgets": remote(t, {
+        ...kindsFiles,
+        ".scriptorium/config.json": JSON.stringify(contractConfiguration),
+      }),
+    },
+    wrapConnection: protocol.wrap,
+  });
+  for (const name of [
+    "relationship-only invalid keeps grant",
+    "repeated invalid evaluation keeps grant",
+  ]) {
+    reevaluate(v5Verdict(v5Example(name)));
+    await run.tick();
+    assert.equal(run.launched.length, 0, name);
+    assert.match(
+      run.status().repositories[0].held[0].reason,
+      /contract as invalid/,
+    );
+  }
+  reevaluate(v5Verdict(v5Example("restored valid contract keeps grant")));
+  await run.tick();
+  assert.equal(run.launched.length, 1, run.reports.join("\n"));
+  assert.match(
+    invocation(run.launched[0].options.prompt) ?? "",
+    /^[$/]implement #4$/,
+  );
+  assert.deepEqual(
+    protocol.changes
+      .filter(({ label }) => label === "state:ready")
+      .map(({ id }) => id),
+    [Number(latestReadyApplication)],
+  );
+});
+
+test("v5 invalidity holds review, answered review, hand-back and retry until the same grant has a valid contract", async (t) => {
+  const {
+    protocol,
+    invalidate,
+    malform,
+    reevaluate,
+    facts,
+    latestReadyApplication,
+  } = keptGrantFixture(v5Example("restored valid contract keeps grant"));
+  const bare = remote(t, {
+    ...kindsFiles,
+    ".scriptorium/config.json": JSON.stringify({
+      ...contractConfiguration,
+      runKinds: {
+        ...contractConfiguration.runKinds,
+        review: kindsConventions.runKinds.review,
+      },
+    }),
+  });
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, labels: facts.labels }] },
+    remotes: { "acme/widgets": bare },
+    wrapConnection: protocol.wrap,
+  });
+  reevaluate();
+  await run.tick();
+  const pr = publishedPR(bare);
+  run.github.find("acme/widgets", 4).pullRequests.push(pr);
+  run.github.drafts.add(pr.number);
+  for (const [phase, command, attempt] of [
+    ["review", "/review #40", 1],
+    ["answered review", "/review #40", 1],
+    ["hand-back", "/implement #4", 1],
+    ["retry", "$implement #4", 2],
+  ] as const) {
+    await t.test(phase, async () => {
+      if (phase === "hand-back") {
+        run.github.drafts.add(pr.number);
+        run.github.reviews.set(pr.number, [
+          implementationReview(pr.headCommit, 1, "factory[bot]"),
+        ]);
+      }
+      if (phase === "retry") pr.state = "closed";
+      const count = run.launched.length;
+      const previous = run.launched[count - 1];
+      if (phase === "answered review") {
+        run.github.drafts.delete(pr.number);
+        previous.finish(undefined, undefined, {
+          outcome: "stop",
+          state: "state:owner",
+          body: "Which design should the record keep?",
+        });
+      } else previous.finish();
+      await run.drain();
+      if (phase === "answered review") {
+        await run.tick();
+        assert.ok(protocol.issue.labels.includes("state:owner"));
+        protocol.issue.labels = facts.labels.slice();
+      }
+      invalidate();
+      await run.tick();
+      assert.equal(run.launched.length, count);
+      assert.ok(!protocol.issue.labels.includes("factory:failed"));
+      if (phase === "retry") {
+        malform();
+        await run.tick();
+        assert.equal(run.launched.length, count);
+        assert.ok(!protocol.issue.labels.includes("factory:failed"));
+      }
+
+      reevaluate();
+      const [launch] = launchesOf(await run.tick());
+      assert.equal(run.launched.length, count + 1, run.reports.join("\n"));
+      assert.equal(
+        run.launched[count].options.prompt!.split("\n", 1)[0],
+        command,
+      );
+      assert.equal(launch?.continuation.attempt, attempt);
+      assert.equal(launch?.continuation.target?.number, pr.number);
+    });
+  }
+  assert.deepEqual(
+    protocol.changes
+      .filter(({ label }) => label === "state:ready")
+      .map(({ id }) => id),
+    [Number(latestReadyApplication)],
+  );
+});
+
+for (const path of [
+  "interrupted implementation",
+  "merge relaunch",
+  "paused implementation",
+])
+  test(`v5 invalidity holds ${path} until the same grant has a valid contract`, async (t) => {
+    const merge = path === "merge relaunch";
+    const paused = path === "paused implementation";
+    const {
+      protocol,
+      invalidate,
+      malform,
+      reevaluate,
+      latestReadyApplication,
+    } = keptGrantFixture(v5Example("restored valid contract keeps grant"));
+    const bare = remote(t, kindsFiles);
+    const pr = merge ? publishedPR(bare) : undefined;
+    if (pr) {
+      advanceDefault(bare);
+      protocol.issue.labels.push("factory:running");
+    }
+    let commentsReadable = true;
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, branchPullRequests: pr ? [pr] : [] }],
+      },
+      remotes: { "acme/widgets": bare },
+      wrapConnection(connection) {
+        const wrapped = protocol.wrap(connection);
+        const { issueTracker } = wrapped;
+        return {
+          ...wrapped,
+          issueTracker: {
+            ...issueTracker,
+            async comments(number) {
+              if (!commentsReadable)
+                throw new PlatformError("unavailable", "Comments unavailable");
+              return issueTracker.comments(number);
+            },
+          },
+        };
+      },
+    });
+    if (pr) {
+      invalidate();
+      await run.tick();
+      assert.equal(run.launched.length, 0);
+    }
+    reevaluate();
+    const [first] = launchesOf(await run.tick());
+    assert.equal(run.launched.length, 1, run.reports.join("\n"));
+    assert.equal(first?.continuation.mergeRelaunch?.number, pr?.number);
+    if (paused) {
+      endOnLimit(run.launched[0]);
+      run.launched[0].finish(new Error("claude-code exited with code 1"));
+      await run.drain();
+      await run.tick();
+      assert.ok(protocol.issue.labels.includes("factory:paused"));
+      run.usage["claude-code"] = 0;
+    }
+    run.interrupt();
+    const restarted = run.restart();
+    for (let pass = 0; pass < 2; pass++) {
+      reevaluate(
+        v5Verdict(
+          v5Example(
+            pass === 0
+              ? "relationship-only invalid keeps grant"
+              : "repeated invalid evaluation keeps grant",
+          ),
+        ),
+      );
+      await restarted.tick();
+      assert.equal(run.launched.length, 1);
+      assert.ok(!protocol.issue.labels.includes("factory:failed"));
+    }
+    commentsReadable = false;
+    await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    assert.match(held(run, 4)!, /validator's result.*could not be read/);
+    commentsReadable = true;
+    malform();
+    await restarted.tick();
+    assert.equal(
+      run.launched.length,
+      1,
+      "an unreadable verdict cannot authorize a relaunch",
+    );
+    if (path === "interrupted implementation") {
+      const labels = protocol.issue.labels;
+      protocol.issue.labels = [];
+      rmSync(run.runClone("acme/widgets", 4), { recursive: true, force: true });
+      reevaluate();
+      await restarted.tick();
+      assert.equal(
+        run.launched.length,
+        1,
+        "the recovered run record still needs a current grant",
+      );
+      assert.match(held(run, 4)!, /no longer carries state:ready/);
+      protocol.issue.labels = labels;
+    }
+    reevaluate();
+    const [resumed] = launchesOf(await restarted.tick());
+    assert.equal(run.launched.length, 2, run.reports.join("\n"));
+    assert.equal(resumed?.continuation.relaunch, true);
+    assert.equal(resumed?.continuation.attempt, first?.continuation.attempt);
+    assert.equal(
+      resumed?.continuation.mergeRelaunch?.headCommit,
+      pr?.headCommit,
+    );
+    assert.deepEqual(
+      protocol.changes
+        .filter(({ label }) => label === "state:ready")
+        .map(({ id }) => id),
+      [Number(latestReadyApplication)],
+    );
+  });
+
+test("an interrupted pre-v5 child waits when its v5 parent's grant is withdrawn", async (t) => {
+  const parent = "acme/gadgets";
+  const child = "acme/widgets";
+  const { protocol, invalidate, reevaluate } = keptGrantFixture(
+    v5Example("restored valid contract keeps grant"),
+    parent,
+  );
+  protocol.issue.subIssues = [{ repository: child, number: 2, state: "open" }];
+  const run = host(t, {
+    repositories: {
+      [child]: [{ number: 2, parent: { repository: parent, number: 4 } }],
+      [parent]: [{ number: 4 }],
+    },
+    remotes: {
+      [parent]: remote(t, {
+        ...kindsFiles,
+        ".scriptorium/config.json": JSON.stringify({
+          ...kindsConventions,
+          runKinds: { implement: kindsConventions.runKinds.implement },
+        }),
+      }),
+      [child]: remote(t, factoryFiles),
+    },
+    wrapConnection: (connection) =>
+      connection.repository.path === parent
+        ? protocol.wrap(connection)
+        : connection,
+  });
+  reevaluate();
+  await run.tick();
+  assert.deepEqual(
+    run.launched.map(({ options }) => options.name),
+    [`${child}#2`],
+  );
+  run.interrupt();
+  const restarted = run.restart();
+  invalidate();
+  await restarted.tick();
+  assert.equal(run.launched.length, 1);
+  assert.match(held(run, 2)!, /sub-issue.*contract as invalid/);
+
+  protocol.issue.labels = [];
+  const withdrawn = v5Example(
+    "valid restoration after invalid withdrawal never revives grant",
+  );
+  protocol.changes.push({
+    id: Number(withdrawn.live.facts.observedEventId),
+    action: "removed",
+    label: "state:ready",
+    actor: { login: "maintainer", bot: false },
+    time: "2026-11-26T20:04:00Z",
+  });
+  reevaluate(v5Verdict(withdrawn));
+  await restarted.tick();
+  assert.equal(run.launched.length, 1);
+  assert.match(held(run, 2)!, /sub-issue.*which is not ready/);
+});
+
+test("v5 withdrawal holds an orphan merge relaunch after the contract becomes valid again", async (t) => {
+  const { protocol, reevaluate } = keptGrantFixture(
+    v5Example("restored valid contract keeps grant"),
+  );
+  protocol.issue.labels = ["factory:running"];
+  protocol.changes.push({
+    id: 102,
+    action: "removed",
+    label: "state:ready",
+    actor: { login: "maintainer", bot: false },
+    time: "2026-11-26T20:04:00Z",
+  });
+  const bare = remote(t, kindsFiles);
+  const pr = publishedPR(bare);
+  advanceDefault(bare);
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4, branchPullRequests: [pr] }] },
+    remotes: { "acme/widgets": bare },
+    wrapConnection: protocol.wrap,
+  });
+  for (const name of [
+    "withdrawal during structural invalidity",
+    "valid restoration after invalid withdrawal never revives grant",
+  ]) {
+    reevaluate(v5Verdict(v5Example(name)));
+    await run.tick();
+    assert.equal(run.launched.length, 0, name);
+    assert.equal(pr.state, "open");
+  }
+});
 
 test("an authorized triage application starts beside a kept v5 grant and accepts it without a new ready event", async (t) => {
   const { protocol, verdict, reevaluate, facts, latestReadyApplication } =
@@ -15386,7 +15736,8 @@ test("an authorized triage application starts beside a kept v5 grant and accepts
 
 for (const revised of [false, true]) {
   test(`an answered v5 stop shows the current blocker and keeps its continuation across reruns, revised: ${revised}`, async (t) => {
-    const { protocol, reevaluate, latestReadyApplication } = keptGrantFixture();
+    const { protocol, invalidate, reevaluate, latestReadyApplication } =
+      keptGrantFixture();
     const bare = remote(t, {
       ...kindsFiles,
       ".scriptorium/config.json": JSON.stringify({
@@ -15462,6 +15813,10 @@ for (const revised of [false, true]) {
     assert.equal(actions(comments()).length, 1);
 
     protocol.issue.blockedBy = [];
+    invalidate();
+    await restarted.tick();
+    assert.equal(run.launched.length, 1);
+    assert.match(runComment(comments()), /contract as invalid/);
     if (revised) {
       protocol.issue.body += "\nChanged contract.";
       protocol.issue.bodyEditTime = "2026-11-27T00:00:00Z";

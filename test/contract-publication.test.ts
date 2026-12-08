@@ -1755,7 +1755,7 @@ function editBody(s: ReturnType<typeof direct>) {
   s.fixture.evaluate({ kind: "edited", actor: { login: "owner" } });
 }
 
-test("accepting the unchanged v5 revision removes triage and keeps the existing ready application", async () => {
+test("acceptance waits for a valid v5 revision and keeps its ready application", async () => {
   const example = v5.examples.find(
     ({ name }) => name === "kept grant beside state:triage",
   )!;
@@ -1779,7 +1779,7 @@ test("accepting the unchanged v5 revision removes triage and keeps the existing 
     actor: { login: verdict.grant.application.actor, bot: false },
     time: verdict.grant.application.at,
   });
-  s.fixture.comments.push({
+  const feedback = {
     id: 99999,
     nodeId: "FEEDBACK",
     author: { login: contractConfiguration.contractResult.author, bot: true },
@@ -1787,8 +1787,24 @@ test("accepting the unchanged v5 revision removes triage and keeps the existing 
     createdAt: verdict.evaluation.evaluatedAt,
     updatedAt: verdict.evaluation.evaluatedAt,
     url: "https://github.com/acme/widgets/issues/4#issuecomment-99999",
-  });
+  };
+  s.fixture.comments.push(feedback);
   const result = s.accept(verdict.contract.revision, []);
+  const invalidVerdict = {
+    ...verdict,
+    contract: { ...verdict.contract, status: "invalid" },
+  };
+  feedback.body = `<!-- repo-canon:issue-contract-feedback -->\n<!-- ${contractConfiguration.contractResult.marker} ${JSON.stringify(invalidVerdict)} -->`;
+  await assert.rejects(
+    s.platform().postResult(4, result, s.resume()),
+    (error) =>
+      error instanceof ContractPublicationHold &&
+      /restore contract validity.*fresh .*verdict/i.test(error.message) &&
+      /keep state:ready/i.test(error.message),
+  );
+  assert.deepEqual(s.fixture.issue.labels, facts.labels);
+  assert.deepEqual(attestations(s), []);
+  feedback.body = `<!-- repo-canon:issue-contract-feedback -->\n${example.line}`;
   const link = await s.platform().postResult(4, result, s.resume());
   assert.ok(link);
   assert.deepEqual(s.fixture.issue.labels, ["state:ready"]);
