@@ -5,6 +5,6 @@
   "requires": {
     "repo-standards": ">=12.0.0"
   },
-  "adopter-action": "Record execution-lane policy before resuming execution handoffs, verify source-reader visibility for cross-repository readiness, audit superseded ADR links, and update gate-wait queries where applicable.",
+  "adopter-action": "Verify v5 readiness readers before merging adoption or an update, upgrade Factory hosts to Scriptorium v5.0.0 or a compatible later release and revise hand-launch guidance, and link standalone Babysit and Triage from the complete release checkout.",
   "update-command": "npm exec --yes --package @lutzseverino/repo-standards@12.0.0 -- repo-standards-update"
 }

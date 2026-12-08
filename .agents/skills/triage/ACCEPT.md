@@ -28,7 +28,11 @@
    node <this skill's directory>/ready.mjs <issue> <sha256:reviewed-revision> <model-label>
    ```
 
-   The command applies `state:ready`. Omit the model label when the installed rules ask for none. Additional companion labels, such as `factory:skip`, follow the revision; `--repo owner/name` selects another repository. Run it in the foreground with Node.js 24 or 26, bounded by your command timeout; it uses the current `gh` credential and needs no install. Exit zero confirms the validator approved that revision by your account; a nonzero exit explains the refusal or rejection. Review a changed revision again before retrying. To supply missing companions on an already approved revision, run the same command.
+   Omit the model label when the installed rules ask for none. Additional companion labels, such as `factory:skip`, follow the revision. Use `--repo owner/name` to select another repository. Run it in the foreground with Node.js 24 or 26 and bound it by your command timeout. It uses the current `gh` credential and needs no install.
+
+   For a new grant, the command waits for the reviewed revision's notice, applies `state:ready` and waits for the validator's verdict. Once a v5 verdict confirms the grant, it clears the original `state:triage` application and reports any live stop added during the wait. Exit zero reports the grantor and revision. If the grant is stale, remove the existing `state:ready` label and review the current notice before retrying.
+
+   Repeating the command reports the existing current grant. To attach missing companions, pass their labels in the same command. Answer a live stop by removing its label. For a parent, the latest-link-time fallback renews readiness after the latest ticket link appears.
 
 5. **Record blockers.** Add a native blocker for each issue whose work must land first.
 6. **Tell the owner** what you accepted, with links to each brief, the labels you applied, the blockers you added, and every answer you inferred, so they can veto it.

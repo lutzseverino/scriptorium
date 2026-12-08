@@ -1,0 +1,66 @@
+name: Issue contracts
+
+on:
+  repository_dispatch:
+    types: [repo-canon-issue-contract]
+  issues:
+    types: [opened, edited, reopened, closed, labeled, unlabeled]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions: {}
+
+concurrency:
+  group: issue-contract-${{ github.event.issue.number || github.event.client_payload.issue }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate issue contract
+    if: github.event.issue.pull_request == null
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    env:
+      HAS_SOURCE_READ_APP_CONFIGURATION: ${{ secrets.REPO_CANON_SOURCE_READ_APP_PRIVATE_KEY != '' && secrets.REPO_CANON_SOURCE_READ_APP_REPOSITORIES != '' }}
+    steps:
+      - name: Check out trusted workflow code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Use Node.js 24
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check and mask the source repository scope
+        id: source-read-scope
+        if: vars.REPO_CANON_SOURCE_READ_APP_CLIENT_ID != '' && env.HAS_SOURCE_READ_APP_CONFIGURATION == 'true'
+        shell: bash
+        env:
+          SOURCE_READ_REPOSITORIES: ${{ secrets.REPO_CANON_SOURCE_READ_APP_REPOSITORIES }}
+        run: |
+          if [[ ! "$SOURCE_READ_REPOSITORIES" =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]]; then
+            echo '::error::Configure the source-read App scope as comma-separated repository names.'
+            exit 1
+          fi
+          IFS=, read -ra repositories <<< "$SOURCE_READ_REPOSITORIES"
+          for repository in "${repositories[@]}"; do
+            printf '::add-mask::%s\n' "$repository"
+          done
+      - name: Create a source-read GitHub App token
+        id: source-read-app-token
+        if: steps.source-read-scope.outcome == 'success'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.REPO_CANON_SOURCE_READ_APP_CLIENT_ID }}
+          private-key: ${{ secrets.REPO_CANON_SOURCE_READ_APP_PRIVATE_KEY }}
+          repositories: ${{ secrets.REPO_CANON_SOURCE_READ_APP_REPOSITORIES }}
+          permission-issues: read
+      - name: Validate authoritative issue state
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO_CANON_SOURCE_READ_TOKEN: ${{ steps.source-read-app-token.outputs.token || secrets.REPO_CANON_SOURCE_READ_TOKEN }}
+        run: node .github/scripts/validate.mjs issue-contract

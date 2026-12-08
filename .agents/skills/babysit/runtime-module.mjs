@@ -21,7 +21,6 @@ function canonicalModulesMatch() {
 const adopted = canonicalModulesMatch();
 
 export function runtimeModule(path) {
-  return adopted
-    ? pathToFileURL(join(canonicalRoot, path)).href
-    : new URL(`./runtime/${path.replace(/(?<=\.)js$/, "mjs")}`, import.meta.url).href;
+  if (adopted) return pathToFileURL(join(canonicalRoot, path)).href;
+  throw new Error("Install the complete, matching Repo Canon runtime.");
 }

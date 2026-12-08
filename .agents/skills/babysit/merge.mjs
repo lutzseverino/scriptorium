@@ -26,10 +26,13 @@ import { ownerGates } from "./owner-gates.mjs";
 import { declaredDeletions } from "./declared-deletions.mjs";
 import { currentHeadValidation } from "./required-checks.mjs";
 
-function needsOwner(message) {
-  console.error(message);
-  process.exitCode = 3;
-}
+const result = (code, kind, detail, evidence = undefined) => ({
+  code,
+  kind,
+  detail,
+  evidence,
+});
+const needsOwner = (message) => result(3, "owner", message);
 
 function unreadableFreshness(error) {
   if (["forbidden", "unauthenticated"].includes(error.reason)) throw error;
@@ -38,17 +41,14 @@ function unreadableFreshness(error) {
   );
 }
 
-function retry() {
-  console.error("PR head changed; wait again before merging.");
-  process.exitCode = 2;
-}
-
-function staleBase() {
-  console.error(
+const retry = () =>
+  result(2, "changed", "PR head changed; wait again before merging.");
+const staleBase = () =>
+  result(
+    4,
+    "stale",
     "The base branch advanced; update the PR branch, validate the integrated change, and wait again before merging.",
   );
-  process.exitCode = 4;
-}
 
 function planLimited(error) {
   return (
@@ -74,10 +74,7 @@ async function enforcedFreshness(connection, branch, privateRepository) {
     // A branch-rule refusal alone does not establish both capabilities.
     const protectionPath = `${path}/branches/${encodeURIComponent(branch)}/protection`;
     // Seam (deferred): accepted private-plan refusal evidence; consumers: 1; extract at 3.
-    for (const endpoint of [
-      protectionPath,
-      `${path}/rulesets?per_page=100`,
-    ]) {
+    for (const endpoint of [protectionPath, `${path}/rulesets?per_page=100`]) {
       try {
         await requestData(connection, { path: endpoint });
         return false;
@@ -238,61 +235,54 @@ async function mergeHolds(connection, revision, number) {
 async function held(connection, revision, number) {
   try {
     const holds = await mergeHolds(connection, revision, number);
-    if (holds.length) {
-      console.error(
+    if (holds.length)
+      return result(
+        9,
+        "held",
         `Repository or release merge hold: ${holds.map((pull) => `#${pull.number}`).join(", ")}. Leave this PR open and resume after the hold ends.`,
+        holds[0].html_url,
       );
-      process.exitCode = 9;
-      return true;
-    }
   } catch (error) {
     if (["forbidden", "unauthenticated"].includes(error.reason)) throw error;
-    needsOwner(
+    return needsOwner(
       `Could not confirm merge holds at ${revision}: ${error.message}`,
     );
-    return true;
   }
-  return false;
 }
 
 async function gated(connection, number) {
   try {
     const { gates } = await ownerGates(connection, number);
-    if (gates.length) {
-      needsOwner(
+    if (gates.length)
+      return result(
+        3,
+        "held",
         `Owner gate: ${gates.join(", ")}. Leave the PR open; resume after all applicable gates are removed.`,
       );
-      return true;
-    }
   } catch (error) {
     if (["forbidden", "unauthenticated"].includes(error.reason)) throw error;
-    needsOwner(
+    return needsOwner(
       `Could not confirm owner gates for PR #${number}: ${error.message}`,
     );
-    return true;
   }
-  return false;
 }
 
-// Reports the footprint and unresolved surfaces on every run; a failure is the
-// owner's to settle, by changing the PR, the contract or the order of work.
-async function deletionsRefused(connection, number, branch, head) {
-  let result;
+// Reports the footprint and unresolved surfaces on every run.
+async function deletionsRefused(connection, number, branch, head, report) {
+  let evidence;
   try {
-    result = await declaredDeletions(connection, number, branch, head);
+    evidence = await declaredDeletions(connection, number, branch, head);
   } catch (error) {
     if (["forbidden", "unauthenticated"].includes(error.reason)) throw error;
-    needsOwner(
+    return needsOwner(
       `Could not check declared deletions for ${head}: ${error.message}`,
     );
-    return true;
   }
-  for (const line of result.report) console.error(line);
-  if (!result.failures.length) return false;
-  needsOwner(
-    `Declared deletions refuse the merge: ${result.failures.join(" ")} Leave the PR open for the owner.`,
-  );
-  return true;
+  for (const line of evidence.report) report(line);
+  if (evidence.failures.length)
+    return needsOwner(
+      `Declared deletions refuse the merge: ${evidence.failures.join(" ")} Leave the PR open for the owner.`,
+    );
 }
 
 export async function main(argv = process.argv.slice(2), connection) {
@@ -305,19 +295,55 @@ export async function main(argv = process.argv.slice(2), connection) {
     throw new Error("Usage: node merge.mjs <number> <head SHA>");
   }
   connection ??= connectionFor();
+  const outcome = await mergePull(Number(number), head, connection, {
+    report: (line) => console.error(line),
+  });
+  if (outcome.code === 0) process.stdout.write(`${outcome.detail}\n`);
+  else {
+    console.error(outcome.detail);
+    process.exitCode = outcome.code;
+  }
+}
+
+// The landing command consumes typed outcomes. The CLI above keeps the
+// standalone exit codes, diagnostics and explicit squash message.
+export async function mergePull(
+  number,
+  head,
+  connection,
+  {
+    report = (_line) => {},
+    preflight = false,
+    expectedBody = undefined,
+    expectedTitle = undefined,
+    expectedRevision = undefined,
+    verify = async (_pull, _configuration) => {},
+    verifyFinal = async (_pull, _validation) => true,
+    write = async (operation) => operation(),
+    classifyRefusal = false,
+  } = {},
+) {
   const pullRequest = await connection.pullRequests.pullRequest(Number(number));
   if (pullRequest.headCommit !== head) return retry();
-  if (await gated(connection, Number(number))) return;
+  const initialGate = await gated(connection, number);
+  if (initialGate) return initialGate;
   let configuration;
   try {
     configuration = await trustedReviewConfiguration(connection, {
       requiredChecks: true,
+      hostedOnly: preflight || classifyRefusal,
     });
   } catch (error) {
     if (error instanceof InvalidTrustedReviewConfiguration)
       return needsOwner(error.message);
     throw error;
   }
+  if ((preflight || classifyRefusal) && configuration.location !== "github")
+    return result(
+      1,
+      "error",
+      `Unsupported required-check location ${configuration.location}. Land supports github checks.`,
+    );
   if (skipsExternalReview(configuration.policy, pullRequest.author?.login)) {
     const reviews = await connection.pullRequests.reviews(Number(number));
     if (
@@ -326,11 +352,11 @@ export async function main(argv = process.argv.slice(2), connection) {
           review.state !== "PENDING" && completeReview(review.body, head),
       )
     ) {
-      console.error(
+      return result(
+        5,
+        "review-needed",
         `Post a complete review of ${head} as ${reviewsSection} describes, then rerun merge.mjs; ${configuration.evidence}.`,
       );
-      process.exitCode = 5;
-      return;
     }
   }
   if (await connection.pullRequests.mergesThroughQueue(Number(number))) {
@@ -340,6 +366,7 @@ export async function main(argv = process.argv.slice(2), connection) {
   }
   let branch;
   let freshness;
+  let stale;
   try {
     const repository = await requestData(connection, {
       path: `/repos/${connection.repository.path}`,
@@ -362,12 +389,44 @@ export async function main(argv = process.argv.slice(2), connection) {
       return needsOwner(
         "Required-check freshness is unconfirmed or bypassable; unattended merging stops until GitHub enforcement is fixed by the owner.",
       );
-    if (await baseIsStale(connection, branch, head)) return staleBase();
+    stale = await baseIsStale(connection, branch, head);
+    if (stale && !preflight) return staleBase();
+    if (
+      expectedRevision !== undefined &&
+      configuration.revision !== expectedRevision
+    )
+      return needsOwner(
+        "The trusted required-check declaration changed. Re-establish current validation.",
+      );
   } catch (error) {
     return unreadableFreshness(error);
   }
-  if (await held(connection, configuration.revision, Number(number))) return;
-  if (await deletionsRefused(connection, Number(number), branch, head)) return;
+  const hold = await held(connection, configuration.revision, number);
+  if (hold) return hold;
+  const deletion = await deletionsRefused(
+    connection,
+    number,
+    branch,
+    head,
+    report,
+  );
+  if (deletion) return deletion;
+  if (preflight)
+    return stale ? staleBase() : result(0, "ready", "Merge preflight passed.");
+  const readValidation = async () =>
+    currentHeadValidation(
+      await currentHeadCheckEvidence(connection, head),
+      configuration.requiredChecks,
+      configuration.resultAccount,
+    );
+  const invalidChecks = (validation, detail) =>
+    result(
+      2,
+      validation.failing.length ? "failed" : "pending",
+      detail,
+      validation.failing[0]?.link,
+    );
+  let validation;
   try {
     // Off Actions, no workflow reports a result; the declaration is the gate.
     if (freshness === "plan-limited" && configuration.location === "github") {
@@ -380,16 +439,13 @@ export async function main(argv = process.argv.slice(2), connection) {
           "Could not confirm the default-branch PR metadata workflow; needs the owner.",
         );
     }
-    const validation = await currentHeadValidation(
-      await currentHeadCheckEvidence(connection, head),
-      configuration.requiredChecks,
-      configuration.resultAccount,
-    );
+    validation = await readValidation();
     const required = validation.checks.filter((check) =>
       configuration.requiredChecks.includes(check.name),
     );
     if (validation.checksPending || validation.failing.length) {
-      console.error(
+      return invalidChecks(
+        validation,
         `Current-head validation has not succeeded for ${head}; required checks: ${
           required
             .filter((check) => check.state !== "pass")
@@ -397,8 +453,6 @@ export async function main(argv = process.argv.slice(2), connection) {
             .join(", ") || "observed checks/workflow attempts"
         }; ${configuration.evidence}.`,
       );
-      process.exitCode = 2;
-      return;
     }
     const threads = await unresolvedReviewerThreads(
       connection,
@@ -406,11 +460,11 @@ export async function main(argv = process.argv.slice(2), connection) {
       configuration.reviewer,
     );
     if (threads.length) {
-      console.error(
+      return result(
+        6,
+        "review-needed",
         `Unresolved configured-reviewer threads: ${threads.join(", ")}; ${configuration.evidence}. Resolve the threads and rerun merge.mjs.`,
       );
-      process.exitCode = 6;
-      return;
     }
   } catch (error) {
     if (["forbidden", "unauthenticated"].includes(error.reason)) throw error;
@@ -418,12 +472,31 @@ export async function main(argv = process.argv.slice(2), connection) {
       `Could not establish required-check or reviewer-thread evidence for ${head}; required names: ${configuration.requiredChecks.join(", ")}; ${configuration.evidence}: ${error.message}`,
     );
   }
-  if (await held(connection, configuration.revision, Number(number))) return;
-  if (await gated(connection, Number(number))) return;
-  // All slow gates precede this final head, live destination and ancestry read.
+  await verify(pullRequest, configuration);
+  const finalHold = await held(connection, configuration.revision, number);
+  if (finalHold) return finalHold;
+  const finalGate = await gated(connection, number);
+  if (finalGate) return finalGate;
+  // All additional evidence reads precede the final destination and ancestry checks.
+  let finalPull;
   try {
-    const finalPull = await connection.pullRequests.pullRequest(Number(number));
-    if (finalPull.headCommit !== head) return retry();
+    finalPull = await connection.pullRequests.pullRequest(number);
+  } catch (error) {
+    return unreadableFreshness(error);
+  }
+  if (finalPull.headCommit !== head) return retry();
+  if (
+    expectedBody !== undefined &&
+    (finalPull.state !== "open" ||
+      finalPull.body !== expectedBody ||
+      finalPull.title !== expectedTitle)
+  )
+    return needsOwner(
+      "The PR title, body or state changed. Re-establish its delivery evidence.",
+    );
+  if ((await verifyFinal(finalPull, validation)) === false)
+    return result(2, "pending", "Final delivery evidence is pending.");
+  try {
     const finalRepository = await requestData(connection, {
       path: `/repos/${connection.repository.path}`,
     });
@@ -439,11 +512,13 @@ export async function main(argv = process.argv.slice(2), connection) {
   }
   let mergedCommit;
   try {
-    mergedCommit = await connection.pullRequests.squashMerge(Number(number), {
-      expectedHead: head,
-      title: `${pullRequest.title} (#${number})`,
-      body: pullRequest.body ?? "",
-    });
+    mergedCommit = await write(() =>
+      connection.pullRequests.squashMerge(number, {
+        expectedHead: head,
+        title: `${expectedTitle ?? pullRequest.title} (#${number})`,
+        body: expectedBody ?? pullRequest.body ?? "",
+      }),
+    );
   } catch (error) {
     // A permission refusal stands; no further requests or alternate identity.
     if (["forbidden", "unauthenticated"].includes(error.reason)) throw error;
@@ -456,6 +531,14 @@ export async function main(argv = process.argv.slice(2), connection) {
       if (await baseIsStale(connection, branch, head)) return staleBase();
     } catch (readError) {
       return unreadableFreshness(readError);
+    }
+    if (classifyRefusal && error.status === 405) {
+      const validation = await readValidation();
+      if (validation.checksPending || validation.failing.length)
+        return invalidChecks(
+          validation,
+          "GitHub refused the merge while current-head validation was unsettled.",
+        );
     }
     if (
       error.reason === "invalidResponse" &&
@@ -470,7 +553,7 @@ export async function main(argv = process.argv.slice(2), connection) {
   ) {
     return needsOwner("The pull request did not merge; needs the owner.");
   }
-  process.stdout.write(`${mergedCommit}\n`);
+  return result(0, "merged", mergedCommit);
 }
 
 if (import.meta.main ?? executedAsScript(import.meta.url)) {

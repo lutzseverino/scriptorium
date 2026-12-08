@@ -7,14 +7,14 @@
     },
     "standards": {
       "repository": "https://github.com/lutzseverino/repo-canon",
-      "version": "v0.34.0",
-      "commit": "186bdf19275da7f7308435baeba6a8bc26cc23cd"
+      "version": "v0.35.0",
+      "commit": "a05ba9a12b94d4af8ba863d19c9c990b6e9f299a"
     },
     "profile": "factory",
     "platform": "github",
     "checks": "github"
   },
-  "inspection": "sha256:8652289a9800803027267cc4e447866a2994cff45e2bb356ee84aae4dbc8e143",
+  "inspection": "sha256:bd59b7f60b75128e273226c421493e9fbc79def3265f350408d307f57d770538",
   "files": {
     "docs/agents/README.md": {
       "sha256": "a3754812d9c5866e2f276acd902d58a471a093603e926e1ef45d3c2d4c444da3",
@@ -33,7 +33,7 @@
       "executable": false
     },
     "CONTRIBUTING.md": {
-      "sha256": "7bc23221191218cde1682a4b259bfb86bbe1625d68f2331aa5a12c7b783bc38c",
+      "sha256": "7acfc1dc036f744848f0e2d363c9399db758dfb02132095e24f82fa19e198036",
       "executable": false
     },
     "docs/agents/domain.md": {
@@ -41,7 +41,7 @@
       "executable": false
     },
     ".scriptorium/config.json": {
-      "sha256": "8754cf4cda0209ecaf1ea221525c5b0383dd8a9bbc2b538fc85c72fae8c9b0de",
+      "sha256": "8d7fa33b4061bf97a3ad68bb79e26256a902ca3f6ec261aa4046184691c186a8",
       "executable": false
     },
     "operations/lib/factory-labels.mjs": {
@@ -61,7 +61,7 @@
       "executable": false
     },
     ".github/scripts/validate.mjs": {
-      "sha256": "88db999bb427265291d686ef70590d7ce01d70a696a25a668a512376bc97222a",
+      "sha256": "6fce01f3ed6536ada72a9fbde432d78f814b9a195943ce77c1c2280b2d59f6a7",
       "executable": false
     },
     ".agents/skills/LICENSE.humanlayer-skills": {
@@ -73,19 +73,23 @@
       "executable": false
     },
     "scripts/issue-contract-cutoff.mjs": {
-      "sha256": "15945aa6cfdf75ed724987641bc32bf44fcef11b5577c0e4eedf4a42c832882f",
+      "sha256": "a60ac366d2e13e5a6550ac678bbb08f952db0d25fdbea0b1fd65b026298794ce",
       "executable": false
     },
     "scripts/issue-contract-sources.mjs": {
-      "sha256": "75edba9b1ac66854ddd7775694c7f604c71dd90efa7e15838e6cb986015703ae",
+      "sha256": "cd451e73d560e0abee73c67fb11b017a1adeb2543889f138a4a3c77eb082c2dd",
       "executable": false
     },
     "scripts/issue-contract-store.mjs": {
-      "sha256": "c10b8f9ca2464b0bb9b7671fb9664a9e2f12499aa1347bd2acff3c3f7601c37c",
+      "sha256": "8d1209cf7942a3a81d48f95c55054f15100af1c9271248bc730167c9b05251a6",
       "executable": false
     },
     "vendor/repo-canon/validate-issue-contract.mjs": {
-      "sha256": "9b2ca625e3eae5aedd5ec5f8d8cfaef05d1301be8a5f84c88810b9573a24d063",
+      "sha256": "8e6ed8ad7d6663b1b4501c1729553a6218fdd6a861c6ad1165b002b8302e5cce",
+      "executable": false
+    },
+    "test/fixtures/issue-contract-v5.schema.json": {
+      "sha256": "19b1047bca968aa2c289949fca98f83da8d92749e4b97bd7e8981748b77dd5e6",
       "executable": false
     },
     ".github/workflows/issue-contracts.yml": {
@@ -141,11 +145,11 @@
       "executable": false
     },
     ".github/scripts/validate-pr-metadata.mjs": {
-      "sha256": "a32f66c1652ca938b67da552e8e424e830be305e66c3b6d154925a597aa94dcc",
+      "sha256": "4a8da846f6d6bbcfc4990e618ae1f3e628998b967f1fc4b3737fc84a95b3e3e8",
       "executable": false
     },
     ".github/workflows/pr-metadata.yml": {
-      "sha256": "fb3629bf7df1ecb16607247e75287a148cbe54f72944ad5f71f1e2f38a887791",
+      "sha256": "2cd5c9149b14b69e160dbfc626de2ef4f3a71a0e8ba5c283767336c2d249c63b",
       "executable": false
     },
     ".github/PULL_REQUEST_TEMPLATE.md": {
@@ -161,19 +165,19 @@
       "executable": false
     },
     ".agents/skills/babysit/COMMANDS.md": {
-      "sha256": "02d8d37014b334e360486158ce0adb36f2b2e797c21ea416985cd9ba56628a2c",
+      "sha256": "281c9a04d19d6a6caa38f01609eb8e4a6ee80bbc33fbf7a772bd6c3da0c15eed",
       "executable": false
     },
     ".agents/skills/babysit/CREDITS.md": {
-      "sha256": "13654c5f668303db13fe0033c83a5b2f89e36f41be5c873474edbc9864cdcd75",
+      "sha256": "36ec61589142d86f92249c8911d6dad7dc10bc8c1de3c9ed0f6bf57ed488fdd6",
       "executable": false
     },
     ".agents/skills/babysit/SKILL.md": {
-      "sha256": "afbec04e17654f1d6482183ed12972896fe79ed38af9b5b5023373fb2ae3a38e",
+      "sha256": "8ef81e443c3a1eb0c62a6e1ab117ac9326d557614a2b55a5dd042446cd664279",
       "executable": false
     },
     ".agents/skills/babysit/body-links.mjs": {
-      "sha256": "a0acd2f5cc97aa493c2b4865c81495efc17c990c3b7acd158b5e90493893849f",
+      "sha256": "e92cf3141e0beed3590594e47d53ac6d4fa7ae17d16fa30a519e32f220f787b6",
       "executable": false
     },
     ".agents/skills/babysit/branch-update.mjs": {
@@ -184,16 +188,40 @@
       "sha256": "c0b5c230441317839e29ca37d3c54be449cc2c996f08343d600bc91c65d330fc",
       "executable": false
     },
+    ".agents/skills/babysit/land-deadline.mjs": {
+      "sha256": "d3c927a1a20140ca183cc0d6c014fdfb6682bdf5238fc2e4a3b613c94d745b22",
+      "executable": false
+    },
+    ".agents/skills/babysit/land-evidence.mjs": {
+      "sha256": "3310634a5ef8e9db9a4fdcbedd7cd2385cdeb1e1628d814590463e98997048d0",
+      "executable": false
+    },
+    ".agents/skills/babysit/land-git.mjs": {
+      "sha256": "f5d53ef6d74fa16463600ed0697572bced56ed12028ef6376ea6cd0e1e6a54df",
+      "executable": false
+    },
+    ".agents/skills/babysit/land-operation.mjs": {
+      "sha256": "ebf9f0977509de0b82e242220a09a760c286715f9d1c45ebc496d542be3ee700",
+      "executable": false
+    },
+    ".agents/skills/babysit/land-owner.mjs": {
+      "sha256": "80c7926ac84bc1c3aea306ca2a3bd52e8b0938e0296f7b9d42b02e83e8fd109c",
+      "executable": false
+    },
+    ".agents/skills/babysit/land.mjs": {
+      "sha256": "7ca875a32fa26581f2623dedda3d8b95f5ad1c79e085da178ef0f6ecf382e854",
+      "executable": false
+    },
     ".agents/skills/babysit/merge.mjs": {
-      "sha256": "6bb74430ad8357e87fadb3a80868b63ff6e4cc849ed6f0d95b4f79b9cee38d2a",
+      "sha256": "88d14a96d946c5545224057b257c84221d11112d9b9c4e439ed42f734700ba8f",
       "executable": false
     },
     ".agents/skills/babysit/owner-gates.mjs": {
-      "sha256": "2d0beceaf2c1a39c52f9dc046240483a2383941fac0e14ec528d9e9d52f344e1",
+      "sha256": "27c0a9875eeb2cb3e0bade1b4a2b466e1a65c0a9bfeb5b52043089b383271e74",
       "executable": false
     },
     ".agents/skills/babysit/platform.mjs": {
-      "sha256": "d73a22496182f45feb8e72b86fd5ace32bdb3c124ad78e3403358926b202481f",
+      "sha256": "9d6884b664ee06e740e3a65d88fb66ff1184401cb2c3bf2293136c94c3e5b83c",
       "executable": false
     },
     ".agents/skills/babysit/pull-request-reviewer.mjs": {
@@ -201,11 +229,11 @@
       "executable": false
     },
     ".agents/skills/babysit/request.mjs": {
-      "sha256": "fb2ce884f5e57a7d8097b0ccd0afb35874f765aabb39883e3a45ee8859e83662",
+      "sha256": "ba4208705892565a2df807b64945048e85284d6abc487438a866e1542ef96117",
       "executable": false
     },
     ".agents/skills/babysit/required-checks.mjs": {
-      "sha256": "c6575e5f752ed254d5fe8912c817db52ab71e74e284eb27c0c7566891af98db3",
+      "sha256": "509c8b91630b9a6689e40bad860d6ce9ffd5ac8067c3a29fc7da00dc228ca3b0",
       "executable": false
     },
     ".agents/skills/babysit/review-outcome.mjs": {
@@ -220,28 +248,16 @@
       "sha256": "1bb1964291f043d5eea4f54247bfaa12f05201458ef5a1fdac38ded3efde3564",
       "executable": false
     },
-    ".agents/skills/babysit/runtime/LICENSE": {
-      "sha256": "c5bc99cbf0340755fec02d57c955e76b591ce83e5b4cb323a54038f4cd4152b4",
+    ".agents/skills/babysit/runtime/.github/scripts/validate-pr-metadata.mjs": {
+      "sha256": "2dc621132fc57cbf307dd9ea422145de7aaae7217befd8a1656f7d311f774b03",
       "executable": false
     },
     ".agents/skills/babysit/runtime/module-digests.json": {
-      "sha256": "ba5cbbf8c3e395fe4b3a6756e4fe83abba6338af16b7931d0c56d400aef367f4",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/operations/lib/canonical-labels.mjs": {
-      "sha256": "5cbff3cc62b3276823d787d269a4eaf5e9649920f54bb6d73dfffcc713b5147d",
+      "sha256": "46d949d9407a7f2dcf2a5eb11fe1b1e8e419d5f8685ae9d1a23393784093af5b",
       "executable": false
     },
     ".agents/skills/babysit/runtime/operations/lib/rendered-markdown.mjs": {
       "sha256": "15436c60a94db2886ffc2e4d64bee0d5a94428f1f96bdb33096e1a58888a6808",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/scripts/issue-contract-sources.mjs": {
-      "sha256": "75edba9b1ac66854ddd7775694c7f604c71dd90efa7e15838e6cb986015703ae",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/scripts/issue-contract-store.mjs": {
-      "sha256": "e1c54676a05fb4dbce2ab2116088d2fcbf60ec7c8f4d5fb0b33c6af8df41ee34",
       "executable": false
     },
     ".agents/skills/babysit/runtime/vendor/marked/LICENSE": {
@@ -272,24 +288,8 @@
       "sha256": "bdf861eb0bce411afe5fcc312c770c3fe18dac9b5296771d40217d52a6ae7a93",
       "executable": false
     },
-    ".agents/skills/babysit/runtime/vendor/postern/LICENSE": {
-      "sha256": "a4b5f0efcfeb828c1b344150f3c93af8031174df6147219e00b6a0bd995db6ef",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/vendor/postern/README.md": {
-      "sha256": "08844d40cc709ee193871cefb2d92aed29c26f3e08654458ff6621f9b2715fe8",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/vendor/postern/postern.mjs": {
-      "sha256": "5203c7e825a065c33aaa02ea4b6dbe776704ccd55b220aee75eb82427a8b83d5",
-      "executable": false
-    },
-    ".agents/skills/babysit/runtime/vendor/repo-canon/validate-issue-contract.mjs": {
-      "sha256": "b3f3502882e4ccbf71848898dad71cbd704397808ddf792dbfa43993bf6ef3bd",
-      "executable": false
-    },
     ".agents/skills/babysit/runtime-module.mjs": {
-      "sha256": "0592ebc0a71ec14e31e94a8d77ac9a19725ba37ae6ca967a8a7d593c32304b81",
+      "sha256": "b539b31a558d902e7f44e03aedf08a4481011037afaea9051de93b22379cb560",
       "executable": false
     },
     ".agents/skills/babysit/trusted-result-account.mjs": {
@@ -297,11 +297,11 @@
       "executable": false
     },
     ".agents/skills/babysit/trusted-review-config.mjs": {
-      "sha256": "d3c679da0700bcd6a648aef7daa3f0afa576eebc3518b28b871de15fa7d45fd6",
+      "sha256": "d463fde8fd4e355c2b4beee7987f4be3f2d812a3db2992771666e26d844d6f64",
       "executable": false
     },
     ".agents/skills/babysit/wait.mjs": {
-      "sha256": "d49820e016334413a2c5057170e3835081b9c117889305cec34efce49beaf0d4",
+      "sha256": "ee0ddef0b9a61c222f4cf23867086d35d789ed74133d3a49f8f7d67dfc64064a",
       "executable": false
     },
     ".agents/skills/code-review/CREDITS.md": {
@@ -517,11 +517,11 @@
       "executable": false
     },
     ".agents/skills/review/runtime/.agents/skills/babysit/owner-gates.mjs": {
-      "sha256": "2d0beceaf2c1a39c52f9dc046240483a2383941fac0e14ec528d9e9d52f344e1",
+      "sha256": "27c0a9875eeb2cb3e0bade1b4a2b466e1a65c0a9bfeb5b52043089b383271e74",
       "executable": false
     },
     ".agents/skills/review/runtime/.agents/skills/babysit/platform.mjs": {
-      "sha256": "cc68571f1e4744bb14ce01ef6af74d09c15add395689e2b9de9871abfe7c3b5e",
+      "sha256": "4f51c898a117fb153cf6c2bc2cf7524994993038d1bd02fbc64dc72775505f98",
       "executable": false
     },
     ".agents/skills/review/runtime/.agents/skills/babysit/review-outcome.mjs": {
@@ -533,11 +533,11 @@
       "executable": false
     },
     ".agents/skills/review/runtime/module-digests.json": {
-      "sha256": "1dbdb10a463b5029c4f87e3720b04baa20e2ea89b1bc7c5adb050eaa5506f913",
+      "sha256": "6d6ba9bc338e1f7775689c29cd9a68f90cf0355b35245b8be590a9fbc6c0952f",
       "executable": false
     },
     ".agents/skills/review/runtime/runtime-module.mjs": {
-      "sha256": "c66dea599656c62cd49b295b588cf9b845f1f914e70a9fb50077e91906008cbe",
+      "sha256": "2801aaa1bb76fe6e7d6d42ddd2e8547c3bcdb495079737d91c20b3e1cc48a485",
       "executable": false
     },
     ".agents/skills/review/runtime/vendor/marked/LICENSE": {
@@ -617,7 +617,7 @@
       "executable": false
     },
     ".agents/skills/triage/ACCEPT.md": {
-      "sha256": "ceaf4bef11c01e4a7b8e7ca3eee84ef0ac6892ec0a6cd3f70b06d53efe7a3641",
+      "sha256": "493f9f23dcefc917ae090c96714bfd7b37c3599931e279f4268676bcf15eded6",
       "executable": false
     },
     ".agents/skills/triage/AGENT-BRIEF.md": {
@@ -625,7 +625,7 @@
       "executable": false
     },
     ".agents/skills/triage/CREDITS.md": {
-      "sha256": "a6e4dbed035ebc4c519420ca3c1b806643f753d242d059e41e1ca4978a0157a6",
+      "sha256": "1b7844f9d65c9f83620f79bad42dd4882303eccdd984e86814ecd80636d0f97c",
       "executable": false
     },
     ".agents/skills/triage/FACTORY.md": {
@@ -645,7 +645,7 @@
       "executable": false
     },
     ".agents/skills/triage/SKILL.md": {
-      "sha256": "fee301896a123f46106e8255cf3949375234c895bb6ef2c028f763f6aa976cca",
+      "sha256": "ad559ffeae90cc8b3de2c76a9cb038fc82c16e22830c5a648a279e79bdfae572",
       "executable": false
     },
     ".agents/skills/triage/agents/openai.yaml": {
@@ -653,95 +653,7 @@
       "executable": false
     },
     ".agents/skills/triage/ready.mjs": {
-      "sha256": "0a0074ef79eb77b20ccfdcce19a7444914ad8c98e3fe9d196795816107786420",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/.agents/skills/babysit/platform.mjs": {
-      "sha256": "cc68571f1e4744bb14ce01ef6af74d09c15add395689e2b9de9871abfe7c3b5e",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/.agents/skills/babysit/required-checks.mjs": {
-      "sha256": "c6575e5f752ed254d5fe8912c817db52ab71e74e284eb27c0c7566891af98db3",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/.agents/skills/babysit/trusted-result-account.mjs": {
-      "sha256": "f42855a89729e726810a4b5ea63ae3cf3d4cd7f036a110cef62457830291dfaa",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/LICENSE": {
-      "sha256": "c5bc99cbf0340755fec02d57c955e76b591ce83e5b4cb323a54038f4cd4152b4",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/module-digests.json": {
-      "sha256": "78b9d800164892d0ad636cc556ac0e8afed4758822d91ffde632b5a0275a2c2e",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/operations/lib/canonical-labels.mjs": {
-      "sha256": "5cbff3cc62b3276823d787d269a4eaf5e9649920f54bb6d73dfffcc713b5147d",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/operations/lib/factory-labels.mjs": {
-      "sha256": "5205c0558cab9568a910ad34621eae4d80871a4c2cd994134364b88d56924cec",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/operations/lib/rendered-markdown.mjs": {
-      "sha256": "15436c60a94db2886ffc2e4d64bee0d5a94428f1f96bdb33096e1a58888a6808",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/runtime-module.mjs": {
-      "sha256": "c66dea599656c62cd49b295b588cf9b845f1f914e70a9fb50077e91906008cbe",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/scripts/issue-contract-sources.mjs": {
-      "sha256": "75edba9b1ac66854ddd7775694c7f604c71dd90efa7e15838e6cb986015703ae",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/scripts/issue-contract-store.mjs": {
-      "sha256": "c10b8f9ca2464b0bb9b7671fb9664a9e2f12499aa1347bd2acff3c3f7601c37c",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/marked/LICENSE": {
-      "sha256": "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/marked/README.md": {
-      "sha256": "c1f9e95c649e297b482a842c72814efa04b0277f1a3a3c181e637d949b5bedc7",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/marked/marked.esm.mjs": {
-      "sha256": "2e70fea3ee49f98ab67ee395e5af51cc6bee4fafed15910da9ccb7f650df8014",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/parse5/LICENSE.entities": {
-      "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/parse5/LICENSE.parse5": {
-      "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/parse5/README.md": {
-      "sha256": "bb5904a74bace3cfbcf0f7f817f2a3f808a21f4d60c1b1b118e1464d6d096855",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/parse5/parse5.esm.mjs": {
-      "sha256": "bdf861eb0bce411afe5fcc312c770c3fe18dac9b5296771d40217d52a6ae7a93",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/postern/LICENSE": {
-      "sha256": "a4b5f0efcfeb828c1b344150f3c93af8031174df6147219e00b6a0bd995db6ef",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/postern/README.md": {
-      "sha256": "08844d40cc709ee193871cefb2d92aed29c26f3e08654458ff6621f9b2715fe8",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/postern/postern.mjs": {
-      "sha256": "5203c7e825a065c33aaa02ea4b6dbe776704ccd55b220aee75eb82427a8b83d5",
-      "executable": false
-    },
-    ".agents/skills/triage/runtime/vendor/repo-canon/validate-issue-contract.mjs": {
-      "sha256": "54bf00dcdd8947b94cbb65b6ee869eb04f2279c2703a0ad7e4c44d6269a6cfe6",
+      "sha256": "a75cf9ffd9e55307a38631f7dc3e19d672c2aba80d53d9fb67e5b9b3158534d6",
       "executable": false
     },
     ".agents/skills/wayfinder/CREDITS.md": {
@@ -881,7 +793,7 @@
       "executable": false
     },
     ".repo-standards/inputs/source/standards.yaml": {
-      "sha256": "2be3162fe67cf8a627d5a5d96ace16bd2dc38eb0dfcc709f045265bf08583f65",
+      "sha256": "792760a8db6e4f96c54771c63f98688471f290820e1187ad559696a7578e46a3",
       "executable": false
     },
     ".repo-standards/inputs/source/guidance/factory-sandbox-image.md": {
@@ -893,7 +805,7 @@
       "executable": false
     },
     ".repo-standards/inputs/source/guidance/factory-workflow.md": {
-      "sha256": "abb9d57003f86defe85289368e1e016ced8b75ecd9d4980d71beecbbc400cc1f",
+      "sha256": "5673c4aa4036257c83cafa131f6b32d929c56213869763181ce4a80b13db2c0d",
       "executable": false
     },
     ".repo-standards/inputs/source/discovery/factory-workflow.md": {
@@ -901,7 +813,7 @@
       "executable": false
     },
     ".repo-standards/inputs/source/rules/factory-workflow.md": {
-      "sha256": "9b1319b66456ff946f8999d923bc6b7deb7572384fb7c962fe0296c7b2ab5c91",
+      "sha256": "95ca07e70814357aee4ea3c4fbdefde2651d40ba831efc3aad99fe8ec387b08f",
       "executable": false
     },
     ".repo-standards/inputs/source/operations/check-factory-label-roles.mjs": {
@@ -925,7 +837,7 @@
       "executable": false
     },
     ".repo-standards/inputs/source/guidance/github-repository-configuration.md": {
-      "sha256": "38b82e6261405304a8fedf97e56dfb3abe5865f67039b4990d2dfc71e98a3241",
+      "sha256": "e2efb398dd4183aca55ccf7347234a8245b297cf77216e743895c0636baaf0ee",
       "executable": false
     },
     ".repo-standards/inputs/source/discovery/github-repository-configuration.md": {
@@ -933,7 +845,7 @@
       "executable": false
     },
     ".repo-standards/inputs/source/rules/github-repository-configuration.md": {
-      "sha256": "cf64b577b8395a2a2856ee6222bfb351009d8a1dd09f6e2341e9dfca77d7d920",
+      "sha256": "485be92e0b80fd0e85f2948f253fea29d3dd1df8c4b6d6394b8c5f845eaa3ea5",
       "executable": false
     },
     ".repo-standards/inputs/source/operations/setup-github-labels.mjs": {
@@ -949,7 +861,7 @@
       "executable": false
     },
     ".repo-standards/inputs/source/operations/lib/github-operation.mjs": {
-      "sha256": "f071d1d178ad75a328947269af142486dcdb904e4e5f515e5a091f49e86f6efb",
+      "sha256": "6bff0d885b0be027cb2ccb1415943fed76fbdd4f837abfdade1ab1e4a970d16c",
       "executable": false
     },
     ".repo-standards/inputs/source/vendor/postern/postern.mjs": {
@@ -984,16 +896,64 @@
       "sha256": "4a2b2740f6faa3d6ec9e979623bbf0dd2c840cf5db7f949540ef7abcb94a1d84",
       "executable": false
     },
-    ".repo-standards/inputs/source/operations/check-required-checks.mjs": {
-      "sha256": "6270bb25a5d94d156bb1d71ae7689c13abbc7be7046bb7264a779743a55b48fb",
+    ".repo-standards/inputs/source/operations/setup-issue-contract-evaluation.mjs": {
+      "sha256": "78109234872b715f4addd6ad5c123071068e877c421ebf031646daa0891d2bd8",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/operations/lib/issue-contract-evaluation.mjs": {
+      "sha256": "8ed7fed41dcb56d22c7e1c463331b0fd9df97dfbd3d17cead7fe65be3e12b42c",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/.agents/skills/babysit/platform.mjs": {
+      "sha256": "9d6884b664ee06e740e3a65d88fb66ff1184401cb2c3bf2293136c94c3e5b83c",
       "executable": false
     },
     ".repo-standards/inputs/source/.agents/skills/babysit/required-checks.mjs": {
-      "sha256": "c6575e5f752ed254d5fe8912c817db52ab71e74e284eb27c0c7566891af98db3",
+      "sha256": "509c8b91630b9a6689e40bad860d6ce9ffd5ac8067c3a29fc7da00dc228ca3b0",
       "executable": false
     },
     ".repo-standards/inputs/source/.agents/skills/babysit/trusted-result-account.mjs": {
       "sha256": "f42855a89729e726810a4b5ea63ae3cf3d4cd7f036a110cef62457830291dfaa",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/.agents/skills/babysit/runtime-module.mjs": {
+      "sha256": "b539b31a558d902e7f44e03aedf08a4481011037afaea9051de93b22379cb560",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/.agents/skills/babysit/runtime/module-digests.json": {
+      "sha256": "46d949d9407a7f2dcf2a5eb11fe1b1e8e419d5f8685ae9d1a23393784093af5b",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/.github/workflows/issue-contracts.yml": {
+      "sha256": "725350cdc732133b8c9f48e54a70203657cd10b330bed46127dc06b1226e9848",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/.github/scripts/validate.mjs": {
+      "sha256": "6fce01f3ed6536ada72a9fbde432d78f814b9a195943ce77c1c2280b2d59f6a7",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/scripts/issue-contract-sources.mjs": {
+      "sha256": "cd451e73d560e0abee73c67fb11b017a1adeb2543889f138a4a3c77eb082c2dd",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/scripts/issue-contract-store.mjs": {
+      "sha256": "8d1209cf7942a3a81d48f95c55054f15100af1c9271248bc730167c9b05251a6",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/test/fixtures/issue-contract-v5.schema.json": {
+      "sha256": "19b1047bca968aa2c289949fca98f83da8d92749e4b97bd7e8981748b77dd5e6",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/vendor/repo-canon/validate.mjs": {
+      "sha256": "7369657dc55393afc7aab3cc558ec4d8216ed1b78f2daa0d63dc82fc89a2c34e",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/vendor/repo-canon/validate-issue-contract.mjs": {
+      "sha256": "8e6ed8ad7d6663b1b4501c1729553a6218fdd6a861c6ad1165b002b8302e5cce",
+      "executable": false
+    },
+    ".repo-standards/inputs/source/operations/check-required-checks.mjs": {
+      "sha256": "6270bb25a5d94d156bb1d71ae7689c13abbc7be7046bb7264a779743a55b48fb",
       "executable": false
     },
     ".repo-standards/inputs/source/operations/check-pull-request-reviewer.mjs": {
@@ -1020,6 +980,10 @@
       "sha256": "040f30b5e37a8e74d0c336fc45eab41bb1f6b9b730ec2558ffba1638bdea0021",
       "executable": false
     },
+    ".repo-standards/inputs/source/operations/probe-issue-contract-evaluation.mjs": {
+      "sha256": "5567eceb707c7d6b5a24ad41d25594fcf68e10bdb5127f1e0a88db8a6d1f8927",
+      "executable": false
+    },
     ".repo-standards/inputs/source/guidance/planning.md": {
       "sha256": "7594ff661119b4c18d86e37ff57c999d0e23a55a96e49a7eeb0bf0b3fc4b2242",
       "executable": false
@@ -1029,7 +993,7 @@
       "executable": false
     },
     ".repo-standards/inputs/source/rules/planning.md": {
-      "sha256": "0e0041e779b5b7700500a07014cac1baa4529650761c348b822c7aa871d3b19d",
+      "sha256": "a616d165a85422c74c591a5f357418a21ee27ecfd24294745363234ce0992410",
       "executable": false
     },
     ".repo-standards/inputs/source/guidance/project-agent-guidance.md": {
@@ -1153,19 +1117,19 @@
       "executable": false
     },
     ".repo-standards/inputs/standards.yaml": {
-      "sha256": "a9e3aee0e2a02c3a1ed8015b9e165a9a44856050ccf6899d14b669f9b56a1905",
+      "sha256": "c1feff849629f49372d8590a0ba6615c3d07b9a4a9b716cd7a6f0d423d6d9281",
       "executable": false
     },
     ".repo-standards/inputs/metadata.json": {
-      "sha256": "4a086787cec9f7577bbcea18b79a961313177c0fd8967c2df26ec0a65a00f5f4",
+      "sha256": "cef042a4dfd18e1f438698a77a9a2070e9d6d6f47cf1701338e68da36f16309d",
       "executable": false
     },
     ".repo-standards/inputs/resolved.json": {
-      "sha256": "80e41d7fe86688def9ce4c41a50de38c5336d30f5ecd195a626c755c0fb473bd",
+      "sha256": "03747c349e2f27a5c3cda75b2ce7f1d141abfb19d296587af122ae943aea2c9c",
       "executable": false
     },
     ".repo-standards/inputs/scope-history.json": {
-      "sha256": "a1d495c2f69950a179694bff0e0f99e297fb30951f6b915cfed14bde525b5d99",
+      "sha256": "e9bf15ee01609fdb0a1d0aa2f6970fc79f7ea62eddbfb553b086da30aab1fa38",
       "executable": false
     },
     ".repo-standards/rules/comments.md": {
@@ -1181,7 +1145,7 @@
       "executable": false
     },
     ".repo-standards/rules/factory-workflow.md": {
-      "sha256": "9b1319b66456ff946f8999d923bc6b7deb7572384fb7c962fe0296c7b2ab5c91",
+      "sha256": "95ca07e70814357aee4ea3c4fbdefde2651d40ba831efc3aad99fe8ec387b08f",
       "executable": false
     },
     ".repo-standards/rules/git-attributes.md": {
@@ -1189,11 +1153,11 @@
       "executable": false
     },
     ".repo-standards/rules/github-repository-configuration.md": {
-      "sha256": "cf64b577b8395a2a2856ee6222bfb351009d8a1dd09f6e2341e9dfca77d7d920",
+      "sha256": "485be92e0b80fd0e85f2948f253fea29d3dd1df8c4b6d6394b8c5f845eaa3ea5",
       "executable": false
     },
     ".repo-standards/rules/planning.md": {
-      "sha256": "0e0041e779b5b7700500a07014cac1baa4529650761c348b822c7aa871d3b19d",
+      "sha256": "a616d165a85422c74c591a5f357418a21ee27ecfd24294745363234ce0992410",
       "executable": false
     },
     ".repo-standards/rules/project-agent-guidance.md": {
@@ -1217,11 +1181,11 @@
       "executable": false
     },
     ".repo-standards/rules/README.md": {
-      "sha256": "26a127e1ad9231c7445f84e9922f1c145b6b80e7aee08e7106e22d0891d93a1a",
+      "sha256": "ed03f763a44a213e17878a2018a4235677420bcaff881f5ee4cc61722c47fa26",
       "executable": false
     },
     ".repo-standards/selection.yaml": {
-      "sha256": "3e741ad0ec41af75858353c7c5f1a619ed6c3b6d622e881b8721b6a7401bf976",
+      "sha256": "71a497d9ba82a99a619b714a6d23750c72efcc8e7a69fc79c928a1d199316bcf",
       "executable": false
     },
     ".repo-standards/.gitignore": {
@@ -1242,7 +1206,7 @@
     }
   },
   "state": {
-    "sha256": "807f53f8d1e81169b2b405c39fde3ee90532bd092974101fe66fd9886240590f",
+    "sha256": "205d7d4a7d30a0247bde93268a451b0c9a28ecfc64f051ef555d636dc63e5948",
     "executable": false
   }
 }

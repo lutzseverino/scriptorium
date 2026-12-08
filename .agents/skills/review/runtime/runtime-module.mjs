@@ -21,7 +21,6 @@ function canonicalModulesMatch() {
 const adopted = canonicalModulesMatch();
 
 export function runtimeModule(path) {
-  return adopted
-    ? pathToFileURL(join(canonicalRoot, path)).href
-    : new URL(`./${path.replace(/(?<=\.)js$/, "mjs")}`, import.meta.url).href;
+  if (adopted) return pathToFileURL(join(canonicalRoot, path)).href;
+  return new URL(`./${path.replace(/(?<=\.)js$/, "mjs")}`, import.meta.url).href;
 }

@@ -3,8 +3,8 @@ cli:
   version: 12.0.0
 standards:
   repository: https://github.com/lutzseverino/repo-canon
-  version: v0.34.0
-  commit: 186bdf19275da7f7308435baeba6a8bc26cc23cd
+  version: v0.35.0
+  commit: a05ba9a12b94d4af8ba863d19c9c990b6e9f299a
 profile: factory
 platform: github
 checks: github

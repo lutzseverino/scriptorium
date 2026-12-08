@@ -60,24 +60,22 @@ Runs hand off through the issue's workflow state and pull request:
 
 1. **Trigger.** A person whose current repository role the host authorizes
    starts triage by opening the issue or applying `state:triage`; an agent on
-   their account counts as that person. The issue-contract workflow's fallback
-   never triggers triage, so an outside reporter's issue waits for that person.
-2. **Triage** ends with `state:ready` and the labels readiness needs, accepting
-   its own brief or the exact revision of a holding direct contract it
-   reviewed and did not write, or in a `state:` stop.
-3. **Readiness** starts implement when applied by a person or the factory's
-   own triage run under the GitHub rules' Readiness roles, for its own brief or
-   a direct contract it reviewed. Other bot/App readiness never starts a run,
-   even if validator-approved. An orchestrating agent on such an account
-   applies no readiness: it stops at acceptance under `triage` and never
-   reports factory work started.
+   their account counts as that person. An outside reporter's issue waits for
+   that person.
+2. **Triage** ends with the grant application and its result labels, or a
+   stop. Triage removes `state:triage` when it accepts its own brief or a direct
+   contract it independently reviewed. Acceptance at the same revision reuses a
+   kept grant.
+3. **Readiness** starts implementation when the issue carries `state:ready`,
+   the validator's grant matches the latest application and current observed
+   source, and no workflow stop is present. The host checks these live facts;
+   the validator judges grant authority under the GitHub rules' Readiness roles.
 4. **Implement** ends at a draft pull request, which starts review on it.
 5. **Review** ends in a merge, a hand-back to implement on the same pull
    request, a stop at an owner gate, or a `state:grill` stop for a wrong or
    ambiguous contract. When its rounds do not converge, the issue gets
    `factory:failed`.
-6. **A `state:` stop** leaves the issue with whoever must answer until a
-   person applies its next state, as Questions and stops says.
+6. **A stop** holds work until answered under Questions and stops.
 
 ## Implementation inputs
 
@@ -94,7 +92,7 @@ Before publishing triage, the host verifies the repository's mode and cutoff.
 Preparation retains legacy comment publication and v1 authorization. Follow
 the GitHub rules' Agent Brief section for content-selected precedence and their
 Labels and Readiness roles sections for classification-only categories and
-authenticated source-change approval invalidation. An explicit per-repository cutoff activates body publication, v2 decisions and rejection of
+authenticated source-change grant invalidation. An explicit per-repository cutoff activates body publication and rejection of
 new comment contracts together, after a bridge reader/poster is installed.
 Freeze new/revised publication during complete inventory and its final re-read;
 include held and skip-routed issues. Unknown mode or proof holds publication.
@@ -105,7 +103,7 @@ proof, publishes the body, and posts separate immutable exact-revision
 attestation evidence with one configured run marker. Mutable run reports never
 replace contract evidence. Wait for the validator's matching body/proof notice,
 then request readiness and wait for approval of that current event. Consume the
-validator's verified v2 association; never parse a competing contract or infer
+validator's verified factory-triage association; never parse a competing contract or infer
 authority from an app author. Retain the exact unchanged inventoried legacy
 exception indefinitely; edits move it into the body, and deletion cannot resurrect it.
 In the contribution guide's split case, compatible release/adoption/host
@@ -212,6 +210,7 @@ fit, choose the one the host declares narrower than another fitting model,
 otherwise the cheaper one. The host owns the fit, narrower-model and cost
 information; Repo Canon supplies no model ranking or task-difficulty ladder.
 The one-line model reason identifies the actual guidance used.
+Model guidance states fit and cost, never provider usage.
 
 A model without guidance is never chosen by judgment: it runs only when the
 owner explicitly names it for a launch or as a configured default. When guidance
@@ -219,8 +218,17 @@ leaves the choice open, use the configured host default (`models.default`), even
 if unguided, and say in the one-line model reason that guidance did not settle
 the choice.
 
-For model resolution, fallback and provider diversity, follow
-[Scriptorium's model selection documentation](https://github.com/lutzseverino/scriptorium/blob/scriptorium-v4.3.0/docs/usage/host.md#model-selection).
+A hand launch establishes its own model authority and checks applicable
+readiness, blockers, repository and owner holds, host capabilities and provider
+admission gates before launching. A selected issue model is binding: run it or
+wait. Status observations, including partial provider-only advice, grant no
+permission to substitute a model. When a fitting provider is draining or
+paused, wait, or choose another fitting model only when the launch's authority
+permits that choice. Never choose an unfitting model to avoid a hold.
+
+For model resolution, fallback, provider diversity and hand-launch limits, follow
+[Scriptorium v5.0.0's model selection documentation](https://github.com/lutzseverino/scriptorium/blob/scriptorium-v5.0.0/docs/usage/host.md#model-selection)
+and [model advice limits](https://github.com/lutzseverino/scriptorium/blob/scriptorium-v5.0.0/docs/usage/host.md#model-advice).
 
 The chosen model label uses
 `model:<slug>` or `model:<provider>/<slug>`, optionally followed by
@@ -454,26 +462,23 @@ state to whoever must answer: `state:owner` for the owner's answer,
 outside reporter holds. A factory run asks for that state in its run result.
 Work without an issue uses no state label.
 
-A person answers a stop by applying the issue's next state, or by closing the
-issue; the one-state rule replaces the stop. Each stop names the exact next
-state that answers it, one of these:
+A person answers a stop by removing its label, swapping it for
+`state:triage` or `state:carried`, or closing the issue. Each stop names the
+applicable action:
 
-- `state:ready` at the unchanged approved contract resumes the stopped work:
-  the same work and pull request on a current base, whether the pull request
-  is open or closed unmerged; the factory never opens a replacement. An answer
-  that changes the implementation contract first needs the edited revision's
-  validator notice, independent review and renewed readiness under the
-  planning rules; an unchanged contract needs none. Skipped work resumes
-  as Skipped work says.
-- `state:triage` starts triage again.
-- `state:carried` holds the request, as State labels says.
+- Removing the stop at the unchanged contract lets a still-current grant
+  resume the same work and pull request. The factory uses live labels and
+  waits for a current source observation. If the answer changes the selected
+  source, the new revision needs its validator notice, independent review and
+  a new grant. Skipped work resumes as Skipped work says.
+- Swapping to `state:triage` starts triage again, including beside a kept grant.
+- Swapping to `state:carried` holds the request under State labels.
+- Closing ends open-issue work. The validator leaves workflow and factory labels
+  with their writers.
 
-After the grill settles a `state:grill` request, an authorized person applies
-`state:triage` to return it to triage, or applies readiness through the normal
-exact-revision acceptance route for a published or revised contract. There is
-no separate grill-removal or comment trigger; a comment alone starts nothing.
-The reporter answers a `state:reporter` stop by replying on the issue, which
-still starts triage; an authorized person may apply `state:triage` instead.
+An authorized person removes or swaps `state:grill` after the grill settles
+the decision. The reporter provides their fact on the issue and the responder
+clears or swaps `state:reporter` through the same actions.
 
 An agent that stops without a pull request and without a `state:` stop posts a
 stop note on the issue under the `comments` rules.

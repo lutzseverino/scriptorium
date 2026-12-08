@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 
 import { readFile } from "node:fs/promises";
+import {
+  metadataEditAnnotation,
+  metadataEditDigest,
+} from "./validate-pr-metadata.mjs";
 import { connect } from "../../vendor/postern/postern.mjs";
 import {
   actionsValidatorLogin,
@@ -24,13 +28,31 @@ export async function githubValidation(
     await readFile(environment.GITHUB_EVENT_PATH, "utf8"),
   );
   if (kind === "pr-metadata") {
-    return validate({
+    const pull = payload.pull_request;
+    const result = await validate({
       kind,
       pullRequest: {
-        title: payload.pull_request?.title,
-        body: payload.pull_request?.body,
+        title: pull?.title,
+        body: pull?.body,
       },
     });
+    if (
+      result === 0 &&
+      environment.GITHUB_EVENT_NAME === "pull_request_target" &&
+      payload.action === "edited" &&
+      payload.changes?.body &&
+      Number.isSafeInteger(pull.number) &&
+      /^[0-9a-f]{40}$/.test(pull.head?.sha ?? "")
+    ) {
+      const digest = metadataEditDigest({
+        number: pull.number,
+        head: pull.head.sha,
+        title: pull.title,
+        body: pull.body,
+      });
+      console.log(`::notice title=${metadataEditAnnotation}::${digest}`);
+    }
+    return result;
   }
   const connectionOptions = {
     credential: environment.GITHUB_TOKEN,

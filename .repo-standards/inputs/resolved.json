@@ -384,6 +384,99 @@
               "timeout-seconds": 30
             }
           }
+        },
+        {
+          "id": "issue-contract-evaluation",
+          "run": {
+            "executable": "node",
+            "script": "operations/setup-issue-contract-evaluation.mjs",
+            "resources": [
+              "operations/lib/issue-contract-evaluation.mjs",
+              "operations/lib/github-operation.mjs",
+              "operations/lib/canonical-labels.mjs",
+              "operations/lib/factory-labels.mjs",
+              "operations/lib/rendered-markdown.mjs",
+              ".agents/skills/babysit/platform.mjs",
+              ".agents/skills/babysit/required-checks.mjs",
+              ".agents/skills/babysit/trusted-result-account.mjs",
+              ".agents/skills/babysit/runtime-module.mjs",
+              ".agents/skills/babysit/runtime/module-digests.json",
+              ".github/workflows/issue-contracts.yml",
+              ".github/scripts/validate.mjs",
+              "scripts/issue-contract-sources.mjs",
+              "scripts/issue-contract-store.mjs",
+              "test/fixtures/issue-contract-v5.schema.json",
+              "vendor/repo-canon/validate.mjs",
+              "vendor/repo-canon/validate-issue-contract.mjs",
+              "vendor/postern/postern.mjs",
+              "vendor/postern/LICENSE",
+              "vendor/postern/README.md",
+              "vendor/marked/marked.esm.js",
+              "vendor/marked/LICENSE",
+              "vendor/parse5/parse5.esm.js",
+              "vendor/parse5/LICENSE.parse5",
+              "vendor/parse5/LICENSE.entities",
+              "LICENSE",
+              "THIRD_PARTY_NOTICES.md",
+              "vendor/mattpocock-skills/LICENSE",
+              "vendor/humanlayer-skills/LICENSE"
+            ],
+            "arguments": []
+          },
+          "prerequisite": {
+            "version-arguments": [
+              "--version"
+            ],
+            "version": ">=24.0.0 <25.0.0 || >=26.0.0 <27.0.0"
+          },
+          "timeout-seconds": 900,
+          "remote-setup": {
+            "probe": {
+              "run": {
+                "executable": "node",
+                "script": "operations/probe-issue-contract-evaluation.mjs",
+                "resources": [
+                  "operations/lib/issue-contract-evaluation.mjs",
+                  "operations/lib/github-operation.mjs",
+                  "operations/lib/canonical-labels.mjs",
+                  "operations/lib/factory-labels.mjs",
+                  "operations/lib/rendered-markdown.mjs",
+                  ".agents/skills/babysit/platform.mjs",
+                  ".agents/skills/babysit/required-checks.mjs",
+                  ".agents/skills/babysit/trusted-result-account.mjs",
+                  ".agents/skills/babysit/runtime-module.mjs",
+                  ".agents/skills/babysit/runtime/module-digests.json",
+                  ".github/workflows/issue-contracts.yml",
+                  ".github/scripts/validate.mjs",
+                  "scripts/issue-contract-sources.mjs",
+                  "scripts/issue-contract-store.mjs",
+                  "test/fixtures/issue-contract-v5.schema.json",
+                  "vendor/repo-canon/validate.mjs",
+                  "vendor/repo-canon/validate-issue-contract.mjs",
+                  "vendor/postern/postern.mjs",
+                  "vendor/postern/LICENSE",
+                  "vendor/postern/README.md",
+                  "vendor/marked/marked.esm.js",
+                  "vendor/marked/LICENSE",
+                  "vendor/parse5/parse5.esm.js",
+                  "vendor/parse5/LICENSE.parse5",
+                  "vendor/parse5/LICENSE.entities",
+                  "LICENSE",
+                  "THIRD_PARTY_NOTICES.md",
+                  "vendor/mattpocock-skills/LICENSE",
+                  "vendor/humanlayer-skills/LICENSE"
+                ],
+                "arguments": []
+              },
+              "prerequisite": {
+                "version-arguments": [
+                  "--version"
+                ],
+                "version": ">=24.0.0 <25.0.0 || >=26.0.0 <27.0.0"
+              },
+              "timeout-seconds": 90
+            }
+          }
         }
       ],
       "kind": "repository",
@@ -449,6 +542,14 @@
       "kind": "file",
       "target": "vendor/repo-canon/validate-issue-contract.mjs",
       "exact": "vendor/repo-canon/validate-issue-contract.mjs"
+    },
+    {
+      "id": "issue-contract-verdict-schema",
+      "checks": [],
+      "fixes": [],
+      "kind": "file",
+      "target": "test/fixtures/issue-contract-v5.schema.json",
+      "exact": "test/fixtures/issue-contract-v5.schema.json"
     },
     {
       "id": "issue-contract-workflow",

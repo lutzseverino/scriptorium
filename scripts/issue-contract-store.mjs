@@ -262,6 +262,7 @@ export async function saveContractSourceRecord(
   number,
   facts,
   record,
+  persist = true,
 ) {
   if (!record || same(record, facts.record)) return;
   if (
@@ -286,14 +287,16 @@ export async function saveContractSourceRecord(
     throw new Error(
       "Cannot reset durable contract migration, retirement or original intake.",
     );
-  const write = await put(
-    connection,
-    `issues/${number}.json`,
-    record,
-    facts.recordSha,
-  );
+  if (persist) {
+    const write = await put(
+      connection,
+      `issues/${number}.json`,
+      record,
+      facts.recordSha,
+    );
+    facts.recordSha = write.content.sha;
+  }
   facts.record = record;
-  facts.recordSha = write.content.sha;
 }
 
 // Host-side prepublication operation, before replacing intake. The model
@@ -306,6 +309,7 @@ export async function captureContractIntake(
   issue,
   edits,
   writerProof = null,
+  { persist = true } = {},
 ) {
   if (
     !facts.trusted ||
@@ -322,7 +326,7 @@ export async function captureContractIntake(
       triageResult,
     );
     const record = { ...facts.record, intake };
-    await saveContractSourceRecord(connection, number, facts, record);
+    await saveContractSourceRecord(connection, number, facts, record, persist);
     return record;
   }
   if (facts.receipt.issues.some((entry) => entry.number === number))
@@ -358,7 +362,7 @@ export async function captureContractIntake(
       issue.nodeId,
       triageResult,
     );
-  await saveContractSourceRecord(connection, number, facts, record);
+  await saveContractSourceRecord(connection, number, facts, record, persist);
   return record;
 }
 
@@ -576,15 +580,15 @@ export async function installContractCutoff(connection, receipt, inventory) {
 // Repository dispatch needs the same Contents-write host authority as ledger
 // persistence. Its only effect is a fresh trusted evaluation, never acceptance.
 // Retry even when proof was already recorded, so a failed wake is recoverable.
-export async function requestContractEvaluation(connection, number) {
+export async function requestContractEvaluation(connection, number, snapshot) {
   validateEvaluationNumber(number);
-  await evaluationDispatchAvailable(connection);
+  await evaluationDispatchAvailable(connection, snapshot);
   await dispatchContractEvaluation(connection, number);
 }
 
-// Seam (deferred): direct off-Actions evaluation adapter; consumers: 1; extract at 3.
-async function evaluationDispatchAvailable(connection) {
-  const snapshot = await pinnedFiles(connection, {
+// Seam (deferred): direct off-Actions evaluation adapter; consumers: 2; extract at 3.
+async function evaluationDispatchAvailable(connection, snapshot) {
+  snapshot ??= await pinnedFiles(connection, {
     requiredChecks: requiredChecksTarget,
   });
   if (snapshot.files.requiredChecks === null)

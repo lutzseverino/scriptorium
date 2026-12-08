@@ -57,7 +57,11 @@ Triagers and grill sessions follow the [planning rules](.repo-standards/rules/pl
 
 ## Readiness
 
-Reviewers accept exact contract revisions under the [planning rules](.repo-standards/rules/planning.md#readiness).
+Reviewers accept the exact contract revision named in the validator's notice.
+Apply `state:ready` and remove `state:triage` when granting. The validator
+records the grant and the application event, and all labels remain under their
+writers' control. See the [planning rules](.repo-standards/rules/planning.md#readiness) and
+[readiness roles](.repo-standards/rules/github-repository-configuration.md#readiness-roles).
 
 ## Development setup
 
