@@ -285,7 +285,8 @@ export function createGitHubQuotaObservation(report: (line: string) => void) {
       return await operations.run({ repository, responses }, call);
     } catch (error) {
       if (error instanceof PlatformError && error.reason === "rateLimited") {
-        // Postern includes the REST method and path in HTTP status errors.
+        // Postern includes the REST method and path in HTTP status errors; the
+        // quota port's raw GraphQL rate-limit errors reuse that format.
         // This distinguishes sibling requests made by a parallel operation.
         // A GraphQL result error can only come from the operation's latest page.
         const source = error.message.startsWith(

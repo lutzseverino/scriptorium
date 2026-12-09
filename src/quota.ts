@@ -216,6 +216,9 @@ export function createQuota(ports: Ports) {
   };
 }
 
+// Mirrors Postern 1.3.0's private GraphQL rate-limit type and retry-time reads
+// for raw responses, which Postern returns unclassified.
+// Seam (deferred): raw GraphQL rate-limit classification; consumers: 1 (quota); extract upstream at 3.
 function graphQLRateLimited({ data }: TransportResponse): boolean {
   const errors = (data as { errors?: unknown } | null)?.errors;
   return (
