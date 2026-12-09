@@ -64,6 +64,7 @@ import {
   isStopped,
   stopLabels,
   transition,
+  type Labels,
 } from "./label-roles.ts";
 import { readModelPolicy, type ModelPolicy } from "./model-policy.ts";
 import {
@@ -256,6 +257,8 @@ type HostRun = Run & {
     reason: string;
     stopped?: true;
     ownerLabelAdded?: string;
+    ownerLabelBaseline?: number | null;
+    answered?: true;
     readyAtStop?: true;
   };
   // PR/head pairs whose automatic merge recovery has already launched.
@@ -854,6 +857,74 @@ export function createHost(
     const tracker = observed.issueTracker;
     const { labels, contractResult } = pass.configuration;
     const { owner, ready } = labels;
+    async function observePublicationAnswer(run: HostRun, issue: Issue) {
+      const wait = run.publicationWait;
+      const label = wait?.ownerLabelAdded ?? owner;
+      if (!wait?.stopped || wait.answered || !label) return;
+      const changes = (await tracker.labelChanges(run.issue)).filter(
+        (change) => change.label === label,
+      );
+      // The write intent survives an interrupted add. Check which events
+      // followed it, so an older removal cannot answer the new stop.
+      const baseline = changes.findIndex(
+        ({ id }) => id === wait.ownerLabelBaseline,
+      );
+      const sinceStop =
+        wait.ownerLabelBaseline === undefined
+          ? changes.slice(-1)
+          : changes.slice(baseline + 1);
+      if (
+        sinceStop.some(({ action }) => action === "removed") ||
+        (!issue.labels.includes(label) &&
+          (sinceStop.length > 0 || !wait.ownerLabelAdded))
+      ) {
+        wait.answered = true;
+        record(run);
+      }
+    }
+
+    async function releasePublicationClaim(issue: Issue) {
+      const released = transition(labels, "release").remove;
+      if (released.some((label) => issue.labels.includes(label))) {
+        await platform.transition(issue.number, "release", issue.labels);
+        issue.labels = issue.labels.filter(
+          (label) => !released.includes(label),
+        );
+      }
+    }
+
+    async function reportInactivePublication(
+      run: HostRun,
+      issue: Issue,
+      repository: Repository,
+      handDelivery: boolean,
+    ) {
+      if (run.publicationWait?.stopped)
+        await reconcilePublicationHold(tracker, run.issue);
+      const { facts, mention } = await stopProjection(
+        pass,
+        repository,
+        issue,
+        undefined,
+        { observed: true },
+      );
+      await platform.comments.write(run.issue, {
+        phase: phaseOf(run),
+        facts: {
+          ...facts,
+          reason: facts.waits
+            ? facts.reason
+            : handDelivery
+              ? "Hand delivery; triage publication is retained"
+              : "Publication stop answered; triage publication is retained",
+          evidence: run.publication?.evidence?.url,
+          notice: run.publication?.notice,
+        },
+        mention,
+      });
+      await releasePublicationClaim(issue);
+    }
+
     async function reportPublicationWait(
       run: HostRun,
       issue: Issue,
@@ -885,7 +956,13 @@ export function createHost(
       }
 
       const addOwner = !issue.labels.includes(owner);
-      wait.stopped = true;
+      if (!wait.stopped) {
+        wait.ownerLabelBaseline =
+          (await tracker.labelChanges(run.issue)).findLast(
+            (change) => change.label === owner,
+          )?.id ?? null;
+        wait.stopped = true;
+      }
       if (addOwner) {
         wait.ownerLabelAdded = owner;
         if (issue.labels.includes(ready) && run.publication?.readyRequested)
@@ -903,13 +980,7 @@ export function createHost(
         facts: { ...facts, state: "stopped", reason: stopReason, waits: owner },
         mention: "maintainers",
       });
-      const released = transition(labels, "release").remove;
-      if (released.some((label) => issue.labels.includes(label))) {
-        await platform.transition(run.issue, "release", issue.labels);
-        issue.labels = issue.labels.filter(
-          (label) => !released.includes(label),
-        );
-      }
+      await releasePublicationClaim(issue);
     }
 
     let observedIssues:
@@ -1124,6 +1195,24 @@ export function createHost(
           // Publication is an unsettled run's own progress. An issue-local
           // failure must not invalidate the repository read or sibling endings.
           run.ended = null;
+          const handDelivery =
+            run.continuation.runKind === "triage" &&
+            run.result.outcome === "done" &&
+            !run.resultLink &&
+            usesHandDelivery(issue, labels);
+          try {
+            await observePublicationAnswer(run, issue);
+            if (handDelivery) {
+              await reportInactivePublication(run, issue, repository, true);
+              continue;
+            }
+          } catch (error) {
+            if (repositoryWide(error)) throw error;
+            report(
+              `${name}#${run.issue} publication disposition read or report failed; a later pass retries it: ${platformFailureDetail(error)}`,
+            );
+            continue;
+          }
           // Findings are filed before the comment that lists them.
           const { findings } = run.result;
           if (findings) {
@@ -1176,6 +1265,7 @@ export function createHost(
             const wait = run.publicationWait;
             if (
               wait?.readyAtStop &&
+              !wait.answered &&
               run.publication?.readyRequested &&
               wait.ownerLabelAdded &&
               issue.labels.includes(wait.ownerLabelAdded) &&
@@ -1238,7 +1328,9 @@ export function createHost(
           }
           if (link === null) {
             try {
-              await reportPublicationWait(run, issue, waiting);
+              if (run.publicationWait?.answered)
+                await reportInactivePublication(run, issue, repository, false);
+              else await reportPublicationWait(run, issue, waiting);
             } catch (error) {
               if (repositoryWide(error)) throw error;
               report(
@@ -1257,8 +1349,13 @@ export function createHost(
           if (consolidatedAcceptance) consolidated = true;
           try {
             if (run.publicationWait) {
-              const { stopped, ownerLabelAdded } = run.publicationWait;
-              if (ownerLabelAdded && issue.labels.includes(ownerLabelAdded)) {
+              const { stopped, ownerLabelAdded, answered } =
+                run.publicationWait;
+              if (
+                !answered &&
+                ownerLabelAdded &&
+                issue.labels.includes(ownerLabelAdded)
+              ) {
                 await platform.removeIssueLabel(run.issue, ownerLabelAdded);
                 issue.labels = issue.labels.filter(
                   (label) => label !== ownerLabelAdded,
@@ -2953,7 +3050,14 @@ export function createHost(
               readyQueue: queues.get(pass.name) ?? null,
               lastClaim: lastClaims.get(pass.name) ?? null,
               publicationHolds: runs.flatMap((run) =>
-                run.repository === pass.name && run.publicationWait
+                run.repository === pass.name &&
+                run.publicationWait &&
+                !run.publicationWait.answered &&
+                !pass.read?.issues.some(
+                  (issue) =>
+                    issue.number === run.issue &&
+                    usesHandDelivery(issue, pass.read!.configuration.labels),
+                )
                   ? [
                       {
                         issue: run.issue,
@@ -3066,6 +3170,14 @@ function repositoryWide(error: unknown): boolean {
     error instanceof QuotaHeld ||
     (error instanceof PlatformError &&
       ["rateLimited", "unauthenticated", "forbidden"].includes(error.reason))
+  );
+}
+
+function usesHandDelivery(issue: Issue, labels: Labels): boolean {
+  return (
+    labels.skip !== undefined &&
+    issue.labels.includes(labels.skip) &&
+    issue.labels.includes(labels.ready)
   );
 }
 

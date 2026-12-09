@@ -58,6 +58,7 @@ import {
   contractFixture,
   contractConfiguration,
   brief as contractBrief,
+  directTicket,
   seamsReleaseFact,
 } from "./contract-fixture.ts";
 
@@ -16807,6 +16808,179 @@ const publicationComment = (protocol: ReturnType<typeof contractFixture>) =>
   protocol.comments.find((c) => c.body.includes('"phases":'))!.body;
 const dispatches = (protocol: ReturnType<typeof contractFixture>) =>
   protocol.writes.filter((write) => write === "dispatch").length;
+
+for (const scenario of [
+  { title: "owner removes the publication stop" },
+  {
+    title: "owner removes the stop before the timeline shows it",
+    delayed: true,
+  },
+  {
+    title: "owner replaces the publication stop with an independent stop",
+    independent: true,
+  },
+  { title: "owner moves a stopped acceptance to hand delivery", hand: true },
+  {
+    title: "owner moves a waiting acceptance to hand delivery before the bound",
+    hand: true,
+    early: true,
+  },
+  {
+    title:
+      "owner moves a waiting acceptance to hand delivery using custom labels",
+    hand: true,
+    early: true,
+    custom: true,
+  },
+]) {
+  test(`retained acceptance when the ${scenario.title}`, async (t) => {
+    const protocol = contractFixture();
+    protocol.controls.mode = "prepared";
+    protocol.controls.direct = true;
+    protocol.controls.reviewAttestations = false;
+    protocol.issue.body = directTicket;
+    protocol.evaluate();
+    const result = protocol.result!;
+    const defaults = contractConfiguration.labels;
+    const owner = scenario.custom ? "work:owner" : defaults.owner!;
+    const ready = scenario.custom ? "work:ready" : defaults.ready;
+    const skip = scenario.custom ? "hand:skip" : "factory:skip";
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, labels: ["state:triage"] }],
+      },
+      remotes: {
+        "acme/widgets": remote(t, {
+          ...kindsFiles,
+          ".scriptorium/config.json": JSON.stringify({
+            ...contractConfiguration,
+            labels: { ...defaults, owner, ready, skip },
+          }),
+        }),
+      },
+      wrapConnection: protocol.wrap,
+    });
+    const ownerChanges = () =>
+      protocol.changes.filter(({ label }) => label === owner);
+    const publicationHolds = () =>
+      protocol.comments.filter(({ body }) =>
+        body.startsWith("<!-- scriptorium:hold:publication -->"),
+      );
+    const attestations = () =>
+      protocol.comments.filter(({ body }) =>
+        body.includes("<!-- repo-canon:review-attestation "),
+      );
+    function handLabel(action: "added" | "removed", label: string) {
+      if (action === "added") protocol.issue.labels.push(label);
+      else
+        protocol.issue.labels = protocol.issue.labels.filter(
+          (l) => l !== label,
+        );
+      protocol.changes.push({
+        id: protocol.changes.length + 1,
+        action,
+        label,
+        actor: { login: "owner", bot: false },
+        time: run.clock.now.toISOString(),
+      });
+      protocol.evaluate({
+        kind: action === "added" ? "labeled" : "unlabeled",
+        actor: { login: "owner" },
+        label,
+      });
+    }
+
+    await run.tick();
+    run.launched[0].finish(undefined, undefined, {
+      outcome: "done",
+      state: ready,
+      revision: (result.contract ?? result).revision,
+      body: "✅ **Contract holds**",
+    });
+    await run.drain();
+    await run.tick();
+    assert.match(publicationComment(protocol), /names no review attestation/);
+    const [attestation] = structuredClone(attestations());
+    assert.ok(attestation);
+
+    if (scenario.early) {
+      assert.ok(protocol.issue.labels.includes("factory:running"));
+      assert.deepEqual(ownerChanges(), []);
+    } else {
+      run.clock.now = new Date("2026-10-09T13:01:00Z");
+      await run.tick();
+      assert.ok(protocol.issue.labels.includes(owner));
+      assert.ok(!protocol.issue.labels.includes("factory:running"));
+      assert.equal(publicationHolds().length, 1);
+      handLabel("removed", owner);
+      if (scenario.delayed) protocol.changes.pop();
+    }
+    if (scenario.independent) handLabel("added", owner);
+    if (scenario.hand) {
+      handLabel("removed", defaults.triage!);
+      handLabel("added", ready);
+      handLabel("added", skip);
+    }
+    const labelHistory = structuredClone(
+      protocol.changes.filter(({ label }) => label !== "factory:running"),
+    );
+    const retained = recordOf(run.state, 4, 1);
+    const publicationRequests = dispatches(protocol);
+    const check = () => {
+      assert.deepEqual(
+        protocol.changes.filter(({ label }) => label !== "factory:running"),
+        labelHistory,
+      );
+      assert.ok(!protocol.issue.labels.includes("factory:running"));
+      assert.equal(
+        protocol.issue.labels.includes(owner),
+        !!scenario.independent,
+      );
+      if (scenario.hand) {
+        assert.deepEqual(protocol.issue.labels, [ready, skip]);
+        assert.equal(dispatches(protocol), publicationRequests);
+      }
+      assert.doesNotMatch(
+        publicationComment(protocol),
+        /Repair the reported reason/,
+      );
+      assert.equal(
+        publicationComment(protocol).includes(`"waits":"${owner}"`),
+        !!scenario.independent,
+      );
+      assert.equal(
+        run.status().repositories[0].ownerWaits.issues.length,
+        scenario.independent ? 1 : 0,
+      );
+      assert.doesNotMatch(held(run, 4) ?? "", /Publication held/);
+      assert.equal(publicationHolds().length, scenario.early ? 0 : 1);
+      if (!scenario.early) assert.match(publicationHolds()[0].body, /Resolved/);
+      const record = recordOf(run.state, 4, 1);
+      assert.deepEqual(record.result, retained.result);
+      assert.deepEqual(record.continuation, retained.continuation);
+      assert.deepEqual(
+        record.publication.evidence,
+        retained.publication.evidence,
+      );
+      assert.deepEqual(
+        record.publication.accepted,
+        retained.publication.accepted,
+      );
+      assert.equal(record.resultPosted, undefined);
+      assert.equal(record.resultLink, undefined);
+      assert.deepEqual(attestations(), [attestation]);
+      assert.equal(run.launched.length, 1);
+    };
+
+    await run.tick();
+    check();
+    run.clock.now = new Date("2026-10-09T13:03:00Z");
+    await run.tick();
+    check();
+    await run.restart().tick();
+    check();
+  });
+}
 
 for (const savedEvidence of [false, true])
   for (const restore of [false, true])
