@@ -1533,11 +1533,11 @@ for (const attempt of [1, 2] as const)
 
 test("an ended run's open pull request keeps its claim unless it needs input", () => {
   for (const attempt of [1, 2] as const)
-    for (const ending of [
-      { timedOut: false },
-      { timedOut: true },
-      { timedOut: false, orphaned: true as const },
-    ])
+    for (const [ending, pastOutcome] of [
+      [{ timedOut: false }, undefined],
+      [{ timedOut: true }, "the run exceeded the time limit of 240 minutes"],
+      [{ timedOut: false, orphaned: true }, "no factory run holds its claim"],
+    ] as const)
       for (const needsInput of [false, true]) {
         const decisions = decide({
           issues: [
@@ -1553,16 +1553,10 @@ test("an ended run's open pull request keeps its claim unless it needs input", (
             }),
           ],
         });
-        // Without a run result, the observed reason says why it ended.
-        const reason = ending.orphaned
-          ? "no factory run holds its claim"
-          : ending.timedOut
-            ? "the run exceeded the time limit of 240 minutes"
-            : undefined;
         assert.deepEqual(decisions[0], {
           kind: needsInput ? "release" : "keep",
           ...at(4),
-          ...(!needsInput && reason && { reason }),
+          ...(!needsInput && pastOutcome && { pastOutcome }),
         });
         assert.deepEqual(launches(decisions), []);
       }
@@ -1702,7 +1696,7 @@ test("a claim no run holds stays while its pull request is open and is released 
       ],
     }),
     [
-      { kind: "keep", ...at(4), reason: "no factory run holds its claim" },
+      { kind: "keep", ...at(4), pastOutcome: "no factory run holds its claim" },
       { kind: "release", ...at(5) },
       { kind: "skip", ...at(4), reason: "claimed by a running factory run" },
     ],
@@ -2394,7 +2388,7 @@ test("a paused-labelled claim no run holds settles as an orphaned claim under th
   ]);
   assert.deepEqual(settle("open"), [
     { kind: "unpause", ...at(4) },
-    { kind: "keep", ...at(4), reason: "no factory run holds its claim" },
+    { kind: "keep", ...at(4), pastOutcome: "no factory run holds its claim" },
   ]);
   assert.deepEqual(settle("merged"), [
     {
@@ -3134,6 +3128,64 @@ test("a reserve raise lifts the drain threshold for new claims only, up to the r
     settings: thresholds,
   });
   assert.equal(running[0].kind, "stop");
+});
+
+test("awaiting merge reports the gate that blocks the current relaunch", () => {
+  const target = {
+    number: 40,
+    headCommit: "a".repeat(40),
+    baseBranch: "main",
+    createdAt: now,
+  };
+  const work = issue(4, claimed);
+  const repo = repository(widgets, [work], { releaseHold: [80] });
+  repo.configuration.labels.skip = "factory:skip";
+  repo.configuration.labels.hold = "factory:hold";
+  const ended = run(4, {
+    ended: { timedOut: false, pullRequest: "open", mergeCandidate: target },
+    ownedPullRequests: [target.number],
+    holdObserved: [80],
+    result: {
+      outcome: "done",
+      body: "PR ready",
+      reason: "held by #80 (exit 9)",
+    },
+  });
+  const assess = (runs = [ended], used = 0) =>
+    decide({
+      repositories: [repo],
+      runs,
+      usage: { "claude-code": used },
+      settings: { caps: { "claude-code": 1 }, pauseThreshold: 95 },
+    });
+  const waits = (decisions: Decision[], reason: RegExp) => {
+    const keep = decisions.find(({ kind }) => kind === "keep");
+    const skip = skipOf(decisions, 4);
+    assert.match(skip ?? "", reason);
+    assert.deepEqual(keep, { kind: "keep", ...at(4), reason: skip });
+    assert.deepEqual(launches(decisions), []);
+  };
+
+  waits(assess(), /release hold \(#80\)/);
+  repo.releaseHold = [];
+  repo.factoryHold = [81];
+  waits(assess(), /factory hold \(#81 /);
+  repo.factoryHold = [];
+  waits(assess([ended, run(6)]), /cap of 1 agent/);
+  waits(assess([ended], 96), /96%.*95% pause threshold/);
+  work.labels = [...claimed, "factory:skip"];
+  waits(assess(), /labelled factory:skip/);
+  work.labels = claimed;
+
+  const admitted = assess();
+  assert.deepEqual(admitted[0], { kind: "keep", ...at(4) });
+  assert.deepEqual(launched(admitted), [`${widgets}#4`]);
+  // An unrelated fresh-pickup refusal says nothing about the open PR's wait.
+  const noCandidate = assess([
+    { ...ended, ended: { timedOut: false, pullRequest: "open" } },
+  ]);
+  assert.deepEqual(noCandidate[0], { kind: "keep", ...at(4) });
+  assert.deepEqual(launches(noCandidate), []);
 });
 
 test("a merge relaunch retains its attempt and model and uses a cap slot at the pause gate", () => {

@@ -1630,17 +1630,22 @@ renewed readiness, a needs-input answer or a host restart. A failed read
 holds implementation and reports the reason. A review that marked its PR
 ready and left it open awaits merge like any other run.
 
-An ended run awaiting merge shows it on the Merge line of its
-[run comment](#run-comments), with why the run ended, and the factory retains
-the claim without a live agent while it waits. The reason is the run result's,
-or, without a result, what the factory observed: the time limit, or that no
-factory run holds the claim. An eligible stale PR gets a merge relaunch as
-described below. Otherwise the owner resolves the pull request by merging or
-closing it; the factory keeps observing the outcome under the table above.
-Merging does not always close the issue. Later polls and host restarts find
-the comment already showing it and edit nothing, and a failed write retries
-on a later pass. A failure, or a stop that waits on a person, also posts an
-action comment.
+While a PR awaits merge, the factory retains its claim without a live agent.
+On each pass, the awaiting-merge decision and the Merge line of the
+[run comment](#run-comments) report any current wait from merge relaunch
+admission, such as a release hold, provider capacity or a skip label.
+When admission establishes no wait, the current reason is omitted. The
+published and saved run results retain why the previous run ended. If the
+run left no result, the factory can still report an observed timeout or an
+open PR whose claim has no associated run. The run comment labels ending
+explanations as past run outcomes alongside the current merge state.
+
+An eligible stale PR gets a merge relaunch as described below. Otherwise the
+owner resolves the pull request by merging or closing it. The factory keeps
+observing the outcome under the table above. Merging does not always close the
+issue. Later polls and host restarts recompute the Merge line, edit the comment
+when it changes and retry a failed write on a later pass. A failure, or a stop
+that waits on a person, also posts an action comment.
 
 The running label and an unsettled host run record are independent pickup
 gates. Removing the running label alone leaves the host record holding the

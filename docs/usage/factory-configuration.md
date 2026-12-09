@@ -758,10 +758,12 @@ shows: implement and merge always, review once the repository turns it on,
 and triage once it ran in the pass. Within a phase, `check` is `x` once it is
 done or merged and a space otherwise; `state` is `running`, `paused`, `done`,
 `stopped`, `carried`, `failed`, `awaiting merge` or `merged`, empty before it
-starts; `reason` can name a pause, a current hold such as an open blocker, a
-failure, why the run ended while its pull request awaits merge, or the state
-label a stop waits in. `reset` is a provider pause's reset. `provider`, `model`, `effort`, `attempt` and `round` are the
-facts of the phase's latest run, `round` only for review and its hand-backs;
+starts. `reason` can name a pause, a current hold such as an open blocker, a
+failure, or the state label a stop waits in. While the merge phase is
+`awaiting merge`, its `reason` is the current merge relaunch wait, when one
+is established. `reset` is a provider pause's reset. `provider`, `model`,
+`effort`, `attempt` and `round` are facts of the phase's latest run, with
+`round` used for review and its hand-backs.
 `standIn` names the chosen model and why a [stand-in](host.md#stand-ins) ran
 instead. `modelDecision` gives the phase's model selection summary, including
 the primary and its source, the model that ran, the reason for an alternative,
@@ -783,17 +785,23 @@ split is dropped whole, and the ellipsis follows the preceding text. Saved
 summaries from earlier versions follow this rule on their next write. When a
 saved summary ends in `…`, repair also removes emphasis openers whose closers
 were cut off and drops any partial span at its end. Rewriting a normalized
-summary leaves it unchanged. `outcome` is
-its summary and reason, joined by `·`, present when it has either; and `unpushable` lists
-the paths the factory cannot push. A merge phase has run facts only for a
-merge relaunch. Outside a phase, these names hold the facts of the latest
+summary leaves it unchanged. `outcome` usually joins the phase's summary and
+reason with `·`. While awaiting merge, the merge phase's `outcome` starts
+with the current wait when present, then includes the merge relaunch's result
+reason or an observed ending without a result, followed by any merge result
+summary. Each historical item has a `past run outcome:` prefix. At that time,
+`outcome` also prefixes the reason of a completed phase this way. For a
+completed merge relaunch with an open pull request, `outcome` prefixes the entire
+summary and reason as a past run outcome. `unpushable` lists the paths the
+factory cannot push. A merge phase has run facts only for a merge relaunch.
+Outside a phase, these names hold the facts of the latest
 written phase, except `icon`, and within a phase a name it lacks is empty
 rather than the written phase's. `result` is the latest run result's body,
 contained as the result's own comment contains it, between two marker lines
 the factory reads back on its next edit; it is empty before any run left one,
 is best inserted once, and the default no longer inserts it.
-`cause`, `failure` and the other reasons remain factory-written English
-phrases.
+`cause`, `failure`, the other reasons and the `past run outcome:` prefix are
+factory-written English phrases.
 
 For `action`, exactly one of `failed`, `stopped` and `gate` is present, the
 occasion's label: the failed label, the stop state that waits on a person, or

@@ -170,7 +170,7 @@ test("an ended run and an orphaned claim settle through one table, in order", ()
   // records no run kind to hand it to review.
   assert.deepEqual(
     settle(claim({ pullRequest: "open", openPullRequest: pr })),
-    [{ kind: "keep", ...at, reason: "no factory run holds its claim" }],
+    [{ kind: "keep", ...at, pastOutcome: "no factory run holds its claim" }],
   );
   assert.deepEqual(
     settle(run({ pullRequest: "open", openPullRequest: pr })),
@@ -493,7 +493,7 @@ test("a run's result comes first, and its platform and branch facts are the fall
   // An orphaned or timed-out run keeps its evidence-based recovery.
   assert.deepEqual(
     settle(run({ ...open, orphaned: true }, { result: invalid })),
-    [{ kind: "keep", ...at, reason: "no factory run holds its claim" }],
+    [{ kind: "keep", ...at, pastOutcome: "no factory run holds its claim" }],
   );
   assert.deepEqual(
     settle(run({ ...open, timedOut: true }, { result: invalid })),
@@ -501,7 +501,7 @@ test("a run's result comes first, and its platform and branch facts are the fall
       {
         kind: "keep",
         ...at,
-        reason: "the run exceeded the time limit of 240 minutes",
+        pastOutcome: "the run exceeded the time limit of 240 minutes",
       },
     ],
   );
@@ -525,7 +525,7 @@ test("a run's result comes first, and its platform and branch facts are the fall
   assert.deepEqual(settle(run({}, { result: invalid }), repository([])), [
     { kind: "release", ...at },
   ]);
-  // Done leaves delivery to the facts, carrying the result's reason.
+  // Done leaves delivery to the facts. Admission supplies any current wait.
   assert.deepEqual(
     settle(
       run(open, {
@@ -533,7 +533,7 @@ test("a run's result comes first, and its platform and branch facts are the fall
       }),
       repository(undefined, false),
     ),
-    [{ kind: "keep", ...at, reason: "checks still ran" }],
+    [{ kind: "keep", ...at }],
   );
   const delivered = run({}, { result: { outcome: "done", body: "x" } });
   assert.deepEqual(settle(delivered), {

@@ -2558,7 +2558,11 @@ export function createHost(
         if (!decision.quiet)
           await tell(pass, issue, {
             phase: "merge",
-            facts: { state: "awaiting merge", reason: decision.reason },
+            facts: {
+              state: "awaiting merge",
+              reason: decision.reason,
+              pastOutcome: decision.pastOutcome,
+            },
           });
         const run = find(decision);
         if (run) record(run);

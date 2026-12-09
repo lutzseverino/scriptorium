@@ -350,15 +350,17 @@ export function settleEnding(
       if (run.continuation.runKind !== "review" || open.draft)
         return [{ kind: "keep", ...at, quiet: true }];
     }
-    // Without a result, the reason is what the host observed.
-    const reason = valid
-      ? valid.reason
-      : facts.orphaned
-        ? "no factory run holds its claim"
-        : facts.timedOut
-          ? limit
-          : undefined;
-    return [{ kind: "keep", ...at, ...(reason && { reason }) }];
+    const observedEnding = facts.orphaned
+      ? "no factory run holds its claim"
+      : facts.timedOut
+        ? limit
+        : undefined;
+    // The keep replaces the merge phase's reason. Earlier phases still
+    // show their own result reasons.
+    const pastOutcome = valid
+      ? run.continuation.mergeRelaunch && valid.reason
+      : observedEnding;
+    return [{ kind: "keep", ...at, ...(pastOutcome && { pastOutcome }) }];
   }
   if (facts.unpushedChanges?.length)
     return fail(

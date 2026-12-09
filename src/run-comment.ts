@@ -72,6 +72,7 @@ const words = {
 export type PhaseFacts = {
   state?: keyof typeof states;
   reason?: string;
+  pastOutcome?: string;
   reset?: string | null;
   provider?: string;
   model?: string;
@@ -1019,9 +1020,16 @@ export function issueComments(
     const unset = Object.fromEntries(
       lineNames.map((name) => [name, undefined]),
     );
+    const awaitingMerge = state.phases.merge?.state === "awaiting merge";
+    const pastOutcome = (text: string | undefined) =>
+      text ? `past run outcome: ${text}` : undefined;
     const values = (name: Phase) => {
-      const { modelDecision, modelSummary, ...facts } =
-        state.phases[name] ?? {};
+      const {
+        modelDecision,
+        modelSummary,
+        pastOutcome: pastEnding,
+        ...facts
+      } = state.phases[name] ?? {};
       const done = facts?.state === "done" || facts?.state === "merged";
       const round = facts?.round;
       const handedBack =
@@ -1031,8 +1039,13 @@ export function issueComments(
           .some((earlier) => (state.phases[earlier]?.round ?? 0) > round);
       const summary = state.entries ? safeLine(facts?.summary) : facts?.summary;
       const reason = state.entries ? safeLine(facts?.reason) : facts?.reason;
-      const outcome = [summary, reason]
-        .filter((text) => text !== undefined && text !== "")
+      const ending = state.entries ? safeLine(pastEnding) : pastEnding;
+      const outcome = (
+        facts.state === "awaiting merge"
+          ? [reason, pastOutcome(ending), pastOutcome(summary)]
+          : [summary, awaitingMerge && done ? pastOutcome(reason) : reason]
+      )
+        .filter(Boolean)
         .join(" · ");
       return {
         ...unset,
@@ -1044,7 +1057,10 @@ export function issueComments(
         modelDecision: modelDecision
           ? safeLine(describeModelDecision(modelDecision))
           : modelSummary,
-        outcome: outcome || undefined,
+        outcome:
+          (name === "merge" && facts.state === "done"
+            ? pastOutcome(outcome)
+            : outcome) || undefined,
         check: done ? "x" : " ",
       };
     };
@@ -1169,6 +1185,7 @@ export function issueComments(
         [update.phase]: {
           ...phasesBefore[update.phase],
           reason: undefined,
+          pastOutcome: undefined,
           reset: undefined,
           waits: undefined,
           unpushable: undefined,
