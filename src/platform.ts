@@ -98,6 +98,15 @@ export type MergeRelaunch = Pick<
 // Branches are included when requested, and only for this repository's PRs.
 export type LabelledItem = { number: number; headBranch?: string };
 
+// Work the skip role excludes: a PR carrying it, or, naming the open issue
+// carrying it, a PR whose closing reference names that issue or the issue's
+// run branch, which has no PR number.
+export type SkippedWork = {
+  number?: number;
+  headBranch?: string;
+  issue?: number;
+};
+
 export type ImplementationHead = Pick<MergeRelaunch, "number"> & {
   headCommit?: string;
   implementedBy?: string;
@@ -597,16 +606,27 @@ export function repositoryPlatform(
   // The items of one kind carrying `label`. Postern has no
   // label-filtered listing port, so this GitHub fact stays on its
   // authenticated transport, including every page of the labelled set. An
-  // incomplete or malformed set never reads as a smaller one.
+  // incomplete or malformed set never reads as a smaller one. `branches`
+  // reads open and closed PRs with their heads; `closedBy` reads open issues
+  // with their unmerged closing PRs from this repository, open or closed.
   async function readLabelled(
     operation: string,
     kind: "issues" | "pullRequests",
     label: string,
     subject: string,
-    includeReopenableBranches = false,
-  ): Promise<LabelledItem[]> {
+    shape: "numbers" | "branches" | "closedBy" = "numbers",
+  ): Promise<(LabelledItem & { closedBy?: LabelledItem[] })[]> {
     const [owner, name] = path.split("/");
-    const items = new Map<number, LabelledItem>();
+    const items = new Map<
+      number,
+      LabelledItem & { closedBy?: LabelledItem[] }
+    >();
+    const fields = {
+      numbers: "",
+      branches: "headRefName isCrossRepository",
+      closedBy:
+        "closedByPullRequestsReferences(first: 100, includeClosedPrs: true) { totalCount nodes { number headRefName isCrossRepository state repository { nameWithOwner } } }",
+    }[shape];
     let after: string | null = null;
     const cursors = new Set<string>();
     for (;;) {
@@ -616,9 +636,9 @@ export function repositoryPlatform(
         body: {
           query: `query ${operation}($owner: String!, $name: String!, $label: String!, $after: String) {
               repository(owner: $owner, name: $name) {
-                ${kind}(first: 100, after: $after, states: ${includeReopenableBranches ? "[OPEN, CLOSED]" : "OPEN"}, labels: [$label]) {
+                ${kind}(first: 100, after: $after, states: ${shape === "branches" ? "[OPEN, CLOSED]" : "OPEN"}, labels: [$label]) {
                   totalCount
-                  nodes { number ${includeReopenableBranches ? "headRefName isCrossRepository" : ""} }
+                  nodes { number ${fields} }
                   pageInfo { hasNextPage endCursor }
                 }
               }
@@ -626,13 +646,21 @@ export function repositoryPlatform(
           variables: { owner, name, label, after },
         },
       });
+      type PullRequestNode = {
+        number?: unknown;
+        headRefName?: unknown;
+        isCrossRepository?: unknown;
+        state?: unknown;
+        repository?: { nameWithOwner?: unknown };
+      };
       type Page = {
         totalCount?: number;
-        nodes?: {
-          number: number;
-          headRefName?: unknown;
-          isCrossRepository?: unknown;
-        }[];
+        nodes?: (PullRequestNode & {
+          closedByPullRequestsReferences?: {
+            totalCount?: unknown;
+            nodes?: PullRequestNode[];
+          };
+        })[];
         pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
       };
       const result = response.data as {
@@ -645,6 +673,21 @@ export function repositoryPlatform(
           "invalidResponse",
           `${subject} could not be read completely`,
         );
+      const branchItem = (node: PullRequestNode): LabelledItem => {
+        const { number, headRefName, isCrossRepository } = node ?? {};
+        if (
+          !Number.isSafeInteger(number) ||
+          (number as number) <= 0 ||
+          typeof headRefName !== "string" ||
+          headRefName.length === 0 ||
+          typeof isCrossRepository !== "boolean"
+        )
+          throw invalid();
+        return {
+          number: number as number,
+          ...(!isCrossRepository && { headBranch: headRefName }),
+        };
+      };
       if (
         result?.errors ||
         !page ||
@@ -655,21 +698,35 @@ export function repositoryPlatform(
       )
         throw invalid();
       for (const node of page.nodes) {
+        const number = node?.number;
+        if (!Number.isSafeInteger(number) || (number as number) <= 0)
+          throw invalid();
+        if (shape === "branches") {
+          items.set(number as number, branchItem(node));
+          continue;
+        }
+        if (shape === "numbers") {
+          items.set(number as number, { number: number as number });
+          continue;
+        }
+        const references = node.closedByPullRequestsReferences;
         if (
-          !Number.isSafeInteger(node?.number) ||
-          node.number <= 0 ||
-          (includeReopenableBranches &&
-            (typeof node.headRefName !== "string" ||
-              node.headRefName.length === 0 ||
-              typeof node.isCrossRepository !== "boolean"))
+          !Array.isArray(references?.nodes) ||
+          references.nodes.length !== references.totalCount
         )
           throw invalid();
-        items.set(node.number, {
-          number: node.number,
-          ...(node.isCrossRepository === false &&
-            typeof node.headRefName === "string" && {
-              headBranch: node.headRefName,
-            }),
+        items.set(number as number, {
+          number: number as number,
+          closedBy: references.nodes.flatMap((pr) => {
+            const item = branchItem(pr);
+            const repository = pr.repository?.nameWithOwner;
+            if (typeof repository !== "string" || typeof pr.state !== "string")
+              throw invalid();
+            return repository.toLowerCase() === path.toLowerCase() &&
+              pr.state !== "MERGED"
+              ? [item]
+              : [];
+          }),
         });
       }
       if (!page.pageInfo.hasNextPage) {
@@ -736,15 +793,30 @@ export function repositoryPlatform(
     },
 
     // Include closed unmerged PRs because an answered stop can reopen them.
-    async readSkippedPullRequests(): Promise<LabelledItem[]> {
+    // An open skipped issue excludes its run branch and the PRs closing it.
+    async readSkippedPullRequests(): Promise<SkippedWork[]> {
       if (labels.skip === undefined) return [];
-      return readLabelled(
+      const pullRequests = await readLabelled(
         "FactorySkippedPullRequests",
         "pullRequests",
         labels.skip,
         "Skipped pull requests",
-        true,
+        "branches",
       );
+      const issues = await readLabelled(
+        "FactorySkippedIssues",
+        "issues",
+        labels.skip,
+        "Skipped issues",
+        "closedBy",
+      );
+      return [
+        ...pullRequests,
+        ...issues.flatMap(({ number: issue, closedBy = [] }) => [
+          { headBranch: runBranch(issue), issue },
+          ...closedBy.map((pr) => ({ ...pr, issue })),
+        ]),
+      ];
     },
 
     // The open issues and PRs carrying the factory hold label. Issues and

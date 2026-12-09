@@ -33,7 +33,7 @@ import {
   type ImplementationHead,
   type MergeRelaunch,
   type InputResume,
-  type LabelledItem,
+  type SkippedWork,
 } from "./platform.ts";
 import {
   noTriageTrigger,
@@ -218,8 +218,9 @@ export type Repository = {
   // Absent entries get a prepared checkout. Null means a retained clone's
   // checked-out branch could not be established.
   retainedCloneBranches?: ReadonlyMap<number, string | null>;
-  // Open or reopenable PRs carrying skip. Null means the label read failed.
-  skippedPullRequests?: LabelledItem[] | null;
+  // Open or reopenable PRs carrying skip, and the run branches and PRs linked
+  // to open issues carrying it. Null means the label read failed.
+  skippedPullRequests?: SkippedWork[] | null;
   // Open labelled PR numbers; null means the configured hold read failed.
   releaseHold?: number[] | null;
   // Open issue and PR numbers carrying `labels.hold`; null means the
@@ -1433,14 +1434,19 @@ function pullRequestExclusion(
   const triage = launch.runKind === "triage";
   if (skip === undefined) return null;
   if (skippedPullRequests === null) return "PR skip labels could not be read";
-  // Snapshot callers without a separate label read use the PR inventory.
-  const skipped =
+  // Snapshot callers without a separate label read use the inventory, where
+  // an issue links only its run branch. The admitted issue's own skip is its
+  // continuation's exclusion.
+  const skipped = (
     skippedPullRequests ??
-    repository.issues.flatMap((item) =>
-      item.pullRequest && item.labels.includes(skip)
-        ? [item.pullRequest.target]
-        : [],
-    );
+    repository.issues.flatMap((item): SkippedWork[] =>
+      !item.labels.includes(skip)
+        ? []
+        : item.pullRequest
+          ? [item.pullRequest.target]
+          : [{ headBranch: runBranch(item.number), issue: item.number }],
+    )
+  ).filter((work) => work.issue !== issue.number);
   if (skipped.length === 0) return null;
 
   const numbers = new Set<number>();
@@ -1469,12 +1475,19 @@ function pullRequestExclusion(
   }
   const target = skipped.find(
     ({ number, headBranch }) =>
-      numbers.has(number) ||
+      (number !== undefined && numbers.has(number)) ||
       (headBranch !== undefined && branches.has(headBranch)),
   );
   if (!target) return null;
   const stage = kind === "review" || kind === "handBack" ? "merge" : kind;
-  return `PR #${target.number} is ${exclusionReason([skip], labels, stage)}`;
+  const reason = exclusionReason([skip], labels, stage);
+  const work =
+    target.number === undefined
+      ? `branch ${target.headBranch}`
+      : `PR #${target.number}`;
+  return target.issue === undefined
+    ? `${work} is ${reason}`
+    : `${work} is linked to issue #${target.issue}, which is ${reason}`;
 }
 
 function skipped(
