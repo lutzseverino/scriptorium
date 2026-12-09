@@ -104,6 +104,17 @@ const reference = (nameWithOwner: string, number: number, state = "OPEN") => ({
   repository: { nameWithOwner },
 });
 
+function inventoryPage(total: unknown, nodes: unknown[], next?: string) {
+  return {
+    subIssuesSummary: { total, completed: total },
+    subIssues: {
+      ...page(nodes),
+      totalCount: total,
+      ...(next && { pageInfo: { hasNextPage: true, endCursor: next } }),
+    },
+  };
+}
+
 // An open issue node as GitHub's GraphQL API answers it. Its body names a
 // parent and a blocker that no native link has.
 function issueNode(number: number, details: Record<string, unknown> = {}) {
@@ -420,6 +431,8 @@ function v5Platform(
     parent?: boolean;
     linkActor?: string;
     author?: string;
+    children?: ReturnType<typeof reference>[];
+    inventory?: (after: string | null) => Answer;
   } = {},
 ) {
   const { facts, latestReadyApplication } = example.live;
@@ -427,14 +440,15 @@ function v5Platform(
     example.line.slice(`<!-- ${contractResult.marker} `.length, -4),
   );
   const application = verdict.grant.application;
+  const children =
+    options.children ??
+    (options.parent ? [reference("acme/widgets", 2, "CLOSED")] : []);
   const node = issueNode(1, {
     id: facts.issue,
     body: facts.body,
     lastEditedAt: facts.bodyEdit.editedAt,
     labels: page(facts.labels.map((name) => ({ name }))),
-    ...(options.parent && {
-      subIssues: page([reference("acme/widgets", 2, "CLOSED")]),
-    }),
+    subIssues: page(children),
   });
   const reply = (data: unknown): Answer => ({ status: 200, data });
   const commentNodes = facts.comments.map((comment) => ({
@@ -461,6 +475,15 @@ function v5Platform(
           repository: { issue: { timelineItems: { nodes: [] } } },
         },
       });
+    if (request === "FactorySubIssueInventory")
+      return (
+        options.inventory?.(body.variables.after) ??
+        reply({
+          data: {
+            repository: { issue: inventoryPage(children.length, children) },
+          },
+        })
+      );
     if (request === "PosternSubIssueLinkAdditions")
       return reply({
         data: {
@@ -745,6 +768,138 @@ test("v5 keeps parent links as a separate gate and requires readiness for closur
     requests.filter((call) => call.endsWith("/permission")),
     ["GET /repos/acme/widgets/collaborators/linker/permission"],
   );
+});
+
+test("GitHub's native sub-issue inventory must be complete and consistent across pages", async (t) => {
+  const local = reference("acme/widgets", 2, "CLOSED");
+  const remote = reference("acme/gadgets", 2, "CLOSED");
+  const open = reference("acme/gadgets", 2);
+  const visible = Array.from({ length: 10 }, (_, index) =>
+    reference("acme/widgets", index + 10, "CLOSED"),
+  );
+  const policy = {
+    ready: grantLabels.ready,
+    authorizedRoles: ["admin"],
+    neverAuthorize: [],
+  };
+  const partial = inventoryPage(13, visible);
+  partial.subIssues.totalCount = 10;
+  const valid = inventoryPage(2, [local, remote]);
+  const first = inventoryPage(2, [local], "next");
+  const cases = [
+    {
+      name: "visible connection ends at 10 of 13 completed children",
+      children: visible,
+      pages: [partial],
+    },
+    {
+      name: "zero children returned for a positive total",
+      children: [],
+      pages: [inventoryPage(13, [])],
+    },
+    {
+      name: "complete pages include equal numbers in different repositories",
+      pages: [first, inventoryPage(2, [remote])],
+      complete: true,
+      close: true,
+    },
+    {
+      name: "complete inventory includes an open cross-repository child",
+      children: [local, open],
+      pages: [inventoryPage(2, [local, open])],
+      complete: true,
+    },
+    { name: "missing summary", pages: [{ subIssues: valid.subIssues }] },
+    { name: "malformed total", pages: [inventoryPage("2", [local, remote])] },
+    { name: "unreadable issue", pages: [null] },
+    { name: "unavailable response", pages: [], unavailable: true },
+    {
+      name: "GraphQL errors alongside data",
+      pages: [valid],
+      errors: [{ message: "Partial response" }],
+    },
+    {
+      name: "contradictory visible count",
+      pages: [{ ...valid, subIssues: { ...valid.subIssues, totalCount: 1 } }],
+    },
+    {
+      name: "contradictory child state",
+      pages: [inventoryPage(2, [local, open])],
+    },
+    { name: "changing total", pages: [first, inventoryPage(3, [remote])] },
+    { name: "truncated pagination", pages: [inventoryPage(2, [local])] },
+    {
+      name: "duplicate repository-qualified child",
+      pages: [
+        first,
+        inventoryPage(2, [reference("Acme/Widgets", 2, "CLOSED")]),
+      ],
+    },
+    {
+      name: "missing cursor",
+      pages: [
+        {
+          ...first,
+          subIssues: {
+            ...first.subIssues,
+            pageInfo: { hasNextPage: true, endCursor: null },
+          },
+        },
+      ],
+    },
+    {
+      name: "repeated cursor",
+      children: visible,
+      pages: [
+        inventoryPage(10, [visible[0]], "next"),
+        inventoryPage(10, [visible[1]], "next"),
+      ],
+    },
+  ];
+  for (const scenario of cases) {
+    await t.test(scenario.name, async () => {
+      const { connection } = v5Platform(v5.examples[0], {
+        children: scenario.children ?? [local, remote],
+        inventory: (after) =>
+          scenario.unavailable
+            ? { status: 503, data: { message: "Unavailable" } }
+            : {
+                status: 200,
+                data: {
+                  errors: scenario.errors,
+                  data: {
+                    repository: {
+                      issue: scenario.pages[after === null ? 0 : 1],
+                    },
+                  },
+                },
+              },
+      });
+      const [parent] = await repositoryPlatform(connection, {
+        labels: grantLabels,
+        contractResult,
+      }).readIssues();
+      assert.equal(parent.subIssuesComplete, scenario.complete);
+      assert.equal(closes(parent, policy), scenario.close === true);
+    });
+  }
+
+  await t.test("a refused read fails the pass", async () => {
+    const { connection } = v5Platform(v5.examples[0], {
+      children: [local, remote],
+      inventory: () => ({
+        status: 403,
+        data: { message: "Resource not accessible by integration" },
+      }),
+    });
+    await assert.rejects(
+      repositoryPlatform(connection, {
+        labels: grantLabels,
+        contractResult,
+      }).readIssues(),
+      { name: "PlatformError", reason: "forbidden" },
+    );
+  });
 });
 
 test("v5 current grants on invalid parents hold ready children and prevent parent closure", async () => {
@@ -1517,7 +1672,16 @@ const created = (issue: number) => ({
 });
 
 test("open issues reach the core with their readiness, links and times, and without their bodies", async () => {
+  const children = [
+    reference("acme/widgets", 2),
+    reference("acme/gadgets", 6, "CLOSED"),
+  ];
   const { connection, requests } = github((request) => {
+    if (request === "FactorySubIssueInventory")
+      return {
+        status: 200,
+        data: { data: { repository: { issue: inventoryPage(2, children) } } },
+      };
     if (request === "PosternSubIssueLinkAdditions")
       return {
         status: 200,
@@ -1571,10 +1735,7 @@ test("open issues reach the core with their readiness, links and times, and with
               issues: page([
                 issueNode(1, {
                   lastEditedAt: "2026-10-02T00:00:00Z",
-                  subIssues: page([
-                    reference("acme/widgets", 2),
-                    reference("acme/gadgets", 6, "CLOSED"),
-                  ]),
+                  subIssues: page(children),
                   timelineItems: {
                     nodes: [{ createdAt: "2026-10-03T00:00:00Z" }],
                   },
@@ -1732,6 +1893,7 @@ test("open issues reach the core with their readiness, links and times, and with
         { number: 2, state: "open" },
         { number: "acme/gadgets#6", state: "closed" },
       ],
+      subIssuesComplete: true,
       blockedBy: [],
     },
     {
@@ -1791,6 +1953,7 @@ test("open issues reach the core with their readiness, links and times, and with
       "GET /repos/acme/widgets/issues/1/comments",
       "FactoryCommentDeletions",
       "GET /repos/acme/widgets/collaborators/owner/permission",
+      "FactorySubIssueInventory",
       "PosternSubIssueLinkAdditions",
       "GET /repos/acme/widgets/collaborators/casey/permission",
       "GET /repos/acme/widgets/collaborators/morgan/permission",

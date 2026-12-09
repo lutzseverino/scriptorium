@@ -45,13 +45,14 @@ export type ParentRepositories = {
   read: { name: string; issues: Issue[]; policy: Policy }[];
 };
 
-// An issue that carries readiness the factory accepts, with at least one
-// native sub-issue, every sub-issue closed and no open blockers, is finished.
+// Closure needs accepted readiness, closed blockers and a verified nonempty
+// native sub-issue inventory whose children are all closed.
 export function closes(issue: Issue, policy: Policy): boolean {
   return (
     issue.labels.includes(policy.ready) &&
     refusal(issue, policy) === null &&
     issue.blockedBy.every((blocker) => blocker.state === "closed") &&
+    issue.subIssuesComplete === true &&
     issue.subIssues.length > 0 &&
     issue.subIssues.every((ticket) => ticket.state === "closed")
   );

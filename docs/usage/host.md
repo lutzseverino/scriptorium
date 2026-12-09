@@ -933,9 +933,12 @@ from the issue's `Parent` and `Blocked by` sections, which the factory names.
   serve holds pickup with a reason in status and a parent-readiness hold comment
   on the sub-issue. A native parent reported closed holds nothing, whether or
   not its repository is served.
-- **Closing.** An open issue whose readiness counts, with at least one native
-  sub-issue and every sub-issue closed, in any repository, is closed with a
-  comment listing them.
+- **Closing.** The factory closes a ready parent with no open blockers only
+  after it verifies a complete inventory of native sub-issues, finds at least
+  one child, and sees every child closed. It lists those children in the
+  closing comment. On GitHub, each page must agree with the total in the
+  parent's sub-issue summary. If any children are hidden or the inventory
+  cannot be verified, the parent stays open until a later pass can verify it.
 
 The contract result also gates retries, resumes after a needs-input answer,
 child release and readiness-dependent parent closure. A retry that meets a
