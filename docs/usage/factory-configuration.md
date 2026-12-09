@@ -471,7 +471,10 @@ Before launching a writer or reviewer, the factory checks the label on the
 PRs the launch continues. Before launching triage, a writer or a reviewer,
 it checks PRs on the issue's factory branch and on the branch checked out in
 any retained clone it will reuse. This includes a closed, unmerged PR that
-a worker could reopen after a stop.
+a worker could reopen after a stop. The label is never inferred from links:
+on the independent PR route, skip uses the PR's own label even when the PR
+links or closes a skip-labelled issue, so a hand-delivered PR carries the label
+itself.
 A failed PR skip lookup defers these launches until the next complete read.
 Adding the label while a writer is running lets that run continue.
 For example, `"skip": "manual-delivery"` produces the fresh pickup reason

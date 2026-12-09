@@ -13101,6 +13101,54 @@ for (const draft of [true, false])
     assert.equal(toDraft().length, draft ? 0 : 1);
   });
 
+// The skip role reads a PR's own label only. A hand-delivered PR that links a
+// skipped issue, by a closing or a partial reference, carries the label too.
+for (const body of ["Closes #4", "Part of #4"])
+  test(`a hand-delivered PR with "${body}" is skipped by its own label, not by its issue's`, async (t) => {
+    const bare = skipRemote(t, kindsConventions);
+    const pr = {
+      ...publishedPR(bare, "fix/hand-4"),
+      number: 42,
+      nodeId: "PR_42",
+      body,
+      author: { login: "owner", bot: false },
+    };
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [
+          {
+            number: 4,
+            labels: [kindsConventions.labels.ready, skipLabel],
+            pullRequests: body.startsWith("Closes") ? [pr] : [],
+          },
+          {
+            number: 42,
+            isPullRequest: true,
+            labels: [skipLabel],
+            branchPullRequests: [pr],
+          },
+        ],
+      },
+      remotes: { [skipRepository]: bare },
+    });
+    const target = run.github.find(skipRepository, 42);
+    const toDraft = () =>
+      run.github.calls.filter(([, operation]) => operation === "toDraft");
+    await run.tick();
+    await run.tick();
+    assert.equal(run.launched.length, 0, run.reports.join("\n"));
+    assert.equal(toDraft().length, 0);
+    assert.deepEqual(target.labels, [skipLabel]);
+    // Without its own label the PR is reviewed; the issue's label does not
+    // carry over, and the issue itself stays on hand delivery.
+    target.labels = [];
+    await run.tick();
+    await run.tick();
+    assert.equal(run.launched.length, 1, run.reports.join("\n"));
+    assert.equal(invocation(run.launched[0].options.prompt), "/review #42");
+    assert.equal(toDraft().length, 1);
+  });
+
 test("a ready PR's unheld independent review hands back on the same PR, and a held one awaits merge", async (t) => {
   for (const held of [false, true]) {
     const bare = skipRemote(t, kindsConventions);

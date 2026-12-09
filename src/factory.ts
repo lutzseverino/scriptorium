@@ -218,7 +218,8 @@ export type Repository = {
   // Absent entries get a prepared checkout. Null means a retained clone's
   // checked-out branch could not be established.
   retainedCloneBranches?: ReadonlyMap<number, string | null>;
-  // Open or reopenable PRs carrying skip. Null means the label read failed.
+  // Open or reopenable PRs carrying skip, which the host reads on each pass;
+  // absent reads as none. Null means the label read failed.
   skippedPullRequests?: LabelledItem[] | null;
   // Open labelled PR numbers; null means the configured hold read failed.
   releaseHold?: number[] | null;
@@ -1428,25 +1429,15 @@ function pullRequestExclusion(
   checkoutBranch: string | undefined,
 ): string | null {
   const { labels } = repository.configuration;
-  const { skippedPullRequests } = repository;
-  const skip = labels.skip;
-  const triage = launch.runKind === "triage";
-  if (skip === undefined) return null;
-  if (skippedPullRequests === null) return "PR skip labels could not be read";
-  // Snapshot callers without a separate label read use the PR inventory.
-  const skipped =
-    skippedPullRequests ??
-    repository.issues.flatMap((item) =>
-      item.pullRequest && item.labels.includes(skip)
-        ? [item.pullRequest.target]
-        : [],
-    );
-  if (skipped.length === 0) return null;
+  const skipped = repository.skippedPullRequests;
+  if (labels.skip === undefined) return null;
+  if (skipped === null) return "PR skip labels could not be read";
+  if (!skipped?.length) return null;
 
   const numbers = new Set<number>();
   const branches = new Set([runBranch(issue.number)]);
   if (checkoutBranch !== undefined) branches.add(checkoutBranch);
-  if (!triage) {
+  if (launch.runKind !== "triage") {
     for (const number of own) numbers.add(number);
     for (const target of [
       issue.pullRequest?.target,
@@ -1474,7 +1465,7 @@ function pullRequestExclusion(
   );
   if (!target) return null;
   const stage = kind === "review" || kind === "handBack" ? "merge" : kind;
-  return `PR #${target.number} is ${exclusionReason([skip], labels, stage)}`;
+  return `PR #${target.number} is ${exclusionReason([labels.skip], labels, stage)}`;
 }
 
 function skipped(
