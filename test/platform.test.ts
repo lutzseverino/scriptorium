@@ -883,6 +883,23 @@ test("GitHub's native sub-issue inventory must be complete and consistent across
       assert.equal(closes(parent, policy), scenario.close === true);
     });
   }
+
+  await t.test("a refused read fails the pass", async () => {
+    const { connection } = v5Platform(v5.examples[0], {
+      children: [local, remote],
+      inventory: () => ({
+        status: 403,
+        data: { message: "Resource not accessible by integration" },
+      }),
+    });
+    await assert.rejects(
+      repositoryPlatform(connection, {
+        labels: grantLabels,
+        contractResult,
+      }).readIssues(),
+      { name: "PlatformError", reason: "forbidden" },
+    );
+  });
 });
 
 test("v5 current grants on invalid parents hold ready children and prevent parent closure", async () => {

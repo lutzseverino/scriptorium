@@ -167,8 +167,7 @@ export function repositoryPlatform(
   });
 
   // GitHub's summary can count children hidden from either enumeration.
-  // Deferred seam: verify GitHub's inventory through Postern here for closure;
-  // consumers: 1. Revisit when Postern exposes completeness or another caller needs it.
+  // Seam (deferred): sub-issue completeness read through Postern; consumers: 1 (closure); extract at 3.
   async function completeSubIssues(
     number: number,
     children: IssueReference[],
