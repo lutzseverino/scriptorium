@@ -11,6 +11,7 @@ import { dirname } from "node:path";
 import {
   PlatformError,
   type ConnectionWithLinkAdditions,
+  type TransportResponse,
 } from "@lutzseverino/postern";
 import type { GitHubQuotaObservation } from "./github-quota-observation.ts";
 import { platformFailureDetail } from "./platform.ts";
@@ -148,9 +149,9 @@ export function createQuota(ports: Ports) {
       "comment",
       "squashMerge",
     ]);
-    function port<T extends object>(value: T): T {
+    function port<T extends object>(value: T, overrides?: Partial<T>): T {
       // Postern freezes its ports; a proxy may only replace methods on a copy.
-      const target = { ...value };
+      const target = { ...value, ...overrides };
       return new Proxy(target, {
         get(target, key, receiver) {
           const operation = Reflect.get(target, key, receiver);
@@ -178,7 +179,28 @@ export function createQuota(ports: Ports) {
       issueTracker: port(connection.issueTracker),
       pullRequests: port(connection.pullRequests),
       releaseSource: port(connection.releaseSource),
-      access: port(connection.access),
+      access: port(connection.access, {
+        async request(input) {
+          const response = await connection.access.request(input);
+          if (
+            (input.path === "/graphql" || input.path.startsWith("/graphql?")) &&
+            graphQLRateLimited(response)
+          ) {
+            // Use the transport's method/path/status format so quota diagnostics
+            // can associate the failure with the response without reading its body.
+            const method = input.method?.toUpperCase() ?? "GET";
+            throw new PlatformError(
+              "rateLimited",
+              `GitHub answered ${method} /graphql with ${response.status}: rate limit exceeded`,
+              {
+                status: response.status,
+                retryAt: graphQLRetryAt(response.headers, () => ports.now()),
+              },
+            );
+          }
+          return response;
+        },
+      }),
     };
   }
 
@@ -192,6 +214,40 @@ export function createQuota(ports: Ports) {
       if (Object.keys(holds).some((name) => !hold(name))) await probe();
     },
   };
+}
+
+function graphQLRateLimited({ data }: TransportResponse): boolean {
+  const errors = (data as { errors?: unknown } | null)?.errors;
+  return (
+    Array.isArray(errors) &&
+    errors.some(
+      (error: unknown) =>
+        error !== null &&
+        typeof error === "object" &&
+        "type" in error &&
+        error.type === "RATE_LIMITED",
+    )
+  );
+}
+
+function graphQLRetryAt(
+  headers: TransportResponse["headers"],
+  now: () => Date,
+): string | undefined {
+  const retryAfter = headers["retry-after"]?.trim();
+  if (retryAfter) {
+    const seconds = /^\d+$/.test(retryAfter);
+    const retry = new Date(
+      seconds ? now().getTime() + Number(retryAfter) * 1000 : retryAfter,
+    );
+    if (
+      Number.isFinite(retry.getTime()) &&
+      (seconds || retry.toUTCString() === retryAfter)
+    )
+      return retry.toISOString();
+  }
+  if (headers["x-ratelimit-remaining"] === "0")
+    return epoch(headers["x-ratelimit-reset"]) ?? undefined;
 }
 
 function instant(value: string | undefined): string | null {
