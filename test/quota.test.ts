@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { connect } from "@lutzseverino/postern";
 import { createGitHubQuotaObservation } from "../src/github-quota-observation.ts";
+import { repositoryPlatform } from "../src/platform.ts";
 import { createQuota, QuotaHeld } from "../src/quota.ts";
+import { contractResult } from "./contract-result-fixture.ts";
 
 test("observed frozen Postern ports pass calls and capabilities through", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "scriptorium-quota-"));
@@ -69,12 +71,16 @@ test("observed frozen Postern ports pass calls and capabilities through", async 
   }
 });
 
-for (const [resource, status] of [
+for (const [resource, status, raw, retryAfter] of [
+  ["graphql", 200, true],
+  ["graphql", 200, true, "3600"],
+  ["graphql", 200, true, "Sat, 05 Dec 2026 18:00:00 GMT"],
   ["graphql", 200],
   ["graphql", 403],
   ["core", 403],
 ] as const) {
-  test(`a ${resource} ${status} hold keeps the failing response and preserves the existing probe`, async (t) => {
+  const deadline = retryAfter ? ` with Retry-After ${retryAfter}` : "";
+  test(`a ${raw ? "raw " : ""}${resource} ${status} hold${deadline} keeps the failing response and preserves the existing probe`, async (t) => {
     const directory = mkdtempSync(join(tmpdir(), "scriptorium-quota-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const repository = "acme/widgets";
@@ -109,10 +115,16 @@ for (const [resource, status] of [
           : Response.json(
               status === 200
                 ? {
+                    ...(raw && { data: { repository: null } }),
                     errors: [
+                      ...(raw
+                        ? [{ type: "NOT_FOUND", message: "Missing" }]
+                        : []),
                       {
                         type: "RATE_LIMITED",
-                        message: "API rate limit exceeded",
+                        message: raw
+                          ? "synthetic-body-secret"
+                          : "API rate limit exceeded",
                       },
                     ],
                     secret: "synthetic-body-secret",
@@ -126,8 +138,9 @@ for (const [resource, status] of [
                 headers: {
                   "x-ratelimit-resource": resource,
                   "x-ratelimit-remaining": "0",
-                  "x-ratelimit-reset": String(reset),
+                  "x-ratelimit-reset": String(retryAfter ? reset + 60 : reset),
                   "x-github-request-id": "failing-id",
+                  ...(retryAfter && { "retry-after": retryAfter }),
                 },
               },
             );
@@ -146,13 +159,23 @@ for (const [resource, status] of [
       });
       const observed = quota.observe(repository, connection);
       const read = () =>
-        resource === "graphql"
-          ? observed.issueTracker.issues()
-          : observed.access.request({ path });
+        resource === "graphql" && raw
+          ? observed.access.request({
+              path: `${path}?operation=Viewer`,
+              method: "post",
+              body: { query: "{ viewer { login } }" },
+            })
+          : resource === "graphql"
+            ? observed.issueTracker.issues()
+            : observed.access.request({ path });
       await assert.rejects(read(), {
         reason: "rateLimited",
         status,
         retryAt: "2026-12-05T18:00:00.000Z",
+        ...(raw && {
+          message:
+            "GitHub answered POST /graphql with 200: rate limit exceeded",
+        }),
       });
       await assert.rejects(read(), QuotaHeld);
       return { calls, reports, hold: quota.hold(repository) };
@@ -170,7 +193,7 @@ for (const [resource, status] of [
     );
     assert.ok(
       holdLine?.includes(
-        `resource=${resource} reset=2026-12-05T18:00:00.000Z requestId=failing-id`,
+        `resource=${resource} reset=${retryAfter ? "2026-12-05T18:01:00.000Z" : "2026-12-05T18:00:00.000Z"} requestId=failing-id`,
       ),
       holdLine,
     );
@@ -178,6 +201,142 @@ for (const [resource, status] of [
       observed.reports.join("\n"),
       /synthetic-(auth|body)-secret/,
     );
+  });
+}
+
+for (const enabled of [false, true]) {
+  test(`raw GraphQL quota holds apply to platform reads with diagnostics ${enabled ? "enabled" : "disabled"}`, async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "scriptorium-quota-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const repositories = ["acme/widgets", "acme/shared", "acme/available"];
+    const [limited, shared, available] = repositories;
+    const reset = "2026-12-05T18:00:00.000Z";
+    let now = new Date("2026-12-05T17:00:00Z");
+    const reports: string[] = [];
+    const report = (line: string) => reports.push(line);
+    const observation = enabled
+      ? createGitHubQuotaObservation(report)
+      : undefined;
+    const probes: string[] = [];
+    let graphQLReads = 0;
+    const graphQLHeaders = { "x-ratelimit-remaining": "0" };
+    const successfulInventory = {
+      data: {
+        repository: {
+          pullRequests: {
+            totalCount: 0,
+            nodes: [],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      },
+    };
+    const graphQLResponses = [
+      Response.json(successfulInventory, { headers: graphQLHeaders }),
+      Response.json(
+        { errors: [{ type: "FORBIDDEN", message: "Unavailable" }] },
+        { headers: graphQLHeaders },
+      ),
+      Response.json(
+        { message: "Resource not accessible by integration" },
+        { status: 403 },
+      ),
+      Response.json({ errors: [{ type: "RATE_LIMITED" }] }),
+      Response.json(successfulInventory),
+      Response.json({ errors: [{ type: "RATE_LIMITED" }] }),
+    ];
+    const connections = new Map(
+      repositories.map((name) => {
+        const credential = () => `test-token:${name}`;
+        const fetch: typeof globalThis.fetch = async (input, init) => {
+          const path = new URL(String(input)).pathname;
+          assert.equal(
+            new Headers(init?.headers).get("authorization"),
+            `Bearer ${credential()}`,
+          );
+          if (path === "/rate_limit") {
+            probes.push(name);
+            return Response.json({
+              resources: {
+                graphql: {
+                  remaining:
+                    name !== available && now < new Date(reset) ? 0 : 10,
+                  reset: Date.parse(reset) / 1000,
+                },
+              },
+            });
+          }
+          assert.equal(path, "/graphql");
+          assert.equal(name, limited);
+          return graphQLResponses[graphQLReads++];
+        };
+        return [
+          name,
+          connect(`https://github.com/${name}`, {
+            credential,
+            fetch: observation?.fetch(name, fetch) ?? fetch,
+          }),
+        ] as const;
+      }),
+    );
+    const quota = createQuota({
+      repositories,
+      connect: (name) => connections.get(name) ?? null,
+      now: () => now,
+      path: join(directory, "quota.json"),
+      observation,
+      report,
+    });
+    const platform = repositoryPlatform(
+      quota.observe(limited, connections.get(limited)!),
+      {
+        labels: {
+          ready: "ready",
+          running: "running",
+          failed: "failed",
+          needsInput: "needs-input",
+          paused: "paused",
+          skip: "factory:skip",
+        },
+        contractResult,
+      },
+    );
+
+    assert.deepEqual(await platform.readSkippedPullRequests(), []);
+    await assert.rejects(platform.readSkippedPullRequests(), {
+      reason: "invalidResponse",
+    });
+    await assert.rejects(platform.readSkippedPullRequests(), {
+      reason: "forbidden",
+      status: 403,
+    });
+    assert.deepEqual(probes, []);
+    assert.equal(quota.hold(limited), null);
+
+    await assert.rejects(platform.readSkippedPullRequests(), {
+      reason: "rateLimited",
+      status: 200,
+    });
+    assert.deepEqual(probes, repositories);
+    assert.equal(quota.hold(limited)?.until, reset);
+    assert.equal(quota.hold(shared)?.until, reset);
+    assert.equal(quota.hold(available), null);
+    await assert.rejects(platform.readSkippedPullRequests(), QuotaHeld);
+    await quota.refresh();
+    assert.deepEqual(probes, repositories);
+    assert.equal(graphQLReads, 4);
+
+    now = new Date(reset);
+    await quota.refresh();
+    assert.deepEqual(probes, [...repositories, ...repositories]);
+    assert.deepEqual(await platform.readSkippedPullRequests(), []);
+
+    await assert.rejects(platform.readSkippedPullRequests(), {
+      reason: "rateLimited",
+      status: 200,
+    });
+    assert.equal(quota.hold(limited)?.until, "2026-12-05T18:15:00.000Z");
+    assert.equal(quota.hold(shared), null);
   });
 }
 
