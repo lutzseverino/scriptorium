@@ -885,49 +885,6 @@ function fakePlatform(
               },
             };
           }
-          if (body.query.includes("FactorySkippedIssues")) {
-            await request("skippedIssues");
-            const nodes = state[repository]
-              .filter(
-                (issue) =>
-                  !issue.isPullRequest &&
-                  issue.state === "OPEN" &&
-                  issue.labels.includes(body.variables.label!),
-              )
-              .map((issue) => {
-                const closedBy = issue.pullRequests
-                  .filter((pr): pr is PullRequest => typeof pr !== "string")
-                  .map((pr) => ({
-                    number: pr.number,
-                    headRefName: pr.headBranch,
-                    isCrossRepository: pr.crossRepository,
-                    state: pr.state.toUpperCase(),
-                    repository: { nameWithOwner: pr.repository },
-                  }));
-                return {
-                  number: issue.number,
-                  closedByPullRequestsReferences: {
-                    totalCount: closedBy.length,
-                    nodes: closedBy,
-                  },
-                };
-              });
-            return {
-              status: 200,
-              headers: {},
-              data: {
-                data: {
-                  repository: {
-                    issues: {
-                      totalCount: nodes.length,
-                      nodes,
-                      pageInfo: { hasNextPage: false, endCursor: null },
-                    },
-                  },
-                },
-              },
-            };
-          }
           if (body.query.includes("FactoryReleaseHold")) {
             await request("releaseHold");
             const numbers = releaseHolds[repository] ?? [];
@@ -8669,90 +8626,83 @@ for (const config of [
   },
 ])
   for (const orphaned of [true, false])
-    for (const holder of ["PR", "linked issue"] as const)
-      test(`an implement-only repository honors skip on its merge target's ${holder}, version ${config.version}, orphaned: ${orphaned}`, async (t) => {
-        const skip = "manual-delivery";
-        const bare = remote(t, {
-          ...factoryFiles,
-          ".scriptorium/config.json": JSON.stringify({
-            ...config,
-            labels: { ...config.labels, skip },
-          }),
-        });
-        const repository = "acme/widgets";
-        const run = host(t, {
-          repositories: {
-            [repository]: [
-              {
-                number: 4,
-                labels: orphaned ? ["factory:running"] : [config.labels.ready],
-              },
-              { number: 40, isPullRequest: true, labels: [] },
-              // Another open issue the merge target also closes.
-              { number: 9, labels: [] },
-            ],
-          },
-          remotes: { [repository]: bare },
-        });
-
-        if (!orphaned) await run.tick();
-        const count = run.launched.length;
-        const pr = publishedPR(bare);
-        advanceDefault(bare);
-        run.github.find(repository, 4).branchPullRequests.push(pr);
-        run.github.find(repository, 9).pullRequests.push(pr);
-        const target = run.github.find(
-          repository,
-          holder === "PR" ? pr.number : 9,
-        );
-        target.labels = [skip];
-        if (!orphaned) {
-          run.launched[0].finish();
-          await run.drain();
-        }
-        await run.tick();
-        await run.tick();
-        assert.equal(
-          run.launched.length,
-          count,
-          `a skipped ${holder} stays on hand delivery`,
-        );
-        target.labels = [];
-        run.github.failedRequests.set(
-          `${repository} skippedPullRequests`,
-          new PlatformError("invalidResponse", "unreadable"),
-        );
-        await run.tick();
-        assert.equal(
-          run.launched.length,
-          count,
-          "an unreadable skip label waits",
-        );
-        run.github.failedRequests.delete(`${repository} skippedPullRequests`);
-        const decisions = await run.tick();
-        assert.equal(
-          run.launched.length,
-          count + 1,
-          "removing skip leaves the head eligible",
-        );
-        const launch = decisions.find((decision) => decision.kind === "launch");
-        assert.equal(launch?.continuation.mergeRelaunch?.number, pr.number);
-
-        target.labels = [skip];
-        run.interrupt();
-        const restarted = run.restart();
-        await restarted.tick();
-        await restarted.tick();
-        assert.equal(
-          run.launched.length,
-          count + 1,
-          "the running merge cannot restart with skip",
-        );
-        target.labels = [];
-        const [resumed] = launchesOf(await restarted.tick());
-        assert.equal(run.launched.length, count + 2, run.reports.join("\n"));
-        assert.equal(resumed?.continuation.mergeRelaunch?.number, pr.number);
+    test(`an implement-only repository honors skip on its merge target, version ${config.version}, orphaned: ${orphaned}`, async (t) => {
+      const skip = "manual-delivery";
+      const bare = remote(t, {
+        ...factoryFiles,
+        ".scriptorium/config.json": JSON.stringify({
+          ...config,
+          labels: { ...config.labels, skip },
+        }),
       });
+      const repository = "acme/widgets";
+      const run = host(t, {
+        repositories: {
+          [repository]: [
+            {
+              number: 4,
+              labels: orphaned ? ["factory:running"] : [config.labels.ready],
+            },
+            { number: 40, isPullRequest: true, labels: [] },
+          ],
+        },
+        remotes: { [repository]: bare },
+      });
+
+      if (!orphaned) await run.tick();
+      const count = run.launched.length;
+      const pr = publishedPR(bare);
+      advanceDefault(bare);
+      run.github.find(repository, 4).branchPullRequests.push(pr);
+      const target = run.github.find(repository, pr.number);
+      target.labels = [skip];
+      if (!orphaned) {
+        run.launched[0].finish();
+        await run.drain();
+      }
+      await run.tick();
+      await run.tick();
+      assert.equal(
+        run.launched.length,
+        count,
+        "a skipped PR stays on hand delivery",
+      );
+      target.labels = [];
+      run.github.failedRequests.set(
+        `${repository} skippedPullRequests`,
+        new PlatformError("invalidResponse", "unreadable"),
+      );
+      await run.tick();
+      assert.equal(
+        run.launched.length,
+        count,
+        "an unreadable skip label waits",
+      );
+      run.github.failedRequests.delete(`${repository} skippedPullRequests`);
+      const decisions = await run.tick();
+      assert.equal(
+        run.launched.length,
+        count + 1,
+        "removing skip leaves the head eligible",
+      );
+      const launch = decisions.find((decision) => decision.kind === "launch");
+      assert.equal(launch?.continuation.mergeRelaunch?.number, pr.number);
+
+      target.labels = [skip];
+      run.interrupt();
+      const restarted = run.restart();
+      await restarted.tick();
+      await restarted.tick();
+      assert.equal(
+        run.launched.length,
+        count + 1,
+        "the running merge cannot restart with skip",
+      );
+      target.labels = [];
+      const [resumed] = launchesOf(await restarted.tick());
+      assert.equal(run.launched.length, count + 2, run.reports.join("\n"));
+      assert.equal(resumed?.continuation.mergeRelaunch?.number, pr.number);
+    });
 
 test("a merged closing-reference PR closes its issue and clears factory state", async (t) => {
   const bare = remote(t, factoryFiles);
@@ -13151,6 +13101,54 @@ for (const draft of [true, false])
     assert.equal(toDraft().length, draft ? 0 : 1);
   });
 
+// The skip role reads a PR's own label only. A hand-delivered PR that links a
+// skipped issue, by a closing or a partial reference, carries the label too.
+for (const body of ["Closes #4", "Part of #4"])
+  test(`a hand-delivered PR with "${body}" is skipped by its own label, not by its issue's`, async (t) => {
+    const bare = skipRemote(t, kindsConventions);
+    const pr = {
+      ...publishedPR(bare, "fix/hand-4"),
+      number: 42,
+      nodeId: "PR_42",
+      body,
+      author: { login: "owner", bot: false },
+    };
+    const run = host(t, {
+      repositories: {
+        [skipRepository]: [
+          {
+            number: 4,
+            labels: [kindsConventions.labels.ready, skipLabel],
+            pullRequests: body.startsWith("Closes") ? [pr] : [],
+          },
+          {
+            number: 42,
+            isPullRequest: true,
+            labels: [skipLabel],
+            branchPullRequests: [pr],
+          },
+        ],
+      },
+      remotes: { [skipRepository]: bare },
+    });
+    const target = run.github.find(skipRepository, 42);
+    const toDraft = () =>
+      run.github.calls.filter(([, operation]) => operation === "toDraft");
+    await run.tick();
+    await run.tick();
+    assert.equal(run.launched.length, 0, run.reports.join("\n"));
+    assert.equal(toDraft().length, 0);
+    assert.deepEqual(target.labels, [skipLabel]);
+    // Without its own label the PR is reviewed; the issue's label does not
+    // carry over, and the issue itself stays on hand delivery.
+    target.labels = [];
+    await run.tick();
+    await run.tick();
+    assert.equal(run.launched.length, 1, run.reports.join("\n"));
+    assert.equal(invocation(run.launched[0].options.prompt), "/review #42");
+    assert.equal(toDraft().length, 1);
+  });
+
 test("a ready PR's unheld independent review hands back on the same PR, and a held one awaits merge", async (t) => {
   for (const held of [false, true]) {
     const bare = skipRemote(t, kindsConventions);
@@ -13207,87 +13205,6 @@ test("a ready PR's unheld independent review hands back on the same PR, and a he
     assert.deepEqual(notices(issue), []);
   }
 });
-
-// A hand-delivered PR closes its skipped issue on a hand branch; a partial
-// PR links it only through the issue's run branch.
-for (const link of ["closing reference", "run branch"] as const)
-  test(`an independent review, its restart and its hand-back skip a PR whose ${link} links an issue carrying skip`, async (t) => {
-    const bare = skipRemote(t, kindsConventions);
-    const pr = {
-      ...publishedPR(
-        bare,
-        link === "run branch" ? "factory/issue-4" : "fix/hand-4",
-      ),
-      number: 42,
-      nodeId: "PR_42",
-      body: link === "run branch" ? "Part of #4" : "Closes #4",
-      author: { login: "owner", bot: false },
-    };
-    const run = host(t, {
-      repositories: {
-        [skipRepository]: [
-          // Its owner stop keeps the issue's own work inert throughout.
-          {
-            number: 4,
-            labels: ["state:owner", skipLabel],
-            pullRequests: link === "run branch" ? [] : [pr],
-          },
-          {
-            number: 42,
-            isPullRequest: true,
-            labels: [],
-            branchPullRequests: link === "run branch" ? [pr] : [],
-          },
-        ],
-      },
-      remotes: { [skipRepository]: bare },
-    });
-    const issue = run.github.find(skipRepository, 4);
-    const item = run.github.find(skipRepository, 42);
-    const toDraft = () =>
-      run.github.calls.filter(([, operation]) => operation === "toDraft");
-    await run.tick();
-    await run.tick();
-    // The skipped issue's PR is neither claimed nor returned to draft.
-    assert.equal(run.launched.length, 0);
-    assert.equal(toDraft().length, 0);
-    assert.deepEqual(item.labels, []);
-    assert.match(
-      run.reports.join("\n"),
-      new RegExp(`is linked to issue #4, which is labelled ${skipLabel}`),
-    );
-    // Positive control: without skip on its issue, the PR's review starts.
-    issue.labels = ["state:owner"];
-    await run.tick();
-    assert.equal(run.launched.length, 1, run.reports.join("\n"));
-    assert.equal(invocation(run.launched[0].options.prompt), "/review #42");
-    assert.equal(toDraft().length, 1);
-    // Skip applied to the issue later holds the review's hand-back ...
-    run.github.reviews.set(pr.number, [
-      implementationReview(pr.headCommit, 1, "factory[bot]", false),
-    ]);
-    issue.labels.push(skipLabel);
-    run.launched[0].finish();
-    await run.drain();
-    await run.tick();
-    await run.tick();
-    assert.equal(run.launched.length, 1);
-    issue.labels = ["state:owner"];
-    await run.tick();
-    assert.equal(run.launched.length, 2, run.reports.join("\n"));
-    assert.equal(invocation(run.launched[1].options.prompt), "/implement #42");
-    // ... and the interrupted hand-back's restart on the same PR.
-    run.interrupt();
-    issue.labels.push(skipLabel);
-    const restarted = run.restart();
-    await restarted.tick();
-    await restarted.tick();
-    assert.equal(run.launched.length, 2);
-    issue.labels = ["state:owner"];
-    await restarted.tick();
-    assert.equal(run.launched.length, 3, run.reports.join("\n"));
-    assert.equal(invocation(run.launched[2].options.prompt), "/implement #42");
-  });
 
 test("a refused draft write leaves the ready PR unclaimed, and a later pass returns it to draft and launches its review", async (t) => {
   const bare = remote(t, kindsFiles);

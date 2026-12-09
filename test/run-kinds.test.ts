@@ -1381,6 +1381,7 @@ for (const {
       details: {
         configuration: { ...configuration(), labels: { ...labels, skip } },
         ownedPullRequests: [pr.number],
+        skippedPullRequests: [{ number: pr.number }],
       },
     };
     const decisions = decide(input);
@@ -1390,6 +1391,7 @@ for (const {
     );
 
     target.labels = [];
+    input.details.skippedPullRequests = [];
     assert.partialDeepStrictEqual(launchOf(decide(input)), {
       ...at,
       continuation,

@@ -2636,62 +2636,8 @@ test("unreadable or incomplete release holds never imply no hold", async () => {
   }
 });
 
-// An open skipped issue's closing references, as GitHub reports them.
-const skippedIssuePage = (
-  closedBy: Record<string, unknown>[],
-  totalCount = closedBy.length,
-) => ({
-  status: 200,
-  data: {
-    data: {
-      repository: {
-        issues: {
-          totalCount: 1,
-          nodes: [
-            {
-              number: 7,
-              closedByPullRequestsReferences: { totalCount, nodes: closedBy },
-            },
-          ],
-          pageInfo: { hasNextPage: false, endCursor: null },
-        },
-      },
-    },
-  },
-});
-
-const closingPullRequest = (
-  number: number,
-  state = "OPEN",
-  repository = "acme/widgets",
-  isCrossRepository = false,
-) => ({
-  number,
-  headRefName: "hand/fix-7",
-  isCrossRepository,
-  state,
-  repository: { nameWithOwner: repository },
-});
-
 test("PR skip admission reads open and closed unmerged targets, with local branches, over every page", async () => {
   const { connection, requests } = github((request, body) => {
-    if (request === "FactorySkippedIssues") {
-      assert.match(
-        body.query,
-        /issues\(first: 100, after: \$after, states: OPEN/,
-      );
-      assert.match(
-        body.query,
-        /closedByPullRequestsReferences\(first: 100, includeClosedPrs: true\)/,
-      );
-      assert.equal(body.variables.label, "manual-delivery");
-      return skippedIssuePage([
-        closingPullRequest(50),
-        closingPullRequest(51, "MERGED"),
-        closingPullRequest(52, "OPEN", "acme/gadgets"),
-        closingPullRequest(53, "CLOSED", "ACME/Widgets", true),
-      ]);
-    }
     assert.equal(request, "FactorySkippedPullRequests");
     assert.match(body.query, /states: \[OPEN, CLOSED\]/);
     assert.match(
@@ -2738,53 +2684,14 @@ test("PR skip admission reads open and closed unmerged targets, with local branc
     ...configuration,
     labels: { ...labels, skip: "manual-delivery" },
   });
-  // An open issue carrying skip excludes its run branch and its unmerged
-  // closing PRs from this repository, which name that issue.
   assert.deepEqual(await platform.readSkippedPullRequests(), [
     { number: 40, headBranch: "factory/issue-4" },
     { number: 41 },
-    { headBranch: "factory/issue-7", issue: 7 },
-    { number: 50, headBranch: "hand/fix-7", issue: 7 },
-    { number: 53, issue: 7 },
   ]);
   assert.deepEqual(requests, [
     "FactorySkippedPullRequests",
     "FactorySkippedPullRequests",
-    "FactorySkippedIssues",
   ]);
-});
-
-test("an incomplete closing-reference set makes the skip inventory unreadable", async () => {
-  for (const page of [
-    skippedIssuePage([closingPullRequest(50)], 101),
-    skippedIssuePage([{ ...closingPullRequest(50), repository: undefined }]),
-  ]) {
-    const { connection } = github((request) =>
-      request === "FactorySkippedIssues"
-        ? page
-        : {
-            status: 200,
-            data: {
-              data: {
-                repository: {
-                  pullRequests: {
-                    totalCount: 0,
-                    nodes: [],
-                    pageInfo: { hasNextPage: false, endCursor: null },
-                  },
-                },
-              },
-            },
-          },
-    );
-    await assert.rejects(
-      repositoryPlatform(connection, {
-        ...configuration,
-        labels: { ...labels, skip: "manual-delivery" },
-      }).readSkippedPullRequests(),
-      { reason: "invalidResponse" },
-    );
-  }
 });
 
 test("a missing PR head makes the skip inventory unreadable", async () => {

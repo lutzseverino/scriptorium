@@ -33,7 +33,7 @@ import {
   type ImplementationHead,
   type MergeRelaunch,
   type InputResume,
-  type SkippedWork,
+  type LabelledItem,
 } from "./platform.ts";
 import {
   noTriageTrigger,
@@ -218,9 +218,9 @@ export type Repository = {
   // Absent entries get a prepared checkout. Null means a retained clone's
   // checked-out branch could not be established.
   retainedCloneBranches?: ReadonlyMap<number, string | null>;
-  // Open or reopenable PRs carrying skip, and the run branches and PRs linked
-  // to open issues carrying it. Null means the label read failed.
-  skippedPullRequests?: SkippedWork[] | null;
+  // Open or reopenable PRs carrying skip, which the host reads on each pass;
+  // absent reads as none. Null means the label read failed.
+  skippedPullRequests?: LabelledItem[] | null;
   // Open labelled PR numbers; null means the configured hold read failed.
   releaseHold?: number[] | null;
   // Open issue and PR numbers carrying `labels.hold`; null means the
@@ -1429,30 +1429,15 @@ function pullRequestExclusion(
   checkoutBranch: string | undefined,
 ): string | null {
   const { labels } = repository.configuration;
-  const { skippedPullRequests } = repository;
-  const skip = labels.skip;
-  const triage = launch.runKind === "triage";
-  if (skip === undefined) return null;
-  if (skippedPullRequests === null) return "PR skip labels could not be read";
-  // Snapshot callers without a separate label read use the inventory, where
-  // an issue links only its run branch. The admitted issue's own skip is its
-  // continuation's exclusion.
-  const skipped = (
-    skippedPullRequests ??
-    repository.issues.flatMap((item): SkippedWork[] =>
-      !item.labels.includes(skip)
-        ? []
-        : item.pullRequest
-          ? [item.pullRequest.target]
-          : [{ headBranch: runBranch(item.number), issue: item.number }],
-    )
-  ).filter((work) => work.issue !== issue.number);
-  if (skipped.length === 0) return null;
+  const skipped = repository.skippedPullRequests;
+  if (labels.skip === undefined) return null;
+  if (skipped === null) return "PR skip labels could not be read";
+  if (!skipped?.length) return null;
 
   const numbers = new Set<number>();
   const branches = new Set([runBranch(issue.number)]);
   if (checkoutBranch !== undefined) branches.add(checkoutBranch);
-  if (!triage) {
+  if (launch.runKind !== "triage") {
     for (const number of own) numbers.add(number);
     for (const target of [
       issue.pullRequest?.target,
@@ -1475,19 +1460,12 @@ function pullRequestExclusion(
   }
   const target = skipped.find(
     ({ number, headBranch }) =>
-      (number !== undefined && numbers.has(number)) ||
+      numbers.has(number) ||
       (headBranch !== undefined && branches.has(headBranch)),
   );
   if (!target) return null;
   const stage = kind === "review" || kind === "handBack" ? "merge" : kind;
-  const reason = exclusionReason([skip], labels, stage);
-  const work =
-    target.number === undefined
-      ? `branch ${target.headBranch}`
-      : `PR #${target.number}`;
-  return target.issue === undefined
-    ? `${work} is ${reason}`
-    : `${work} is linked to issue #${target.issue}, which is ${reason}`;
+  return `PR #${target.number} is ${exclusionReason([labels.skip], labels, stage)}`;
 }
 
 function skipped(
