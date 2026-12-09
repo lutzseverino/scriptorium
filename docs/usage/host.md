@@ -1501,6 +1501,16 @@ passes and continues the same publication when its prerequisites are met. It
 resolves the hold comment and clears the owner state it applied. Repositories
 without an owner label keep the publication wait in its retained status.
 
+Removing the owner state from the issue answers the stop instead. The host
+resolves the hold comment, leaves the run comment and owner waits to the
+issue's current labels, and never applies that owner state again for the same
+wait. It keeps the retained result and continues the publication once its
+prerequisites are met, without removing an owner state applied after the
+answer. An issue carrying both the ready label and the configured skip label
+is on the hand-delivery route: the host releases `factory:running`, attempts
+no publication and applies no owner state, before or after the bound, while
+retaining the result until that route ends.
+
 The result report retains terminal identities for the supported
 [`results` command](terminal-results.md). When triage publication stops after
 the validator selects another source, the report records a distinct `stop`

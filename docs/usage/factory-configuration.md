@@ -467,6 +467,9 @@ and hold labels.
 
 When `labels.skip` is configured, an issue carrying that label stays outside
 factory triage, fresh pickup, retry, resume and merge or review continuations.
+With the ready label as well, it also pauses a retained triage publication
+without its owner stop, as
+[run comment layout](host.md#run-comment-layout) describes.
 Before launching a writer or reviewer, the factory checks the label on the
 PRs the launch continues. Before launching triage, a writer or a reviewer,
 it checks PRs on the issue's factory branch and on the branch checked out in
