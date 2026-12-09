@@ -72,6 +72,7 @@ const words = {
 export type PhaseFacts = {
   state?: keyof typeof states;
   reason?: string;
+  pastOutcome?: string;
   reset?: string | null;
   provider?: string;
   model?: string;
@@ -1023,8 +1024,12 @@ export function issueComments(
     const pastOutcome = (text: string | undefined) =>
       text ? `past run outcome: ${text}` : undefined;
     const values = (name: Phase) => {
-      const { modelDecision, modelSummary, ...facts } =
-        state.phases[name] ?? {};
+      const {
+        modelDecision,
+        modelSummary,
+        pastOutcome: ending,
+        ...facts
+      } = state.phases[name] ?? {};
       const done = facts?.state === "done" || facts?.state === "merged";
       const round = facts?.round;
       const handedBack =
@@ -1036,7 +1041,7 @@ export function issueComments(
       const reason = state.entries ? safeLine(facts?.reason) : facts?.reason;
       const outcome = (
         facts.state === "awaiting merge"
-          ? [reason, pastOutcome(summary)]
+          ? [reason, pastOutcome(ending), pastOutcome(summary)]
           : [summary, awaitingMerge && done ? pastOutcome(reason) : reason]
       )
         .filter(Boolean)
@@ -1179,6 +1184,7 @@ export function issueComments(
         [update.phase]: {
           ...phasesBefore[update.phase],
           reason: undefined,
+          pastOutcome: undefined,
           reset: undefined,
           waits: undefined,
           unpushable: undefined,

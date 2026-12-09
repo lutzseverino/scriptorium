@@ -1533,11 +1533,11 @@ for (const attempt of [1, 2] as const)
 
 test("an ended run's open pull request keeps its claim unless it needs input", () => {
   for (const attempt of [1, 2] as const)
-    for (const ending of [
-      { timedOut: false },
-      { timedOut: true },
-      { timedOut: false, orphaned: true as const },
-    ])
+    for (const [ending, pastOutcome] of [
+      [{ timedOut: false }, undefined],
+      [{ timedOut: true }, "the run exceeded the time limit of 240 minutes"],
+      [{ timedOut: false, orphaned: true }, "no factory run holds its claim"],
+    ] as const)
       for (const needsInput of [false, true]) {
         const decisions = decide({
           issues: [
@@ -1556,6 +1556,7 @@ test("an ended run's open pull request keeps its claim unless it needs input", (
         assert.deepEqual(decisions[0], {
           kind: needsInput ? "release" : "keep",
           ...at(4),
+          ...(!needsInput && pastOutcome && { pastOutcome }),
         });
         assert.deepEqual(launches(decisions), []);
       }
@@ -1695,7 +1696,7 @@ test("a claim no run holds stays while its pull request is open and is released 
       ],
     }),
     [
-      { kind: "keep", ...at(4) },
+      { kind: "keep", ...at(4), pastOutcome: "no factory run holds its claim" },
       { kind: "release", ...at(5) },
       { kind: "skip", ...at(4), reason: "claimed by a running factory run" },
     ],
@@ -2387,7 +2388,7 @@ test("a paused-labelled claim no run holds settles as an orphaned claim under th
   ]);
   assert.deepEqual(settle("open"), [
     { kind: "unpause", ...at(4) },
-    { kind: "keep", ...at(4) },
+    { kind: "keep", ...at(4), pastOutcome: "no factory run holds its claim" },
   ]);
   assert.deepEqual(settle("merged"), [
     {

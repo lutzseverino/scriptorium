@@ -4154,6 +4154,10 @@ test("orphan claims awaiting merge show it on their run comments, retry a refuse
     assert.deepEqual(notices(issue), []);
     assert.match(runComment(issue), /\n⬜ Implement → 👤 Merge\n/);
     assert.equal(phaseOf(runComment(issue), "merge").reason, undefined);
+    assert.match(
+      runComment(issue),
+      /^\*\*Merge:\*\* past run outcome: no factory run holds its claim$/m,
+    );
     assert.doesNotMatch(runComment(issue), /attempt/);
   }
   assert.deepEqual(second.labels, ["factory:running"]);
@@ -9252,6 +9256,41 @@ const releaseHoldFiles = {
     labels: { ...conventions.labels, releaseHold: "factory:release-hold" },
   }),
 };
+
+test("a timed-out run without a result shows its past outcome beside the current merge wait", async (t) => {
+  const bare = remote(t, releaseHoldFiles);
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4 }] },
+    remotes: { "acme/widgets": bare },
+    configuration: { usage: thresholds },
+  });
+  run.github.releaseHolds["acme/widgets"] = [80];
+  await run.tick();
+  const issue = run.github.find("acme/widgets", 4);
+  issue.branchPullRequests.push(publishedPR(bare));
+  run.clock.now = new Date("2026-10-09T16:00:00Z");
+  run.launched[0].finish(undefined, undefined, null);
+  await run.drain();
+
+  const waiting = async (active: Pick<typeof run, "tick">, wait: RegExp) => {
+    const decisions = await active.tick();
+    const keep = decisions.find(({ kind }) => kind === "keep");
+    assert.ok(keep?.kind === "keep" && keep.reason);
+    assert.match(keep.reason, wait);
+    const comment = runComment(issue);
+    assert.equal(phaseOf(comment, "merge").reason, keep.reason);
+    assert.ok(
+      comment.includes(
+        `\n**Merge:** ${keep.reason} · past run outcome: the run exceeded the time limit of 240 minutes\n`,
+      ),
+    );
+  };
+  await waiting(run, /release hold \(#80\)/);
+  run.github.releaseHolds["acme/widgets"] = [];
+  run.usage["claude-code"] = 96;
+  await waiting(run.restart(), /96%.*pause threshold/);
+  assert.equal(run.launched.length, 1);
+});
 
 test("a release-held PR reports the current merge wait across polls and restart", async (t) => {
   const bare = remote(t, {

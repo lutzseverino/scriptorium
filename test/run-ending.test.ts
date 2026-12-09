@@ -170,7 +170,7 @@ test("an ended run and an orphaned claim settle through one table, in order", ()
   // records no run kind to hand it to review.
   assert.deepEqual(
     settle(claim({ pullRequest: "open", openPullRequest: pr })),
-    [{ kind: "keep", ...at }],
+    [{ kind: "keep", ...at, pastOutcome: "no factory run holds its claim" }],
   );
   assert.deepEqual(
     settle(run({ pullRequest: "open", openPullRequest: pr })),
@@ -493,11 +493,17 @@ test("a run's result comes first, and its platform and branch facts are the fall
   // An orphaned or timed-out run keeps its evidence-based recovery.
   assert.deepEqual(
     settle(run({ ...open, orphaned: true }, { result: invalid })),
-    [{ kind: "keep", ...at }],
+    [{ kind: "keep", ...at, pastOutcome: "no factory run holds its claim" }],
   );
   assert.deepEqual(
     settle(run({ ...open, timedOut: true }, { result: invalid })),
-    [{ kind: "keep", ...at }],
+    [
+      {
+        kind: "keep",
+        ...at,
+        pastOutcome: "the run exceeded the time limit of 240 minutes",
+      },
+    ],
   );
   // A failed result fails with its own reason; a stop releases the claim
   // even with its PR open; a closed issue is done whatever the result said.

@@ -419,9 +419,9 @@ export type Decision = { repository: string; issue: number } & (
       unpushedChanges?: string[];
       implementationLimit?: true;
     }
-  // Retains the claim, reporting any current merge admission wait unless
-  // another run kind takes the PR next.
-  | { kind: "keep"; quiet?: true; reason?: string }
+  // Retains the claim, reporting any current merge admission wait and any
+  // observed ending without a result unless another run kind takes the PR.
+  | { kind: "keep"; quiet?: true; reason?: string; pastOutcome?: string }
   | { kind: "complete" }
   | { kind: "release" }
   // Swaps the running label for the paused one and tells the issue why.

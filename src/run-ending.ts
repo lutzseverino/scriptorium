@@ -350,7 +350,16 @@ export function settleEnding(
       if (run.continuation.runKind !== "review" || open.draft)
         return [{ kind: "keep", ...at, quiet: true }];
     }
-    return [{ kind: "keep", ...at }];
+    // A valid result already supplies its own history. Retain the host's
+    // explanation when there is no result to publish.
+    const pastOutcome = valid
+      ? undefined
+      : facts.orphaned
+        ? "no factory run holds its claim"
+        : facts.timedOut
+          ? limit
+          : undefined;
+    return [{ kind: "keep", ...at, ...(pastOutcome && { pastOutcome }) }];
   }
   if (facts.unpushedChanges?.length)
     return fail(

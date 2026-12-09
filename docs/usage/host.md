@@ -1635,9 +1635,10 @@ On each pass, the awaiting-merge decision and the Merge line of the
 [run comment](#run-comments) report any current wait from merge relaunch
 admission, such as a release hold, provider capacity or a skip label.
 When admission establishes no wait, the current reason is omitted. The
-published and saved run results retain why the previous run ended. The run
-comment labels that explanation as a past run outcome when it appears beside
-the current merge state.
+published and saved run results retain why the previous run ended. If the
+run left no result, the factory can still report an observed timeout or an
+open PR whose claim has no associated run. The run comment labels ending
+explanations as past run outcomes alongside the current merge state.
 
 An eligible stale PR gets a merge relaunch as described below. Otherwise the
 owner resolves the pull request by merging or closing it. The factory keeps
