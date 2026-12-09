@@ -787,11 +787,11 @@ saved summary ends in `…`, repair also removes emphasis openers whose closers
 were cut off and drops any partial span at its end. Rewriting a normalized
 summary leaves it unchanged. `outcome` usually joins the phase's summary and
 reason with `·`. While awaiting merge, the merge phase's `outcome` starts
-with the current wait when present, then includes any observed ending
-explanation without a run result and any merge result summary, each with a
-`past run outcome:` prefix. At that time, `outcome` also prefixes the reason
-of a completed phase this way. For a merge relaunch that is done with its
-pull request still open, the merge phase's `outcome` prefixes the entire
+with the current wait when present, then includes the merge relaunch's result
+reason or an observed ending without a result, followed by any merge result
+summary. Each historical item has a `past run outcome:` prefix. At that time,
+`outcome` also prefixes the reason of a completed phase this way. For a
+completed merge relaunch with an open pull request, `outcome` prefixes the entire
 summary and reason as a past run outcome. `unpushable` lists the paths the
 factory cannot push. A merge phase has run facts only for a merge relaunch.
 Outside a phase, these names hold the facts of the latest

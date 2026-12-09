@@ -1027,7 +1027,7 @@ export function issueComments(
       const {
         modelDecision,
         modelSummary,
-        pastOutcome: ending,
+        pastOutcome: pastEnding,
         ...facts
       } = state.phases[name] ?? {};
       const done = facts?.state === "done" || facts?.state === "merged";
@@ -1039,6 +1039,7 @@ export function issueComments(
           .some((earlier) => (state.phases[earlier]?.round ?? 0) > round);
       const summary = state.entries ? safeLine(facts?.summary) : facts?.summary;
       const reason = state.entries ? safeLine(facts?.reason) : facts?.reason;
+      const ending = state.entries ? safeLine(pastEnding) : pastEnding;
       const outcome = (
         facts.state === "awaiting merge"
           ? [reason, pastOutcome(ending), pastOutcome(summary)]

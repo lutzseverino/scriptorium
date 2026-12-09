@@ -350,15 +350,16 @@ export function settleEnding(
       if (run.continuation.runKind !== "review" || open.draft)
         return [{ kind: "keep", ...at, quiet: true }];
     }
-    // A valid result already supplies its own history. Retain the host's
-    // explanation when there is no result to publish.
+    const observedEnding = facts.orphaned
+      ? "no factory run holds its claim"
+      : facts.timedOut
+        ? limit
+        : undefined;
+    // The keep replaces the merge phase's reason. Earlier phases still
+    // show their own result reasons.
     const pastOutcome = valid
-      ? undefined
-      : facts.orphaned
-        ? "no factory run holds its claim"
-        : facts.timedOut
-          ? limit
-          : undefined;
+      ? run.continuation.mergeRelaunch && valid.reason
+      : observedEnding;
     return [{ kind: "keep", ...at, ...(pastOutcome && { pastOutcome }) }];
   }
   if (facts.unpushedChanges?.length)

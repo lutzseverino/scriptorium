@@ -419,8 +419,8 @@ export type Decision = { repository: string; issue: number } & (
       unpushedChanges?: string[];
       implementationLimit?: true;
     }
-  // Retains the claim, reporting any current merge admission wait and any
-  // observed ending without a result unless another run kind takes the PR.
+  // Retains the claim, reporting a current merge admission wait and a past
+  // ending when present, unless another run kind takes the PR.
   | { kind: "keep"; quiet?: true; reason?: string; pastOutcome?: string }
   | { kind: "complete" }
   | { kind: "release" }

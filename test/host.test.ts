@@ -9409,6 +9409,45 @@ test("a release-held PR reports the current merge wait across polls and restart"
   assert.equal(hold().length, 1);
 });
 
+test("an inline merge relaunch result keeps its ending reason while awaiting merge", async (t) => {
+  const bare = remote(t, releaseHoldFiles);
+  const run = host(t, {
+    repositories: { "acme/widgets": [{ number: 4 }] },
+    remotes: { "acme/widgets": bare },
+    configuration: { actionRequestJournalConsumed: true },
+  });
+  run.github.releaseHolds["acme/widgets"] = [80];
+  await run.tick();
+  const issue = run.github.find("acme/widgets", 4);
+  issue.branchPullRequests.push(publishedPR(bare));
+  run.launched[0].finish(undefined, undefined, doneResult);
+  await run.drain();
+  await run.tick();
+
+  run.github.releaseHolds["acme/widgets"] = [];
+  await run.tick();
+  assert.equal(run.launched.length, 2);
+  const reason =
+    "its required checks were still running when the relaunch ended";
+  run.launched[1].finish(undefined, undefined, {
+    outcome: "done",
+    body: "The merge relaunch left the PR open.",
+    reason,
+  });
+  await run.drain();
+  await run.restart().tick();
+
+  const comment = runComment(issue);
+  const mergeLine = comment
+    .split("\n")
+    .find((line) => line.startsWith("**Merge:**"));
+  assert.ok(mergeLine?.includes(`past run outcome: ${reason}`));
+  assert.equal(phaseOf(comment, "merge").reason, undefined);
+  assert.ok(
+    comment.includes("\n```\nThe merge relaunch left the PR open.\n```"),
+  );
+});
+
 for (const behind of [false, true])
   test(`a hold observed mid-run survives a clear before settlement and restart, behind: ${behind}`, async (t) => {
     const bare = remote(t, releaseHoldFiles);
