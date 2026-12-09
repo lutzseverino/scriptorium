@@ -589,6 +589,7 @@ function parent(readyAt: string, details: Partial<Issue> = {}) {
   return issue(3, ["ready-for-agent"], {
     ready: { at: readyAt, actor: owner },
     latestLink: { ticket: 6, at: "2026-10-09T10:05:00Z" },
+    subIssuesComplete: true,
     subIssues: [
       { number: 5, state: "open" },
       { number: 6, state: "open" },
@@ -604,6 +605,21 @@ function tickets(labels = ["ready-for-agent"]) {
     issue(6, labels, { nativeParent: 3 }),
   ];
 }
+
+test("closed visible children do not finish a parent without a complete inventory", () => {
+  const subIssues = Array.from({ length: 10 }, (_, index) => ({
+    number: index + 10,
+    state: "closed" as const,
+  }));
+  for (const details of [
+    { subIssues, subIssuesComplete: undefined },
+    { subIssues: [], subIssuesComplete: true as const },
+    { subIssues: [], subIssuesComplete: undefined },
+  ]) {
+    const decisions = decide({ issues: [parent(released, details)] });
+    assert.ok(decisions.every(({ kind }) => kind !== "close"));
+  }
+});
 
 test("a ready parent closes once every native sub-issue is closed", () => {
   assert.deepEqual(
@@ -741,6 +757,7 @@ test("closing any ready parent does not require other pickup gates", () => {
         issue(3, ["ready-for-agent", "model:unusable"], {
           latestLink: { ticket: 5, at: released },
           subIssues: [{ number: 5, state: "closed" }],
+          subIssuesComplete: true,
         }),
       ],
       settings: { caps: {} },
@@ -2012,7 +2029,10 @@ test("closing a parent takes precedence over relaunching its interrupted run", (
   assert.deepEqual(
     decide({
       issues: [
-        issue(3, claimed, { subIssues: [{ number: 9, state: "closed" }] }),
+        issue(3, claimed, {
+          subIssues: [{ number: 9, state: "closed" }],
+          subIssuesComplete: true,
+        }),
       ],
       runs: [run(3, { ended: interrupted })],
     }),
@@ -2330,7 +2350,10 @@ test("closing a parent takes precedence over its paused run", () => {
   assert.deepEqual(
     decide({
       issues: [
-        issue(3, pausedLabels, { subIssues: [{ number: 9, state: "closed" }] }),
+        issue(3, pausedLabels, {
+          subIssues: [{ number: 9, state: "closed" }],
+          subIssuesComplete: true,
+        }),
       ],
       runs: [run(3, { ended: pausing })],
     }),

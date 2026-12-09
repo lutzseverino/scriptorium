@@ -87,7 +87,8 @@ type IssueSpec = {
   createdAt?: string;
   labels?: string[];
   parent?: number | { repository: string; number: number; state?: IssueState };
-  subIssues?: { number: number; state?: string }[];
+  subIssues?: { number: number; state?: string; repository?: string }[];
+  subIssueTotal?: number;
   blockedBy?: { number: number; state: string }[];
   pullRequests?: (string | PullRequest)[];
   branchPullRequests?: PullRequest[];
@@ -385,9 +386,10 @@ function fakePlatform(
           : issue.parent
             ? { ...issue.parent, state: issue.parent.state ?? "open" }
             : null,
-      subIssues: issue.subIssues.map((child) =>
-        reference(child.number, child.state ?? "OPEN"),
-      ),
+      subIssues: issue.subIssues.map((child) => ({
+        ...reference(child.number, child.state ?? "OPEN"),
+        repository: child.repository ?? repository,
+      })),
       blockedBy: issue.blockedBy.map((blocker) =>
         reference(blocker.number, blocker.state),
       ),
@@ -770,6 +772,36 @@ function fakePlatform(
             query: string;
             variables: { number: number; label?: string };
           };
+          if (body.query.includes("FactorySubIssueInventory")) {
+            const { number } = body.variables;
+            await request("subIssueInventory", number);
+            const { subIssues, subIssueTotal } = find(repository, number);
+            const total = subIssueTotal ?? subIssues.length;
+            return {
+              status: 200,
+              headers: {},
+              data: {
+                data: {
+                  repository: {
+                    issue: {
+                      subIssuesSummary: { total, completed: total },
+                      subIssues: {
+                        totalCount: subIssues.length,
+                        nodes: subIssues.map((child) => ({
+                          number: child.number,
+                          state: child.state ?? "OPEN",
+                          repository: {
+                            nameWithOwner: child.repository ?? repository,
+                          },
+                        })),
+                        pageInfo: { hasNextPage: false, endCursor: null },
+                      },
+                    },
+                  },
+                },
+              },
+            };
+          }
           if (body.query.includes("FactoryRepositoryOwner")) {
             await request("repositoryOwner");
             const owner = owners[repository] ?? { type: "Organization" };
@@ -5883,6 +5915,67 @@ test("a parent's readiness releases its tickets and closes it only when it count
   assert.equal(run.github.find("acme/widgets", 6).state, "CLOSED");
   assert.deepEqual(run.github.find("acme/widgets", 6).comments, [
     "All sub-issues are closed. Closing this parent.\n\n- #8",
+  ]);
+});
+
+test("the host waits for all native children before commenting and closing a parent", async (t) => {
+  const repository = "acme/widgets";
+  const run = host(t, {
+    repositories: {
+      [repository]: [
+        {
+          number: 1,
+          subIssueTotal: 13,
+          subIssues: Array.from({ length: 10 }, (_, index) => ({
+            number: index + 10,
+            state: "CLOSED",
+          })),
+        },
+      ],
+    },
+    remotes: { [repository]: remote(t, factoryFiles) },
+  });
+  const parent = run.github.find(repository, 1);
+  assert.ok((await run.tick()).every(({ kind }) => kind !== "close"));
+  assert.equal(parent.state, "OPEN");
+  assert.deepEqual(parent.comments, []);
+
+  const remoteChildren = [
+    { number: 10, repository: "acme/gadgets", state: "CLOSED" },
+    { number: 11, repository: "acme/gadgets", state: "CLOSED" },
+    { number: 12, repository: "acme/gadgets", state: "OPEN" },
+  ];
+  parent.subIssues.push(...remoteChildren);
+  assert.ok((await run.tick()).every(({ kind }) => kind !== "close"));
+  assert.equal(parent.state, "OPEN");
+  assert.deepEqual(parent.comments, []);
+
+  remoteChildren[2].state = "CLOSED";
+  assert.deepEqual(await run.tick(), [
+    {
+      kind: "close",
+      repository,
+      issue: 1,
+      tickets: [
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        "acme/gadgets#10",
+        "acme/gadgets#11",
+        "acme/gadgets#12",
+      ],
+    },
+  ]);
+  assert.equal(parent.state, "CLOSED");
+  assert.deepEqual(parent.comments, [
+    "All sub-issues are closed. Closing this parent.\n\n- #10\n- #11\n- #12\n- #13\n- #14\n- #15\n- #16\n- #17\n- #18\n- #19\n- acme/gadgets#10\n- acme/gadgets#11\n- acme/gadgets#12",
   ]);
 });
 

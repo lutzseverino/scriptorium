@@ -166,6 +166,97 @@ export function repositoryPlatform(
     state: linked.state,
   });
 
+  // GitHub's summary can count children hidden from either enumeration.
+  // Deferred seam: verify GitHub's inventory through Postern here for closure;
+  // consumers: 1. Revisit when Postern exposes completeness or another caller needs it.
+  async function completeSubIssues(
+    number: number,
+    children: IssueReference[],
+  ): Promise<boolean> {
+    const [owner, name] = path.split("/");
+    const remaining = new Map(
+      children.map(({ repository, number, state }) => [
+        `${repository.toLowerCase()}#${number}`,
+        state.toUpperCase(),
+      ]),
+    );
+    if (remaining.size !== children.length) return false;
+
+    const cursors = new Set<string>();
+    let after: string | null = null;
+    for (;;) {
+      const { data } = await access.request({
+        method: "POST",
+        path: "/graphql",
+        body: {
+          query: `query FactorySubIssueInventory($owner: String!, $name: String!, $number: Int!, $after: String) {
+            repository(owner: $owner, name: $name) {
+              issue(number: $number) {
+                subIssuesSummary { total }
+                subIssues(first: 100, after: $after) {
+                  totalCount nodes { number state repository { nameWithOwner } }
+                  pageInfo { hasNextPage endCursor }
+                }
+              }
+            }
+          }`,
+          variables: { owner, name, number, after },
+        },
+      });
+      const result = data as {
+        errors?: unknown;
+        data?: {
+          repository?: {
+            issue?: {
+              subIssuesSummary?: { total?: unknown };
+              subIssues?: {
+                totalCount?: unknown;
+                nodes?: {
+                  number?: unknown;
+                  state?: unknown;
+                  repository?: { nameWithOwner?: unknown };
+                }[];
+                pageInfo?: { hasNextPage?: unknown; endCursor?: unknown };
+              };
+            };
+          };
+        };
+      } | null;
+      const issue = result?.data?.repository?.issue;
+      const page = issue?.subIssues;
+      if (
+        result?.errors ||
+        issue?.subIssuesSummary?.total !== children.length ||
+        page?.totalCount !== children.length ||
+        !Array.isArray(page.nodes) ||
+        page.nodes.length === 0 ||
+        typeof page.pageInfo?.hasNextPage !== "boolean"
+      )
+        return false;
+
+      for (const child of page.nodes) {
+        const repository = child?.repository?.nameWithOwner;
+        if (typeof repository !== "string" || typeof child.number !== "number")
+          return false;
+        const key = `${repository.toLowerCase()}#${child.number}`;
+        const state = remaining.get(key);
+        if (state === undefined || child.state !== state) return false;
+        remaining.delete(key);
+      }
+      if (!page.pageInfo.hasNextPage) return remaining.size === 0;
+      const cursor = page.pageInfo.endCursor;
+      if (
+        remaining.size === 0 ||
+        typeof cursor !== "string" ||
+        !cursor ||
+        cursors.has(cursor)
+      )
+        return false;
+      cursors.add(cursor);
+      after = cursor;
+    }
+  }
+
   // The login of the repository's owner when that owner is a user, and
   // nothing for an organization or another platform. A read that fails
   // rejects, so nobody is guessed.
@@ -964,6 +1055,23 @@ export function repositoryPlatform(
           issue.number,
           contract?.comments ?? (reporter ? replies : undefined),
         );
+        const subIssuesComplete =
+          connection.repository.platform === "github" &&
+          capabilities.nativeParent &&
+          issue.labels.includes(labels.ready) &&
+          issue.subIssues.length > 0 &&
+          (await completeSubIssues(issue.number, issue.subIssues).catch(
+            (error) => {
+              if (
+                !(error instanceof PlatformError) ||
+                ["rateLimited", "unauthenticated", "forbidden"].includes(
+                  error.reason,
+                )
+              )
+                throw error;
+              return false;
+            },
+          ));
         issues.push({
           number: issue.number,
           title: issue.title,
@@ -1022,6 +1130,7 @@ export function repositoryPlatform(
                 )
               : null,
           subIssues: issue.subIssues.map(link),
+          ...(subIssuesComplete && { subIssuesComplete: true as const }),
           blockedBy: issue.blockedBy.map(link),
         });
       }

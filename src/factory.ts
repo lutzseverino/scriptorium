@@ -115,6 +115,8 @@ export type Issue = {
   linkAdditions:
     { ticket: IssueId | null; at: string | null; actor: Actor }[] | null;
   subIssues: { number: IssueId; state: "open" | "closed" }[];
+  // The platform verified the entire native inventory in subIssues.
+  subIssuesComplete?: true;
   blockedBy: { number: IssueId; state: "open" | "closed" }[];
 };
 
