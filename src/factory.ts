@@ -419,8 +419,8 @@ export type Decision = { repository: string; issue: number } & (
       unpushedChanges?: string[];
       implementationLimit?: true;
     }
-  // Retains the claim, telling the issue it awaits merge, and why the run
-  // ended, unless a run kind takes the PR next.
+  // Retains the claim, reporting any current merge admission wait unless
+  // another run kind takes the PR next.
   | { kind: "keep"; quiet?: true; reason?: string }
   | { kind: "complete" }
   | { kind: "release" }
@@ -523,7 +523,21 @@ export function decideFactory(snapshot: Snapshot, models: Models): Decision[] {
     if (next.kind === "resume") held.delete(key(repository.name, issue.number));
     if (next.kind === "retry")
       retries.delete(key(repository.name, issue.number));
-    decisions.push(...admit(next, running, snapshot, models));
+    const admitted = admit(next, running, snapshot, models);
+    if (next.kind === "merge") {
+      const wait = admitted.find((decision) => decision.kind === "skip");
+      if (wait) {
+        const keep = decisions.find(
+          (decision) =>
+            decision.kind === "keep" &&
+            !decision.quiet &&
+            decision.repository === at.repository &&
+            decision.issue === at.issue,
+        );
+        if (keep?.kind === "keep") keep.reason = wait.reason;
+      }
+    }
+    decisions.push(...admitted);
   }
   for (const retry of retries.values())
     decisions.push(unretried(retry, "its issue is no longer open"));

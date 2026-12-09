@@ -1019,6 +1019,9 @@ export function issueComments(
     const unset = Object.fromEntries(
       lineNames.map((name) => [name, undefined]),
     );
+    const awaitingMerge = state.phases.merge?.state === "awaiting merge";
+    const pastOutcome = (text: string | undefined) =>
+      text ? `past run outcome: ${text}` : undefined;
     const values = (name: Phase) => {
       const { modelDecision, modelSummary, ...facts } =
         state.phases[name] ?? {};
@@ -1031,8 +1034,12 @@ export function issueComments(
           .some((earlier) => (state.phases[earlier]?.round ?? 0) > round);
       const summary = state.entries ? safeLine(facts?.summary) : facts?.summary;
       const reason = state.entries ? safeLine(facts?.reason) : facts?.reason;
-      const outcome = [summary, reason]
-        .filter((text) => text !== undefined && text !== "")
+      const outcome = (
+        facts.state === "awaiting merge"
+          ? [reason, pastOutcome(summary)]
+          : [summary, awaitingMerge && done ? pastOutcome(reason) : reason]
+      )
+        .filter(Boolean)
         .join(" · ");
       return {
         ...unset,
@@ -1044,7 +1051,10 @@ export function issueComments(
         modelDecision: modelDecision
           ? safeLine(describeModelDecision(modelDecision))
           : modelSummary,
-        outcome: outcome || undefined,
+        outcome:
+          (name === "merge" && facts.state === "done"
+            ? pastOutcome(outcome)
+            : outcome) || undefined,
         check: done ? "x" : " ",
       };
     };

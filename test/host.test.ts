@@ -4152,10 +4152,8 @@ test("orphan claims awaiting merge show it on their run comments, retry a refuse
   await active.tick();
   for (const issue of [first, second]) {
     assert.deepEqual(notices(issue), []);
-    assert.match(
-      runComment(issue),
-      /\n⬜ Implement → 👤 Merge\n\n\*\*Merge:\*\* no factory run holds its claim\n/,
-    );
+    assert.match(runComment(issue), /\n⬜ Implement → 👤 Merge\n/);
+    assert.equal(phaseOf(runComment(issue), "merge").reason, undefined);
     assert.doesNotMatch(runComment(issue), /attempt/);
   }
   assert.deepEqual(second.labels, ["factory:running"]);
@@ -9255,11 +9253,29 @@ const releaseHoldFiles = {
   }),
 };
 
-test("a release-held current PR resumes once after the last hold clears across restart", async (t) => {
-  const bare = remote(t, releaseHoldFiles);
+test("a release-held PR reports the current merge wait across polls and restart", async (t) => {
+  const bare = remote(t, {
+    ...releaseHoldFiles,
+    ".scriptorium/config.json": JSON.stringify({
+      ...conventions,
+      labels: {
+        ...conventions.labels,
+        releaseHold: "factory:release-hold",
+        skip: "factory:skip",
+      },
+    }),
+  });
   const run = host(t, {
     repositories: { "acme/widgets": [{ number: 4 }] },
     remotes: { "acme/widgets": bare },
+    configuration: {
+      usage: {
+        drainThreshold: 80,
+        pauseThreshold: 95,
+        afterDrain: "auto-resume",
+      },
+    },
+    usage: { codex: 0, "claude-code": 0 },
   });
   run.github.releaseHolds["acme/widgets"] = [80, 81];
   await run.tick();
@@ -9268,9 +9284,31 @@ test("a release-held current PR resumes once after the last hold clears across r
   assert.doesNotMatch(prompt, /before any merge/);
   const issue = run.github.find("acme/widgets", 4);
   issue.branchPullRequests.push(publishedPR(bare));
-  run.launched[0].finish();
+  const past = "Merge deferred by release hold #80 (merge.mjs exit 9)";
+  run.launched[0].finish(undefined, undefined, { ...doneResult, reason: past });
   await run.drain();
-  await run.tick();
+  const mergeLine = () =>
+    runComment(issue)
+      .split("\n")
+      .find((line) => line.startsWith("**Merge:**"));
+  const waiting = async (active: Pick<typeof run, "tick">, reason: RegExp) => {
+    const decisions = await active.tick();
+    const keep = decisions.find(({ kind }) => kind === "keep");
+    assert.ok(keep?.kind === "keep" && keep.reason);
+    assert.match(keep.reason, reason);
+    assert.equal(phaseOf(runComment(issue), "merge").reason, keep.reason);
+    assert.equal(mergeLine(), `**Merge:** ${keep.reason}`);
+    assert.equal(run.launched.length, 1);
+    assert.ok(issue.labels.includes("factory:running"));
+    assert.deepEqual(actions(issue), []);
+  };
+  await waiting(run, /release hold \(#80, #81\)/);
+  const published = issue.comments.find((c) => c.includes(`done: ${past}`));
+  assert.ok(published, "the published result records the run outcome");
+  assert.ok(runComment(issue).includes(`past run outcome: ${past}`));
+  const settled = runComment(issue);
+  await waiting(run, /release hold \(#80, #81\)/);
+  assert.equal(runComment(issue), settled);
   assert.equal(run.launched.length, 1);
   const hold = () =>
     issue.comments.filter((c) => c.includes("scriptorium:hold:release-hold"));
@@ -9279,23 +9317,51 @@ test("a release-held current PR resumes once after the last hold clears across r
   assert.match(hold()[0], /last labelled PR closes or loses the label/);
   const restarted = run.restart();
   run.github.releaseHolds["acme/widgets"] = [81];
-  await restarted.tick();
-  assert.equal(run.launched.length, 1);
+  await waiting(restarted, /release hold \(#81\)/);
   assert.equal(hold().length, 1);
   assert.doesNotMatch(hold()[0], /#80/);
   run.github.releaseHolds["acme/widgets"] = [];
-  await restarted.tick();
+  run.usage["claude-code"] = 96;
+  await waiting(restarted, /96%.*95% pause threshold/);
+  assert.match(hold()[0], /Resolved/);
+  run.usage["claude-code"] = 0;
+  issue.labels.push("factory:skip");
+  const again = run.restart();
+  await waiting(again, /labelled factory:skip/);
+  assert.equal(recordOf(run.state, 4, 1).result.reason, past);
+  assert.ok(issue.comments.includes(published));
+  assert.equal(recordOf(run.state, 4, 1).mergeRelaunchHeads?.length ?? 0, 0);
+
+  issue.labels = issue.labels.filter((label) => label !== "factory:skip");
+  const admitted = await again.tick();
+  assert.deepEqual(
+    admitted.find(({ kind }) => kind === "keep"),
+    {
+      kind: "keep",
+      repository: "acme/widgets",
+      issue: 4,
+    },
+  );
+  assert.doesNotMatch(mergeLine() ?? "", /release hold|factory:skip/);
   assert.equal(
     run.launched.length,
     2,
     "a current PR gets its deferred merge relaunch",
   );
   assert.match(hold()[0], /Resolved/);
-  run.launched[1].finish();
-  await restarted.drain();
-  const again = run.restart();
-  await again.tick();
-  await again.tick();
+  run.launched[1].finish(undefined, undefined, {
+    outcome: "done",
+    body: "The merge relaunch finished with the PR open.",
+  });
+  await again.drain();
+  const consumed = run.restart();
+  await consumed.tick();
+  await consumed.tick();
+  assert.equal(phaseOf(runComment(issue), "merge").reason, undefined);
+  assert.match(
+    mergeLine() ?? "",
+    /^\*\*Merge:\*\* past run outcome: The merge relaunch finished with the PR open\./,
+  );
   assert.equal(
     run.launched.length,
     2,
@@ -15029,7 +15095,7 @@ for (const [result, failure] of [
     assert.deepEqual(issue.labels, ["ready-for-agent", "factory:running"]);
   });
 
-test("a run that ends with its pull request open says why it ended, in the host's log and its notice", async (t) => {
+test("a run that ends with its pull request open records why it ended as a past outcome", async (t) => {
   const run = host(t, {
     repositories: { "acme/widgets": [{ number: 4 }] },
     remotes: { "acme/widgets": remote(t, factoryFiles) },
@@ -15048,7 +15114,6 @@ test("a run that ends with its pull request open says why it ended, in the host'
       kind: "keep",
       repository: "acme/widgets",
       issue: 4,
-      reason: "its required checks were still running when the run ended",
     },
   ]);
   assert.ok(
@@ -15060,8 +15125,9 @@ test("a run that ends with its pull request open says why it ended, in the host'
   assert.match(issue.comments[1], /babysit was still waiting on its checks/);
   assert.match(
     runComment(issue),
-    /\n✅ Implement → 👤 Merge\n[^]*\n\*\*Merge:\*\* its required checks were still running when the run ended\n/,
+    /\n✅ Implement → 👤 Merge\n[^]*\n\*\*Implement:\*\* .*past run outcome: its required checks were still running when the run ended/,
   );
+  assert.equal(phaseOf(runComment(issue), "merge").reason, undefined);
 });
 
 test("a run that exited with an invalid result still fails after a restart before it settled", async (t) => {
