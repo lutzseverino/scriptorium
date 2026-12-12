@@ -2245,6 +2245,52 @@ test("review prefers authorized diversity while healthy and respects the actual 
   );
 });
 
+test("review records its denials and waits when the only independent provider is at its cap", () => {
+  const implementation = ended(
+    { provider: "codex", model: "gpt-primary" },
+    true,
+  );
+  const otherRun = run({
+    issue: 5,
+    provider: "claude-code",
+    model: "claude-review",
+  });
+  const input = {
+    resolver: alternativeRegistry(),
+    settings: { ...alternativeSettings, caps: { codex: 2, "claude-code": 1 } },
+    issues: [issue(4, claimed), issue(5, claimed)],
+    kinds: { differentProvider: true },
+  };
+
+  const decisions = decide({ ...input, runs: [implementation, otherRun] });
+  assert.equal(launchOf(decisions), undefined);
+  const wait = skipOf(decisions.filter(({ issue }) => issue === 4));
+  assert.partialDeepStrictEqual(wait?.modelDecision, {
+    stage: "review",
+    actual: null,
+    primaryDenial: { kind: "review-diversity" },
+    diversity: { implementedBy: "codex", outcome: "waiting" },
+  });
+  assert.deepEqual(
+    wait?.modelDecision?.declined.map(({ model, denial }) => [
+      model.model,
+      denial.kind,
+    ]),
+    [
+      ["gpt-review-same", "review-diversity"],
+      ["claude-review", "provider-capacity"],
+    ],
+  );
+
+  const launch = launchOf(decide({ ...input, runs: [implementation] }));
+  assert.partialDeepStrictEqual(launch, {
+    ...at,
+    provider: "claude-code",
+    model: "claude-review",
+    continuation: { runKind: "review", target: pr },
+  });
+});
+
 test("shared implement limits keep diagnostic precedence and prevent alternative selection", () => {
   const base = {
     resolver: alternativeRegistry(),
