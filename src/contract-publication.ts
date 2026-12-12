@@ -48,6 +48,7 @@ import {
   preparedReplacementNotice,
   requirePreparedProtocol,
 } from "./contract-result.ts";
+import type { GrantVerdict } from "./contract-result-v5.ts";
 import {
   reviewAttestation,
   type ReviewAttestationFacts,
@@ -77,7 +78,19 @@ export type Publication = {
   // attestation is posted as the evidence.
   accepted?: Pick<ReviewAttestationFacts, "revision" | "source">;
   readyRequested?: true;
+  grantRequest?: {
+    revision: string;
+    source: NonNullable<GrantVerdict["contract"]["source"]>;
+    afterReadyEvent: number | null;
+    refusal?: { event: number; notice: string };
+  };
 };
+type GrantNotice = NonNullable<Awaited<ReturnType<typeof currentGrantNotice>>>;
+type RequestGrant = (
+  notice: GrantNotice,
+  noticedAt: number,
+  prepare?: () => Promise<void>,
+) => Promise<string | null>;
 export type PublicationProgress = {
   state?: Publication;
   // Only independently authenticated issue-filing provenance may supply this.
@@ -142,15 +155,172 @@ export async function publishContract(
     if (reason) throw reason;
     return null;
   };
+  const tracker = connection.issueTracker;
+  const ready = configuration.labels.ready;
+  const finish = async () => {
+    for (const label of post.remove)
+      if ((await tracker.issue(number)).labels.includes(label))
+        await tracker.removeLabel(number, label);
+    return state.evidence!.url;
+  };
+  const readyChanges = async () =>
+    (await tracker.labelChanges(number)).filter(({ label }) => label === ready);
+
+  async function settleGrant(
+    request: NonNullable<Publication["grantRequest"]>,
+  ) {
+    // A restart resumes the readiness phase against the exact published
+    // evidence, even when a refusal has changed the validator's proof notice.
+    const read = async () => {
+      const savedEvidence = state.evidence!;
+      const comments = await tracker.comments(number);
+      const evidence = comments.find(({ id }) => id === savedEvidence.id);
+      const evidenceCurrent =
+        evidence?.nodeId === savedEvidence.nodeId &&
+        evidence.body === savedEvidence.body &&
+        (!post.triage!.author ||
+          sameLogin(evidence.author?.login, post.triage!.author)) &&
+        same(
+          (await sourceEdits(connection, [evidence.nodeId]))[evidence.nodeId!],
+          savedEvidence.edit,
+        );
+      const notice = await currentGrantNotice(
+        connection,
+        configuration,
+        number,
+        comments,
+      );
+      return { evidenceCurrent, notice, changes: await readyChanges() };
+    };
+    const matches = ({
+      evidenceCurrent,
+      notice,
+    }: Awaited<ReturnType<typeof read>>) =>
+      evidenceCurrent &&
+      notice?.current &&
+      notice.verdict.contract.status === "valid" &&
+      notice.verdict.contract.revision === request.revision &&
+      same(notice.verdict.contract.source, request.source) &&
+      (mode.mode !== "body" ||
+        (notice.verdict.selection?.cutoff?.id === mode.cutoff &&
+          notice.verdict.selection.state !== "held"));
+    let observed = await read();
+    if (
+      !observed.notice?.application &&
+      !request.refusal &&
+      !state.readyRequested &&
+      matches(observed) &&
+      (observed.changes.at(-1)?.id ?? null) === request.afterReadyEvent &&
+      !(await tracker.issue(number)).labels.includes(ready) &&
+      same(await readContractMode(connection), mode)
+    ) {
+      await tracker.addLabels(number, [ready]);
+      state.readyRequested = true;
+      save();
+      observed = await read();
+    }
+    const { notice, changes } = observed;
+    const after = changes.findIndex(({ id }) => id === request.afterReadyEvent);
+    const application =
+      request.afterReadyEvent === null || after >= 0
+        ? changes[after + 1]
+        : undefined;
+    if (
+      application &&
+      notice?.application &&
+      matches(observed) &&
+      String(changes.at(-1)?.id) === notice.application.id
+    ) {
+      if (!state.readyRequested) {
+        state.readyRequested = true;
+        save();
+      }
+      return finish();
+    }
+    const grant = notice?.verdict.grant;
+    if (
+      !request.refusal &&
+      notice?.current &&
+      grant?.status === "refused" &&
+      application?.action === "added" &&
+      sameLogin(application.actor?.login, post.triage!.author) &&
+      grant.application?.label === ready &&
+      grant.application.id === String(application.id) &&
+      sameLogin(grant.application.actor, application.actor?.login) &&
+      Date.parse(grant.application.at) === Date.parse(application.time)
+    ) {
+      request.refusal = { event: application.id, notice: notice.comment.url };
+      state.notice = notice.comment.url;
+      save();
+    }
+    if (request.refusal) {
+      // The label API removes by name. Read the timeline immediately before
+      // deleting so a later application visible to the tracker is preserved.
+      if (
+        (await tracker.issue(number)).labels.includes(ready) &&
+        (await readyChanges()).at(-1)?.id === request.refusal.event
+      )
+        await tracker.removeLabel(number, ready);
+      throw new ContractPublicationHold(
+        `[The configured validator's notice](${request.refusal.notice}) refused the factory's readiness application. A maintainer can repair it by ensuring \`${ready}\` is removed, then re-applying it at the exact reviewed revision \`${request.revision}\`.`,
+      );
+    }
+    if (!observed.evidenceCurrent)
+      return hold(
+        "Publication evidence changed while waiting for the readiness verdict",
+      );
+    return waitForNotice();
+  }
+
+  const requestGrant: RequestGrant = async (notice, noticedAt, prepare) => {
+    const { contract } = notice.verdict;
+    if (
+      !notice.current ||
+      contract.status !== "valid" ||
+      !contract.revision ||
+      !contract.source
+    )
+      return waitForNotice();
+    if (notice.application) return finish();
+    const issue = await tracker.issue(number);
+    const changes = await readyChanges();
+    let afterReadyEvent = changes.at(-1)?.id ?? null;
+    if (issue.labels.includes(ready)) {
+      // Recover requests from checkpoints saved before the event frontier was
+      // recorded. An existing grant from another actor is handled by Canon.
+      const applied = changes.at(-1);
+      if (
+        applied?.action !== "added" ||
+        !sameLogin(applied.actor?.login, post.triage!.author) ||
+        !(Date.parse(applied.time) > noticedAt)
+      )
+        return waitForNotice();
+      afterReadyEvent = changes.at(-2)?.id ?? null;
+    } else {
+      if (state.readyRequested || !post.add.includes(ready))
+        return waitForNotice();
+      if (!afterNoticeSecond(progress, noticedAt)) return null;
+      await prepare?.();
+    }
+    state.grantRequest = {
+      revision: contract.revision,
+      source: contract.source,
+      afterReadyEvent,
+    };
+    save();
+    return settleGrant(state.grantRequest);
+  };
+
+  if (state.grantRequest) return settleGrant(state.grantRequest);
   if (post.triage.revision !== undefined)
     return acceptContract(connection, configuration, number, post, {
       state,
       save,
       progress,
       waitForNotice,
+      requestGrant,
     });
   if (mode.mode === "prepared") {
-    const tracker = connection.issueTracker;
     const author = post.triage.author;
     const commentsBeforePublication = await tracker.comments(number);
     requirePreparedProtocol(commentsBeforePublication, configuration);
@@ -196,7 +366,6 @@ export async function publishContract(
         );
       }
     }
-    const ready = configuration.labels.ready;
     const ordinary = post.add.filter((label) => label !== ready);
     const body =
       state.evidenceIntent?.body ??
@@ -288,20 +457,20 @@ export async function publishContract(
       state.notice = notice.comment.url;
       save();
     }
+    const noticedAt = Math.max(
+      Date.parse(notice.publishedAt),
+      Date.parse(evidence.createdAt),
+    );
+    if (v5) return requestGrant(v5, noticedAt);
     if (!state.readyRequested) {
       const issue = await tracker.issue(number);
-      if (issue.labels.includes(ready) && v5) {
-        if (!v5.application) return null;
-      } else if (issue.labels.includes(ready))
+      if (issue.labels.includes(ready))
         recoverReadiness(
           (await tracker.labelChanges(number)).findLast(
             (c) => c.label === ready,
           ),
           post.triage.author,
-          Math.max(
-            Date.parse(notice.publishedAt),
-            Date.parse(evidence.createdAt),
-          ),
+          noticedAt,
           "prepared",
         );
       else {
@@ -312,17 +481,13 @@ export async function publishContract(
       state.readyRequested = true;
       save();
     }
-    for (const label of post.remove)
-      if ((await tracker.issue(number)).labels.includes(label))
-        await tracker.removeLabel(number, label);
-    return state.evidence!.url;
+    return finish();
   }
   const triage = configuration.triageResult;
   if (!triage || !configuration.runKinds?.triage)
     return hold(
       "Body publication requires configured triage author and run kind",
     );
-  const tracker = connection.issueTracker;
   const base = `/repos/${connection.repository.path}`;
   const file = await contractFile<SourceRecord>(
     connection,
@@ -618,26 +783,28 @@ export async function publishContract(
   const proofNoticedAt = durable?.value.publication?.noticedAt;
   if (!proofNoticedAt || !Number.isFinite(Date.parse(proofNoticedAt)))
     return null;
-  const ready = configuration.labels.ready;
   const changes = await tracker.labelChanges(number);
   const applied = changes.findLast((c) => c.label === ready);
   issue = await tracker.issue(number);
+  const noticedAt = Math.max(
+    Date.parse(proofNoticedAt),
+    Date.parse(proofNotice.result.publishedAt!),
+  );
+  const prepare = async () => {
+    await unchanged();
+    await postResultLabels(tracker, number, {
+      ...post,
+      add: post.add.filter((label) => label !== ready),
+    });
+  };
+  if (proofNotice.grantVerdict)
+    return requestGrant(proofNotice.grantVerdict, noticedAt, prepare);
   if (!state.readyRequested) {
-    const noticedAt = Math.max(
-      Date.parse(proofNoticedAt),
-      Date.parse(proofNotice.result.publishedAt!),
-    );
-    if (issue.labels.includes(ready) && "grantVerdict" in proofNotice) {
-      if (proofNotice.result.status !== "approved") return null;
-    } else if (issue.labels.includes(ready))
+    if (issue.labels.includes(ready))
       recoverReadiness(applied, triage.author, noticedAt, "body/proof");
     else {
       if (!afterNoticeSecond(progress, noticedAt)) return null;
-      await unchanged();
-      await postResultLabels(tracker, number, {
-        ...post,
-        add: post.add.filter((label) => label !== ready),
-      });
+      await prepare();
       await tracker.addLabels(number, [ready]);
     }
     state.readyRequested = true;
@@ -648,7 +815,7 @@ export async function publishContract(
     !approved ||
     approved.result.status !== "approved" ||
     approved.result.label !== ready ||
-    (!("grantVerdict" in approved) &&
+    (!approved.grantVerdict &&
       approved.result.reviewEventId !==
         String(
           applied?.id ??
@@ -659,11 +826,7 @@ export async function publishContract(
     approved.result.factoryTriage?.run !== post.triage.run
   )
     return null;
-  for (const label of post.remove) {
-    if ((await tracker.issue(number)).labels.includes(label))
-      await tracker.removeLabel(number, label);
-  }
-  return state.evidence!.url;
+  return finish();
 }
 
 // Accepts the existing revision a triage result reviewed: posts Repo Canon's
@@ -681,11 +844,13 @@ async function acceptContract(
     save,
     progress,
     waitForNotice,
+    requestGrant,
   }: {
     state: Publication;
     save: () => void;
     progress: PublicationProgress;
     waitForNotice: (reason?: ContractPublicationHold) => Promise<null>;
+    requestGrant: RequestGrant;
   },
 ): Promise<string | null> {
   const tracker = connection.issueTracker;
@@ -856,16 +1021,17 @@ async function acceptContract(
     save();
   }
   const ready = configuration.labels.ready;
+  // Later notices carry the original publication time of the attestation.
+  const noticedAt = Date.parse(review.publishedAt ?? notice.comment.updatedAt);
+  const prepare = () =>
+    postResultLabels(tracker, number, {
+      ...post,
+      add: post.add.filter((label) => label !== ready),
+    });
+  if (v5) return requestGrant(v5, noticedAt, prepare);
   if (!state.readyRequested) {
-    // The first notice naming the attestation was published when its comment
-    // was last written; later notices carry that time.
-    const noticedAt = Date.parse(
-      review.publishedAt ?? notice.comment.updatedAt,
-    );
     const alreadyReady = (await tracker.issue(number)).labels.includes(ready);
-    if (alreadyReady && v5) {
-      if (!v5.application) return null;
-    } else if (alreadyReady)
+    if (alreadyReady)
       recoverReadiness(
         (await tracker.labelChanges(number)).findLast((c) => c.label === ready),
         triage.author,
@@ -874,10 +1040,7 @@ async function acceptContract(
       );
     else {
       if (!afterNoticeSecond(progress, noticedAt)) return null;
-      await postResultLabels(tracker, number, {
-        ...post,
-        add: post.add.filter((label) => label !== ready),
-      });
+      await prepare();
       if (post.add.includes(ready)) await tracker.addLabels(number, [ready]);
     }
     state.readyRequested = true;

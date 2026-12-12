@@ -70,6 +70,11 @@ export const directTicket = [
   "## Acceptance criteria\n\n- [ ] Search answers within a second.",
   "## Blocked by\n\nNone - can start immediately\n",
 ].join("\n\n");
+const seamsBoundary = {
+  tag: "v0.26.0",
+  commit: "59969a4dc26ad7e2343d27e72983197e2ec5b4a9",
+  publishedAt: "2026-11-11T05:09:33Z",
+};
 export function seamsReleaseFact(path: string) {
   const canon = "/repos/lutzseverino/repo-canon";
   const annotated = "ab09af6c3f7e3b49109c56346daa184f7f50eea6";
@@ -78,7 +83,7 @@ export function seamsReleaseFact(path: string) {
       tag_name: "v0.26.0",
       draft: false,
       prerelease: false,
-      published_at: "2026-11-11T05:09:33Z",
+      published_at: seamsBoundary.publishedAt,
     };
   if (path === `${canon}/git/ref/tags/v0.26.0`)
     return {
@@ -91,7 +96,7 @@ export function seamsReleaseFact(path: string) {
       sha: annotated,
       object: {
         type: "commit",
-        sha: "59969a4dc26ad7e2343d27e72983197e2ec5b4a9",
+        sha: seamsBoundary.commit,
       },
     };
 }
@@ -150,7 +155,7 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
     null;
   const controls = {
     evaluation: true,
-    // Evaluate a direct contract with Repo Canon's installed validator, on
+    // Evaluate a prepared contract with Repo Canon's installed validator, on
     // writes only, as its workflow runs on issue events.
     direct: false,
     reviewAttestations: true,
@@ -225,16 +230,27 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
         ...new Set([...changes.map((c) => c.label), ...issue.labels]),
       ],
       permissions: { owner: { role: "admin" } },
-      bodyRevision: { id: issue.nodeId, lastEditedAt: issue.bodyEditTime },
+      bodyRevision: {
+        id: issue.nodeId,
+        lastEditedAt: issue.bodyEditTime,
+        editId: edits[issue.nodeId!].id,
+      },
       evaluatedAt: time,
       triageResult: controls.reviewAttestations
         ? contractConfiguration.triageResult
         : null,
       sourceEdits: edits,
+      seamsBoundary,
+      ...(controls.mode === "body" && {
+        contractSources: { ...mode, trusted: true, record },
+      }),
       blockedBy: [],
       parent: null,
     });
-    if (!decision.feedback) return;
+    if (!decision.feedback) {
+      if (!notice) state = null;
+      return;
+    }
     notice = {
       body: decision.feedback.body,
       createdAt: notice?.createdAt ?? time,
@@ -245,6 +261,11 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
       .split("\n")
       .find((line: string) => line.startsWith(prefix))!;
     state = JSON.parse(line.slice(prefix.length, -4));
+    const noticedAt = decision.sourceRecord?.publication?.noticedAt;
+    if (noticedAt && record?.publication && !record.publication.noticedAt) {
+      record.publication.noticedAt = noticedAt;
+      version++;
+    }
   };
   const evaluate = (
     event: Record<string, unknown> = {
@@ -550,6 +571,7 @@ export function contractFixture(number = 4, repository = "acme/widgets") {
               structuredClone(record!),
             );
             writes.push("ledger");
+            if (controls.direct && controls.mode === "body") evaluate();
             return data({ content: { sha: String(version) } });
           }
           let value: unknown;

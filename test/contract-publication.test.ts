@@ -1190,7 +1190,11 @@ test("a heading-first prepared result passes Canon and waits for its posted noti
   sameSecond.now = () => new Date("2026-10-08T03:00:00Z");
   assert.equal(await s.platform().postResult(4, requested, sameSecond), null);
   assert.equal(s.fixture.issue.labels.includes("state:ready"), false);
-  assert.ok(await s.platform().postResult(4, requested, s.resume()));
+  const completion = await s.platform().postResult(4, requested, s.resume());
+  if (state.format === grantResultFormat) {
+    assert.equal(completion, null);
+    assert.ok(s.fixture.issue.labels.includes("state:triage"));
+  } else assert.ok(completion);
   assert.equal(
     s.fixture.changes.filter((c) => c.label === "state:ready").length,
     1,
@@ -1676,6 +1680,32 @@ test("prepared publication completes the handshake under v3 base-v1 results", as
   assert.equal(s.fixture.issue.labels.includes("state:ready"), true);
 });
 
+test("prepared publication withdraws a refused factory application and retains the brief", async () => {
+  const s = setup();
+  s.fixture.controls.mode = "prepared";
+  s.fixture.controls.direct = true;
+  s.fixture.controls.reviewAttestations = false;
+  s.fixture.evaluate();
+  const publish = () => s.platform().postResult(4, post(), s.resume());
+
+  for (let pass = 0; pass < 2; pass++) {
+    await assert.rejects(publish(), {
+      name: "Error",
+      message: /refused.*maintainer.*remov.*re-appl.*sha256:/i,
+    });
+    assert.ok(!s.fixture.issue.labels.includes("state:ready"));
+    assert.ok(s.fixture.issue.labels.includes("state:triage"));
+  }
+  assert.equal(s.fixture.result!.grant.status, "refused");
+  assert.deepEqual(
+    s.fixture.changes
+      .filter(({ label }) => label === "state:ready")
+      .map(({ action }) => action),
+    ["added", "removed"],
+  );
+  assert.equal(s.fixture.comments.length, 1);
+});
+
 test("body publication completes the handshake and migrated proof under v3 base-v2 results", async () => {
   const s = setup();
   s.fixture.controls.seams = true;
@@ -1685,6 +1715,43 @@ test("body publication completes the handshake and migrated proof under v3 base-
   assert.equal(s.fixture.result!.factoryTriage.run, "triage-7");
   assert.equal(s.fixture.issue.labels.includes("state:ready"), true);
 });
+
+for (const refused of [false, true]) {
+  test(`body publication ${refused ? "withdraws a refused application" : "completes on a matching grant"} under v5`, async () => {
+    const s = setup();
+    s.fixture.controls.direct = true;
+    s.fixture.evaluate();
+    const tracker = s.connection.issueTracker;
+    const addLabels = tracker.addLabels;
+    tracker.addLabels = async (number, labels) => {
+      if (refused && labels.includes("state:ready"))
+        s.fixture.controls.reviewAttestations = false;
+      await addLabels(number, labels);
+    };
+    const publish = () => s.platform().postResult(4, post(), s.resume());
+    if (refused) {
+      for (let pass = 0; pass < 2; pass++)
+        await assert.rejects(publish(), /refused.*maintainer.*re-appl/i);
+      assert.equal(s.fixture.result!.grant.status, "refused");
+      assert.ok(s.fixture.issue.labels.includes("state:triage"));
+      assert.ok(!s.fixture.issue.labels.includes("state:ready"));
+    } else {
+      const link = await publish();
+      assert.ok(link);
+      assert.equal(await publish(), link);
+      assert.equal(s.fixture.result!.grant.status, "current");
+      assert.ok(!s.fixture.issue.labels.includes("state:triage"));
+    }
+    assert.equal(
+      s.fixture.writes.filter((write) => write === "attestation").length,
+      1,
+    );
+    assert.equal(
+      s.fixture.writes.filter((write) => write === "label state:ready").length,
+      1,
+    );
+  });
+}
 
 // A direct ticket under Repo Canon's installed validator, with its first
 // notice, and a triage result accepting `revision`, by default the one that
@@ -1717,6 +1784,49 @@ const attestations = (s: ReturnType<typeof direct>) =>
   s.fixture.comments.filter((c) =>
     c.body.includes("<!-- repo-canon:review-attestation "),
   );
+
+test("resuming a refused direct acceptance preserves a maintainer's later application", async () => {
+  const s = direct();
+  const tracker = s.connection.issueTracker;
+  const addLabels = tracker.addLabels;
+  tracker.addLabels = async (number, labels) => {
+    if (labels.includes("state:ready"))
+      s.fixture.controls.reviewAttestations = false;
+    await addLabels(number, labels);
+  };
+  const removeLabel = tracker.removeLabel;
+  tracker.removeLabel = async (number, label) => {
+    if (label === "state:ready") throw new Error("interrupted cleanup");
+    await removeLabel(number, label);
+  };
+  const publish = () => s.platform().postResult(4, s.accept(), s.resume());
+
+  await assert.rejects(publish(), /interrupted cleanup/);
+  assert.equal(s.fixture.result!.grant.status, "refused");
+  assert.equal(s.fixture.result!.contract.revision, s.reviewed);
+  const [evidence] = attestations(s);
+  const actor = { login: "owner", bot: false };
+  // The host can see the maintainer's new application before the validator.
+  // The cleanup retry must preserve it even while the old verdict is posted.
+  for (const action of ["removed", "added"] as const)
+    s.fixture.changes.push({
+      id: s.fixture.changes.length + 1,
+      label: "state:ready",
+      actor,
+      action,
+      time: `2026-10-08T03:00:0${action === "removed" ? 0 : 1}Z`,
+    });
+  await assert.rejects(publish(), /refused.*maintainer.*re-appl/i);
+  assert.ok(s.fixture.issue.labels.includes("state:ready"));
+  s.fixture.evaluate({ kind: "labeled", actor, label: "state:ready" });
+  assert.equal(s.fixture.result!.grant.grantor, actor.login);
+  assert.equal(await publish(), evidence.url);
+  assert.deepEqual(attestations(s), [evidence]);
+  assert.deepEqual(
+    readyEvents(s).map(({ actor }) => actor?.login),
+    ["factory[bot]", "owner", "owner"],
+  );
+});
 
 async function assertAttestationBacksReadiness(s: ReturnType<typeof direct>) {
   const [attestation] = attestations(s);

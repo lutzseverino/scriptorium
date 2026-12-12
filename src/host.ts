@@ -1259,14 +1259,15 @@ export function createHost(
           let waiting =
             "Publication waits for the configured validator's matching notice; restore automatic evaluation and retry the retained result";
           if (link === null) {
-            // The validator can supersede an earlier readiness request when
-            // our owner stop lands. A repaired notice can authorize another
-            // request through the same publication checkpoints.
+            // Legacy publication can request readiness again after the
+            // validator supersedes it during a stop. A v5 request keeps its
+            // own application checkpoint and waits for a matching grant.
             const wait = run.publicationWait;
             if (
               wait?.readyAtStop &&
               !wait.answered &&
               run.publication?.readyRequested &&
+              !run.publication.grantRequest &&
               wait.ownerLabelAdded &&
               issue.labels.includes(wait.ownerLabelAdded) &&
               !issue.labels.includes(ready)
