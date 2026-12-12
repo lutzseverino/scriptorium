@@ -16809,6 +16809,154 @@ const publicationComment = (protocol: ReturnType<typeof contractFixture>) =>
 const dispatches = (protocol: ReturnType<typeof contractFixture>) =>
   protocol.writes.filter((write) => write === "dispatch").length;
 
+for (const refused of [false, true]) {
+  test(`prepared publication ${refused ? "retains a refused grant for maintainer repair" : "waits for the matching App grant"} across restart`, async (t) => {
+    const protocol = contractFixture();
+    protocol.controls.mode = "prepared";
+    protocol.controls.direct = true;
+    protocol.controls.reviewAttestations = !refused;
+    const run = host(t, {
+      repositories: {
+        "acme/widgets": [{ number: 4, labels: ["state:triage"] }],
+      },
+      remotes: {
+        "acme/widgets": remote(t, {
+          ...kindsFiles,
+          ".scriptorium/config.json": JSON.stringify(contractConfiguration),
+        }),
+      },
+      wrapConnection(connection) {
+        const wrapped = protocol.wrap(connection);
+        const addLabels = wrapped.issueTracker.addLabels;
+        wrapped.issueTracker.addLabels = async (issue, labels) => {
+          if (labels.includes("state:ready"))
+            protocol.controls.evaluation = false;
+          await addLabels(issue, labels);
+        };
+        return wrapped;
+      },
+    });
+    const readyChanges = () =>
+      protocol.changes.filter(({ label }) => label === "state:ready");
+    const ownerChanges = () =>
+      protocol.changes.filter(({ label }) => label === "state:owner");
+
+    await run.tick();
+    run.launched[0].finish(undefined, undefined, {
+      outcome: "done",
+      state: "state:ready",
+      labels: ["type:enhancement"],
+      body: bodyBrief,
+    });
+    await run.drain();
+    await run.tick();
+    const [factoryApplication] = readyChanges();
+    assert.ok(factoryApplication);
+    assert.equal(run.launched.length, 1);
+    assert.doesNotMatch(publicationComment(protocol), /Triaged · Ready/i);
+    const retained = recordOf(run.state, 4, 1);
+    assert.equal(retained.resultLink, undefined);
+
+    const restarted = run.restart();
+    await restarted.tick();
+    assert.deepEqual(readyChanges(), [factoryApplication]);
+    assert.equal(run.launched.length, 1);
+    protocol.controls.evaluation = true;
+    protocol.evaluate({
+      kind: "labeled",
+      actor: factoryApplication.actor,
+      label: factoryApplication.label,
+    });
+    const revision = protocol.result!.contract.revision;
+    assert.equal(
+      protocol.result!.grant.status,
+      refused ? "refused" : "current",
+    );
+    await restarted.tick();
+
+    if (refused) {
+      assert.equal(run.launched.length, 1);
+      assert.ok(!protocol.issue.labels.includes("state:ready"));
+      assert.deepEqual(
+        readyChanges().map(({ action }) => action),
+        ["added", "removed"],
+      );
+      assert.equal(recordOf(run.state, 4, 1).resultPosted, undefined);
+      run.clock.now = new Date("2026-10-09T13:01:00Z");
+      await restarted.tick();
+      await restarted.tick();
+      assert.equal(run.launched.length, 1);
+      assert.equal(
+        ownerChanges().filter(({ action }) => action === "added").length,
+        1,
+      );
+      const report = publicationComment(protocol);
+      assert.match(report, /refused.*maintainer.*remov.*re-appl.*sha256:/i);
+      assert.ok(report.includes(revision));
+      assert.doesNotMatch(
+        report,
+        /Triaged · Ready|obtain a current grant|missing.*event/i,
+      );
+      const stopped = recordOf(run.state, 4, 1);
+      assert.equal(stopped.resultLink, undefined);
+      assert.deepEqual(stopped.continuation, retained.continuation);
+      assert.deepEqual(
+        stopped.publication.evidence,
+        retained.publication.evidence,
+      );
+      const time = run.clock.now.toISOString();
+      for (const [action, label] of [
+        ["removed", "state:owner"],
+        ["added", "state:ready"],
+      ] as const) {
+        const actor = { login: "owner", bot: false };
+        protocol.issue.labels = protocol.issue.labels.filter(
+          (entry) => entry !== label,
+        );
+        if (action === "added") protocol.issue.labels.push(label);
+        protocol.changes.push({
+          id: protocol.changes.length + 1,
+          action,
+          actor,
+          label,
+          time,
+        });
+        protocol.evaluate({
+          kind: action === "added" ? "labeled" : "unlabeled",
+          actor,
+          label,
+        });
+      }
+      assert.equal(protocol.result!.grant.grantor, "owner");
+      assert.equal(protocol.result!.contract.revision, revision);
+      await run.restart().tick();
+    }
+
+    // Admission may observe the final label and report writes on the next pass.
+    await restarted.tick();
+    await restarted.tick();
+    assert.deepEqual(
+      run.launched.map(({ options }) => invocation(options.prompt)),
+      ["/triage #4", "/implement #4"],
+    );
+    assert.deepEqual(
+      protocol.comments.filter(
+        ({ body }) =>
+          body.includes("## Agent Brief") && !body.includes('"phases":'),
+      ),
+      [
+        protocol.comments.find(
+          ({ id }) => id === retained.publication.evidence.id,
+        ),
+      ],
+    );
+    assert.deepEqual(
+      readyChanges().map(({ action }) => action),
+      refused ? ["added", "removed", "added"] : ["added"],
+    );
+  });
+}
+
 for (const scenario of [
   { title: "owner removes the publication stop" },
   {

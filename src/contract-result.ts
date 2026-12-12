@@ -666,7 +666,7 @@ export async function currentBodyDecision(
     const notice = grantNotice(verdict, application !== null);
     return {
       comment,
-      grantVerdict: true as const,
+      grantVerdict: v5,
       result: {
         ...notice,
         factoryTriage: verdict.factoryTriage as Association | null,
