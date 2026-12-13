@@ -689,8 +689,8 @@ implementing provider. Leave the request unset on single-provider hosts.
 
 ### Migrating to strict provider diversity
 
-After v5.1.0, requested [provider diversity](#provider-diversity) becomes a
-requirement. Reviews wait until the factory knows which provider produced
+In Scriptorium v6.0.0, requested [provider diversity](#provider-diversity)
+becomes a requirement. Reviews wait until the factory knows which provider produced
 the current PR head and an authorized choice can run on a different
 provider. A retry or hand-back that leaves the head unchanged keeps its
 original implementing provider.
