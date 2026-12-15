@@ -25,9 +25,11 @@ export type Hold = {
 // A hold comment's marker line, keyed by its reason, and the wording of its
 // next line while the reason holds and once it is resolved.
 const markerLine = /^<!-- scriptorium:hold:([a-z0-9-]+) -->$/m;
-const holding = "The factory is holding this issue: ";
-const holdingLead = "The factory is holding this issue.";
-const resolved = "Resolved: this reason no longer holds the issue.";
+const held = "⏸️ **Held:**";
+const resolved = "✅ **Resolved:** this reason no longer holds the issue.";
+const legacyHolding = "The factory is holding this issue: ";
+const legacyHeld = "The factory is holding this issue.";
+const legacyResolved = "Resolved: this reason no longer holds the issue.";
 const publication = "publication";
 const declinedTitle = "Declined model candidates";
 const detailsStart = (title: string) =>
@@ -129,27 +131,30 @@ export async function upsert(
 function holdComment(key: string, reason?: string, details?: string[]): string {
   const marker = `<!-- scriptorium:hold:${key} -->`;
   if (reason === undefined) return `${marker}\n${resolved}`;
-  const lead = `${holding}${reason}.`;
+  const lead = `${held} ${reason}.`;
   const summary =
-    details && [...lead].length > 100 ? `${holdingLead}\n\n${reason}.` : lead;
+    details && [...lead].length > 100 ? `${held}\n\n${reason}.` : lead;
   const evidence = declinedModelDetails(details ?? []);
   return [`${marker}\n${summary}`, evidence].filter(Boolean).join("\n\n");
 }
 
-// Whether a comment body is exactly one of the factory's hold comments, as
-// `holdComment` writes it with a one-line reason and optional evidence.
+// Recognize current and legacy hold comments with a one-line reason and
+// optional evidence.
 export function isHoldComment(body: string): boolean {
   const [marker, text, ...rest] = body.split("\n");
   if (!markerLine.test(marker)) return false;
-  if (text === resolved) return rest.length === 0;
+  if (text === resolved || text === legacyResolved) return rest.length === 0;
   const [separator, reason, ...following] = rest;
+  const splitReason = text === held || text === legacyHeld;
+  const inlineReason =
+    text?.startsWith(`${held} `) || text?.startsWith(legacyHolding);
   if (
-    text === holdingLead
+    splitReason
       ? separator !== "" || !reason?.endsWith(".")
-      : !text?.startsWith(holding) || !text.endsWith(".")
+      : !inlineReason || !text.endsWith(".")
   )
     return false;
-  const detail = text === holdingLead ? following : rest;
+  const detail = splitReason ? following : rest;
   if (detail.length === 0) return true;
   const evidence = detail.join("\n");
   const start = `\n${detailsStart(declinedTitle)}`;

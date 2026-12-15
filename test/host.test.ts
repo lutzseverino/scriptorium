@@ -4678,10 +4678,13 @@ for (const fault of [
     const comments = run.github.find("acme/widgets", 3).comments;
     assert.equal(comments.length, 2);
     const [admission, configuration] = comments;
-    assert.match(admission, /scriptorium:hold:model-admission -->\nResolved/);
+    assert.match(
+      admission,
+      /scriptorium:hold:model-admission -->\n✅ \*\*Resolved:\*\*/,
+    );
     assert.match(
       configuration,
-      /scriptorium:hold:repository-configuration -->\nThe factory is holding/,
+      /scriptorium:hold:repository-configuration -->\n⏸️ \*\*Held:\*\*/,
     );
     // Restoring the default branch resumes pickup on the next pass.
     git(work, ["revert", "--no-edit", "HEAD"]);
@@ -5021,10 +5024,13 @@ test("settlement after restart uses the last valid comment template while invali
   const comments = run.github.find("acme/widgets", 5).comments;
   assert.equal(comments.length, 2);
   const [admission, configurationHold] = comments;
-  assert.match(admission, /scriptorium:hold:model-admission -->\nResolved/);
+  assert.match(
+    admission,
+    /scriptorium:hold:model-admission -->\n✅ \*\*Resolved:\*\*/,
+  );
   assert.match(
     configurationHold,
-    /scriptorium:hold:repository-configuration -->\nThe factory is holding/,
+    /scriptorium:hold:repository-configuration -->\n⏸️ \*\*Held:\*\*/,
   );
   assert.equal(run.launched.length, 1);
 });
@@ -5164,7 +5170,7 @@ test("pickup, retries and parent readiness follow the validator's current result
     );
   assert.match(
     run.github.find("acme/widgets", 2).comments[0],
-    /^<!-- scriptorium:hold:readiness -->\nThe factory is holding this issue: its readiness is refused: no contract result/,
+    /^<!-- scriptorium:hold:readiness -->\n⏸️ \*\*Held:\*\* its readiness is refused: no contract result/,
   );
   for (const number of [4, 5])
     assert.deepEqual(run.github.find("acme/widgets", number).comments, []);
@@ -5193,7 +5199,7 @@ test("pickup, retries and parent readiness follow the validator's current result
   ]);
   assert.match(
     run.github.find("acme/widgets", 2).comments[0],
-    /Resolved: this reason no longer holds the issue\./,
+    /✅ \*\*Resolved:\*\* this reason no longer holds the issue\./,
   );
 });
 
@@ -5650,7 +5656,7 @@ test("a cross-repository parent holds pickup with a comment and status reason un
   );
   assert.match(
     child.comments.join("\n"),
-    /Resolved: this reason no longer holds the issue/,
+    /✅ \*\*Resolved:\*\* this reason no longer holds the issue/,
   );
 });
 
@@ -5917,7 +5923,7 @@ test("a parent's readiness releases its tickets and closes it only when it count
   );
   assert.equal(run.github.find("acme/widgets", 6).state, "CLOSED");
   assert.deepEqual(run.github.find("acme/widgets", 6).comments, [
-    "All sub-issues are closed. Closing this parent.\n\n- #8",
+    "✅ **All sub-issues closed** · closing this parent\n\n- #8",
   ]);
 });
 
@@ -5978,7 +5984,7 @@ test("the host waits for all native children before commenting and closing a par
   ]);
   assert.equal(parent.state, "CLOSED");
   assert.deepEqual(parent.comments, [
-    "All sub-issues are closed. Closing this parent.\n\n- #10\n- #11\n- #12\n- #13\n- #14\n- #15\n- #16\n- #17\n- #18\n- #19\n- acme/gadgets#10\n- acme/gadgets#11\n- acme/gadgets#12",
+    "✅ **All sub-issues closed** · closing this parent\n\n- #10\n- #11\n- #12\n- #13\n- #14\n- #15\n- #16\n- #17\n- #18\n- #19\n- acme/gadgets#10\n- acme/gadgets#11\n- acme/gadgets#12",
   ]);
 });
 
@@ -8012,10 +8018,13 @@ test("storage holds admit no new tickets, preserve retries and provider state, a
   const comments = run.github.find("acme/widgets", 5).comments;
   assert.equal(comments.length, 2);
   const [admission, configurationHold] = comments;
-  assert.match(admission, /scriptorium:hold:model-admission -->\nResolved/);
+  assert.match(
+    admission,
+    /scriptorium:hold:model-admission -->\n✅ \*\*Resolved:\*\*/,
+  );
   assert.match(
     configurationHold,
-    /scriptorium:hold:repository-configuration -->\nThe factory is holding/,
+    /scriptorium:hold:repository-configuration -->\n⏸️ \*\*Held:\*\*/,
   );
   // Closing the already-running ticket lets it settle during the hold.
   run.github.find("acme/widgets", 4).state = "CLOSED";
@@ -9172,7 +9181,7 @@ test("admission explains a provider cap while blockers and factory states stay q
   assert.equal(admission.length, 1);
   assert.match(
     admission[0],
-    /hold:model-admission[^]*\nThe factory is holding this issue\.\n\nPrimary .* · waits · claude-code already runs its cap of 0 agents/,
+    /hold:model-admission[^]*\n⏸️ \*\*Held:\*\*\n\nPrimary .* · waits · claude-code already runs its cap of 0 agents/,
   );
   assert.equal(run.launched.length, 0);
 });
@@ -11398,7 +11407,7 @@ test("one host preserves version 2 conventions beside version 3 triage, implemen
   // Only the hold on the triage run's own readiness, which a configured
   // triage result would back, preceded the owner's, and it is resolved.
   assert.deepEqual(notices(currentIssue), [
-    "<!-- scriptorium:hold:readiness -->\nResolved: this reason no longer holds the issue.",
+    "<!-- scriptorium:hold:readiness -->\n✅ **Resolved:** this reason no longer holds the issue.",
   ]);
   // Triage, implement and review share the pass's one run comment.
   assert.match(

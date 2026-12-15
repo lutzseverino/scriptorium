@@ -1160,6 +1160,53 @@ test("only the factory's own marked comments count as its run and action comment
   assert.deepEqual(fake.writes, ["create"]);
 });
 
+for (const [format, previous] of [
+  ["legacy held", "The factory is holding this issue: release #80 is open."],
+  [
+    "legacy detailed",
+    "The factory is holding this issue.\n\nRelease #80 is open.\n\n<details>\n<summary>Declined model candidates</summary>\n\n- Candidate awaits capacity\n\n</details>",
+  ],
+  ["legacy resolved", "Resolved: this reason no longer holds the issue."],
+  ["new", undefined],
+] as const)
+  test(`a ${format} release hold keeps one comment through updates and restarts`, async () => {
+    const fake = tracker();
+    const marker = "<!-- scriptorium:hold:release-hold -->";
+    const original = previous
+      ? await fake.tracker.createComment(1, `${marker}\n${previous}`)
+      : undefined;
+    const writer = () => issueComments(fake.tracker, configuration);
+    const hold = {
+      key: "release-hold",
+      reason: "release #81 is open",
+    } as const;
+
+    await writer().reconcileHolds(1, [hold]);
+    assert.deepEqual(
+      fake.comments.map(({ body }) => body),
+      [`${marker}\n⏸️ **Held:** release #81 is open.`],
+    );
+    const id = original?.id ?? fake.comments[0].id;
+    const restarted = writer();
+    await restarted.reconcileHolds(1, [
+      { ...hold, reason: "release #82 is open" },
+    ]);
+    assert.deepEqual(
+      fake.comments.map(({ id, body }) => ({ id, body })),
+      [{ id, body: `${marker}\n⏸️ **Held:** release #82 is open.` }],
+    );
+    await restarted.reconcileHolds(1, []);
+    assert.equal(
+      fake.comments[0].body,
+      `${marker}\n✅ **Resolved:** this reason no longer holds the issue.`,
+    );
+    await writer().reconcileHolds(1, [hold]);
+    assert.deepEqual(
+      fake.comments.map(({ id, body }) => ({ id, body })),
+      [{ id, body: `${marker}\n⏸️ **Held:** release #81 is open.` }],
+    );
+  });
+
 test("a released stop's continuation lasts until work resumes, and a later phase finishes the stopped one", async () => {
   const fake = tracker();
   const { write } = issueComments(fake.tracker, configuration);
@@ -1736,7 +1783,10 @@ test("a crowded review wait links to every candidate denial and reuses the notic
   assert.equal(fixture.writes.length, writes);
   await restarted.reconcileHolds(1, []);
   assert.ok(!report.body.includes(notice.url));
-  assert.match(notice.body, /Resolved: this reason no longer holds the issue/);
+  assert.match(
+    notice.body,
+    /✅ \*\*Resolved:\*\* this reason no longer holds the issue/,
+  );
 });
 
 for (const space of [350, 650, 1_000])

@@ -404,9 +404,9 @@ test("every default stop comment names the states that answer it", () => {
   );
 });
 
-test("the default close comment preserves local and cross-repository ticket references", () => {
+test("the default close comment leads with its outcome and lists local and cross-repository tickets", () => {
   assert.equal(
     renderComment("close", undefined, { tickets: ["#4", "acme/other#8"] }),
-    "All sub-issues are closed. Closing this parent.\n\n- #4\n- acme/other#8",
+    "✅ **All sub-issues closed** · closing this parent\n\n- #4\n- acme/other#8",
   );
 });
