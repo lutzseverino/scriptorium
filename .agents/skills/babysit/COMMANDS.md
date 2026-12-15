@@ -94,7 +94,7 @@ update, use `--updated-from` from recovery.
 | --- | --- |
 | `0` | Merged. Record any installed-rule-required outcome under `.repo-standards/rules/comments.md#delivery-records`: delivered head, validation/review results and printed merge commit SHA. |
 | `2` | Head changed or current-head validation has not succeeded. Run request and wait again. |
-| `3` | Leave the PR open. For confirmed gates, retain ready and independent question stops, report each gate and location, then follow installed factory Gates without a workflow stop label. For any other exit-3 diagnostic, hand it off under `.repo-standards/rules/comments.md#owner-questions` and end the attempt. |
+| `3` | Leave the PR open. For confirmed gates, retain ready and independent question stops; publish an action record naming each gate and location under the GitHub rules' Delivery gates, without a gate-induced workflow stop label. For any other exit-3 diagnostic, use the planning rules' owner-question handoff in `state:owner`, naming the issue (or PR without an issue) as the answer path, and end the attempt. |
 | `4` | Stale base. Enter [branch-update recovery](BRANCH-UPDATE.md). |
 | `5` | Current-head policy-skip review missing/incomplete. Complete both internal reviews, post under `.repo-standards/rules/comments.md#reviews` using wait's full-head template, verify other merge conditions and rerun merge. No owner handoff. |
 | `6` | Configured-reviewer threads remain unresolved. Resolve them on the platform, verify the other gates and rerun merge. Replies alone do not resolve threads. |

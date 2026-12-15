@@ -4,7 +4,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { factorySkipLabel } from "../../../operations/lib/factory-labels.mjs";
 import {
-  readTrustedResultAccount,
+  issueContractAccountFiles,
+  pinnedIssueContractAccounts,
   contractFootprint,
   footprintRefusal,
   issueContractResult,
@@ -33,27 +34,31 @@ const [readyLabel] = readyLabels;
 const triageLabel = "state:triage";
 
 // Seam (deferred): Scriptorium configuration reads; consumers: 6; extraction proposed in https://github.com/lutzseverino/repo-canon/issues/967.
-// The model label prefix this readiness needs, or null: only where the
-// destination's installed factory rules apply and its factory configuration
-// names this ready label. Both come from one pinned default-branch commit,
-// independently of the checkout that supplies this command.
-async function modelPolicy(connection) {
+// A single destination default-branch pin governs both result trust and the
+// factory's model label prefix. The prefix applies only where the installed
+// factory rules and configuration name this ready label.
+async function readinessPolicy(connection) {
   try {
-    const { files, evidence } = await pinnedFiles(connection, {
+    const pinned = await pinnedFiles(connection, {
+      ...issueContractAccountFiles,
       rules: ".repo-standards/rules/factory-workflow.md",
       configuration: ".scriptorium/config.json",
     });
-    if (files.rules === null) return null;
+    const { files, evidence } = pinned;
+    if (files.rules === null) return { pinned, prefix: null };
     const { labels, modelLabelPrefix } =
       JSON.parse(files.configuration ?? "null") ?? {};
     if (typeof labels?.ready !== "string" || !modelLabelPrefix?.trim?.())
       throw new Error(
         `${evidence}: .scriptorium/config.json names no ready label and model label prefix.`,
       );
-    return labels.ready === readyLabel ? modelLabelPrefix : null;
+    return {
+      pinned,
+      prefix: labels.ready === readyLabel ? modelLabelPrefix : null,
+    };
   } catch (error) {
     throw new Error(
-      `Could not establish factory applicability: ${error.message}`,
+      `Could not establish factory applicability and trusted accounts: ${error.message}`,
       { cause: error },
     );
   }
@@ -171,8 +176,13 @@ function checkContract(current, revision) {
     );
   const { status, revision: published } =
     current.verdict?.contract ?? current.state;
-  if (status === "invalid" || status === "needs-attention")
-    throw new Error(`Incomplete contract.\n${current.comment.body}`);
+  if (status === "invalid" || status === "needs-attention") {
+    const retained =
+      current.verdict?.grant.status === "current"
+        ? " The last validator verdict records a current readiness grant."
+        : "";
+    throw new Error(`Incomplete contract.${retained}\n${current.comment.body}`);
+  }
   if (!["valid", "awaiting-review", "approved"].includes(status))
     throw new Error(
       "The feedback does not report a complete contract awaiting review.",
@@ -189,8 +199,8 @@ function currentGrant({ issue, events, verdict, state }) {
   if (!issue.labels.includes(readyLabel)) return null;
   const application = latestReadinessApplication(issue, events);
   if (verdict) {
-    const { grant } = verdict;
-    if (grant.status !== "current") return null;
+    const { contract, grant } = verdict;
+    if (contract.status !== "valid" || grant.status !== "current") return null;
     if (!isDeepStrictEqual(grant.application, application))
       throw new Error(
         "The verdict's grant does not match the latest readiness application.",
@@ -280,7 +290,10 @@ export async function main(
       timeoutMs: requestTimeoutMs,
     },
   );
-  const resultAccount = await readTrustedResultAccount(connection);
+  const { pinned, prefix } = await readinessPolicy(connection);
+  const { resultAccount } = pinnedIssueContractAccounts(pinned, {
+    allowLegacyGithub: true,
+  });
   try {
     return await applyReadiness(
       args,
@@ -289,6 +302,7 @@ export async function main(
       now,
       resultAccount.login,
       sourceConnectionFor,
+      prefix,
     );
   } catch (error) {
     if (resultAccount.error)
@@ -306,14 +320,18 @@ async function applyReadiness(
   now,
   validatorLogin,
   sourceConnectionFor,
+  prefix,
+  triageToRemove = undefined,
 ) {
   const { number, revision, companions } = args;
-  const prefix = await modelPolicy(connection);
   const tracker = connection.issueTracker;
   const isModel = (name) => prefix !== null && name.startsWith(prefix);
   let before;
   for (;;) {
     before = await snapshot(connection, number, validatorLogin);
+    // Capture once, including absence, across waits and parent renewal.
+    if (triageToRemove === undefined)
+      triageToRemove = triageApplication(before);
     checkContract(before, revision);
     if (
       !before.processed ||
@@ -388,8 +406,6 @@ async function applyReadiness(
   }
   await provisionLabels(connection, prefix, companions);
   await tracker.addLabels(number, [...companions, readyLabel]);
-  // A new, validator-confirmed grant answers the original triage application.
-  let triageToRemove = triageApplication(before);
   for (;;) {
     const current = await snapshot(connection, number, validatorLogin);
     checkContract(current, revision);
@@ -413,6 +429,8 @@ async function applyReadiness(
         now,
         validatorLogin,
         sourceConnectionFor,
+        prefix,
+        triageToRemove,
       );
     if (
       current.verdict &&

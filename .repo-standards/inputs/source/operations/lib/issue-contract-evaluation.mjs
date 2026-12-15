@@ -7,11 +7,12 @@ import {
   requiredChecksTarget,
 } from "../../.agents/skills/babysit/required-checks.mjs";
 import {
-  attestationPayload,
+  canonWriterRun,
   isFactoryTriageAuthor,
 } from "../../scripts/issue-contract-sources.mjs";
 import {
-  contractSourceMode,
+  issueContractConfigurationPath,
+  readContractSourceConfiguration,
   requestContractEvaluation,
 } from "../../scripts/issue-contract-store.mjs";
 import {
@@ -48,8 +49,7 @@ const validatorFiles = {
 };
 const policyFiles = {
   requiredChecks: requiredChecksTarget,
-  mode: ".github/issue-contracts.json",
-  selection: issueContractAccountSelection,
+  mode: issueContractConfigurationPath,
 };
 
 async function openIssues(connection) {
@@ -61,16 +61,6 @@ async function openIssues(connection) {
 
 function issueList(numbers) {
   return numbers.map((number) => `#${number}`).join(", ") || "none";
-}
-
-function writerLinePresent(body) {
-  const value = attestationPayload(body, "repo-canon:run");
-  return (
-    value?.format === "repo-canon/run/v1" &&
-    Object.keys(value).length === 2 &&
-    typeof value.run === "string" &&
-    Boolean(value.run.trim())
-  );
 }
 
 async function setup(request, phase) {
@@ -129,12 +119,10 @@ async function setup(request, phase) {
       );
       return;
     }
-    const sourceConfiguration =
-      snapshot.files.mode === null
-        ? { mode: "prepared" }
-        : contractSourceMode(JSON.parse(snapshot.files.mode));
-    if (!sourceConfiguration)
-      throw new Error("Trusted issue-contract mode is invalid.");
+    const sourceConfiguration = await readContractSourceConfiguration(
+      connection,
+      snapshot,
+    );
     if (probing) {
       writeOperationResult(
         "ready",
@@ -143,18 +131,31 @@ async function setup(request, phase) {
       return;
     }
     const candidates = await openIssues(connection);
-    const accounts = await readIssueContractAccounts(connection, {
-      selection: snapshot.files.selection,
-      location,
-      async readPinnedFile(path) {
-        const pinned = await pinnedFiles(
+    const accounts = await pinnedFiles(
+      connection,
+      { selection: issueContractAccountSelection },
+      snapshot,
+    ).then(
+      ({ files }) => readIssueContractAccounts(files.selection, location),
+      (error) => readIssueContractAccounts(null, location, error.message),
+    );
+    // Seam (deferred): writer-inventory applicability; consumers: 1 (adoption evaluation report); extract at 3.
+    // Without a declared factory, a legacy configuration's presence makes the
+    // inventory incomplete during migration. It supplies no account authority.
+    if (!accounts.factoryAuthor && !accounts.factoryError) {
+      try {
+        const { files } = await pinnedFiles(
           connection,
-          { accountFile: path },
+          { legacyFactory: ".scriptorium/config.json" },
           snapshot,
         );
-        return pinned.files.accountFile;
-      },
-    });
+        if (files.legacyFactory !== null)
+          accounts.factoryError =
+            "The destination does not declare accounts.factory.";
+      } catch (error) {
+        accounts.factoryError = error.message;
+      }
+    }
     await evaluateOpenIssues(candidates, connection, snapshot, {
       sourceConfiguration,
       ...accounts,
@@ -175,12 +176,18 @@ async function evaluateOpenIssues(issues, connection, snapshot, options) {
   const requested = new Set();
   const failed = [];
   const unconfirmed = [];
-  const { deadline, location, factoryAuthor, grantInspectionError } = options;
+  const {
+    deadline,
+    location,
+    factoryAuthor,
+    factoryError,
+    grantInspectionError,
+  } = options;
   const missingWriter = issues
     .filter(
       (issue) =>
         isFactoryTriageAuthor(issue.author?.login, { author: factoryAuthor }) &&
-        !writerLinePresent(issue.body),
+        !canonWriterRun(issue.body),
     )
     .map(({ number }) => number);
   for (const issue of issues) {
@@ -237,9 +244,11 @@ async function evaluateOpenIssues(issues, connection, snapshot, options) {
     `Readiness that does not carry over: ${issueList(regrants)}.`,
     incompleteGrants.length &&
       `Grant inventory incomplete for ${incompleteGrants.join(", ")}. Restore the missing facts and repeat the inventory before hand re-grants.`,
-    options.factoryError && issues.length
-      ? `Factory writer inventory unavailable for ${affected}. ${options.factoryError} Restore the account facts and run local adopt again.`
-      : `Factory-opened issues without a Canon writer line: ${issueList(missingWriter)}.`,
+    factoryError
+      ? `Factory writer inventory unavailable${issues.length ? ` for ${affected}` : ""}. ${factoryError} Restore the account facts and run local adopt again.`
+      : factoryAuthor
+        ? `Factory-opened issues without a Canon writer line: ${issueList(missingWriter)}.`
+        : "Factory writer inventory is not applicable.",
   ]
     .filter(Boolean)
     .join(" ");

@@ -9,8 +9,10 @@ The shipped `.scriptorium/config.json` uses configuration version 3 and sets
 `labels.carried` to `state:carried`. Scriptorium v4.4.0 introduced that role.
 The Factory profile also consumes v5 issue-contract verdicts. Before merging
 an adoption or update, upgrade to Scriptorium v5.0.0 or a compatible later
-release. After merging, verify configuration acceptance, v5 verdict reads,
-resumed pickups, and the effective carried role.
+release. That version reads Canon's grant verdict and emits Canon writer run
+lines, which the trusted account adoption needs. After merging, verify
+configuration acceptance, v5 verdict reads, resumed pickups, and the effective
+carried role.
 
 Version 3 replaces version 2's single `skill` and `arguments` with
 `runKinds`, which turns on `triage`, `implement` and `review` and maps each to
@@ -25,18 +27,16 @@ names every label the factory reads or writes by role, in the `state:`,
 `gate:`, `factory:` and `priority:` families, with no role for answers a run
 waits on. `contractResult` stays the issue-contract workflow's result, with
 `marker` `repo-canon:issue-contract-state` and `author`
-`github-actions[bot]` at `github`. At `runner`, the adopter sets
-`REPO_CANON_RUNNER_ACCOUNT` to the runner account's REST login (including
-`[bot]` for an App), sets `contractResult.author` to the same login, and grants
-**Variables: read** to each readiness/merge credential. The validator uses its
-own acting login without reading the variable; readers trust the variable's
-value on success and only `github-actions[bot]` when unset or unreadable.
-Unreadable configuration refuses runner readiness with the permission named.
-At `self-reported`, no contract results are posted and readiness stays with
-the owner. `triageResult` names the marker and account of the
-factory's triage result, which the issue-contract validator reads to approve
-readiness the triage run applies. There is no factory configuration
-compatibility layer.
+`github-actions[bot]` at `github`. At `runner`, set
+`contractResult.author` to the REST login declared as `accounts.runner` in
+the repository selection, including `[bot]` for an App. The validator uses
+its acting login for its own results. At `self-reported`, readiness stays
+with the owner.
+
+Declare `accounts.factory` to allow that account to grant readiness with
+Canon writer provenance or an authenticated Canon attestation. For the CLI
+minimum and migration, see
+[Declare trusted accounts](../docs/usage/adopt-repo-canon.md#declare-trusted-accounts).
 
 Through R1, the `babysit` merge check reads labels from `.scriptorium/config.json`
 on the destination default branch, the trusted base, and accepts versions 1, 2

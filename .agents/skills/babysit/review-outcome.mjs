@@ -136,6 +136,18 @@ function shown(token, context) {
       context,
     );
     if (!label.trim()) return blank(token.raw);
+    // A visible state-cell link can name its fixing commit in its destination,
+    // even when its label is prose. Keep that evidence separate from text so
+    // unrelated link metadata cannot manufacture record fields or outcomes.
+    if (!context.elements.length && context.commitLinks) {
+      const target = URL.parse(token.href, "https://github.com");
+      if (
+        target &&
+        ["https:", "http:"].includes(target.protocol) &&
+        /\/commits?\/[0-9a-f]{7,40}\/?$/i.test(target.pathname)
+      )
+        context.commitLinks.push(target.href);
+    }
     const padding = " ".repeat(end - 1 - token.text.length);
     // Retain link delimiters so a visible label is not mistaken for a plain
     // bracketed placeholder after its metadata is hidden.
@@ -172,13 +184,26 @@ function shown(token, context) {
 function visibleLines(tokens, nested = false, context = { elements: [] }) {
   return tokens.flatMap((token) => {
     if (token.type === "table") {
-      const cells = (row) =>
-        row.map((cell) =>
-          shown({ type: "text", raw: cell.text, tokens: cell.tokens }, context)
+      const cells = (row, commitLinks = undefined) =>
+        row.map((cell, index) =>
+          shown(
+            { type: "text", raw: cell.text, tokens: cell.tokens },
+            {
+              ...context,
+              commitLinks:
+                index === findingsHeader.indexOf("State") ? commitLinks : undefined,
+            },
+          )
             .replace(/\s+/g, " ")
             .trim(),
         );
-      const table = { header: cells(token.header), rows: token.rows.map(cells) };
+      const table = {
+        header: cells(token.header),
+        rows: token.rows.map((row) => {
+          const commitLinks = [];
+          return { cells: cells(row, commitLinks), commitLinks };
+        }),
+      };
       if (!nested) context.tables?.push(table);
       return [""];
     }
@@ -258,11 +283,14 @@ const outcomes = { [pass]: "Pass", "❌": "Fail" };
 const findingsHeader = ["Axis", "Where", "Finding", "State"];
 const where = /^(`?)[^\s`<>]+:\d+(?:-\d+)?\1$/;
 const state = /^(\S+?)\uFE0F?[\t ]+(Open|Fixed in|Filed)(?:[\t ]+(.*))?$/;
+// Visible commit IDs include plain/code spans, hash-labelled links and commit
+// URLs. Link metadata, examples and hidden text have already been excluded.
+const fixingCommit = /(?:^|[^a-zA-Z0-9])[0-9a-f]{7,40}(?=$|[^a-zA-Z0-9])/i;
 const states = { Open: "🔁", "Fixed in": "✅", Filed: "↗" };
 
 // A finding row's state, or null when the row is incomplete: open, or settled
 // by the commit that fixed it or the issue that filed it.
-function readRow([axis, location, finding, cell]) {
+function readRow({ cells: [axis, location, finding, cell], commitLinks }) {
   const match = state.exec(cell ?? "");
   if (
     !["Standards", "Spec"].includes(axis) ||
@@ -270,7 +298,10 @@ function readRow([axis, location, finding, cell]) {
     !completed(finding) ||
     !match ||
     plain(match[1]) !== states[match[2]] ||
-    (match[2] === "Open" ? match[3] : !completed(match[3]))
+    (match[2] === "Open" ? match[3] : !completed(match[3])) ||
+    (match[2] === "Fixed in" &&
+      !fixingCommit.test(match[3] ?? "") &&
+      commitLinks.length === 0)
   )
     return null;
   return { axis, state: match[2] };

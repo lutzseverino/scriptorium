@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: 'Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo''s documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to "review since X".'
+description: 'Review a branch, PR, work in progress, or changes since a fixed point. Independent Standards and Spec agents assess documented standards and the implementation contract, respectively, and report side by side.'
 ---
 
 A prompt or brief naming this skill is its invocation.
@@ -13,7 +13,7 @@ implementation contract. Report them separately so neither masks the other.
 
 ### 1. Pin the fixed point
 
-Ask for a fixed point if none was supplied. Resolve it and `HEAD` to full
+Ask for a missing fixed point. Resolve it and `HEAD` to full
 commit SHAs with `git rev-parse --verify <ref>^{commit}`; pin
 `<comparison-base-sha>` with `git merge-base <fixed-point-sha> <head-sha>`.
 Capture `git diff <comparison-base-sha> <head-sha>` and
@@ -38,7 +38,8 @@ Search in order:
 
 ### 3. Identify the standards sources
 
-Identify the installed rules and repository standards that govern the diff, including applicable sections of `CODING_STANDARDS.md` and `CONTRIBUTING.md`.
+Identify governing installed rules and repository standards, including
+`CODING_STANDARDS.md` and `CONTRIBUTING.md`.
 Always include the following Fowler smell baseline (_Refactoring_, ch.3),
 including when the repository documents nothing. Repository standards override
 it; suppress conflicting smells. Smells are labelled heuristics ("possible
@@ -77,37 +78,45 @@ Give Standards the reference and fact list; give Spec the reference for its
 cleanup allowance. Report a missing skill dependency rather than inventing
 ownership rules.
 
-### 5. Spawn both sub-agents in parallel
+### 5. Run both axes in separate contexts
 
-Give both agents the pinned diff command and commit list, the PR body (proposed
-body for work in progress), and `codebase-design`'s Ownership check reference.
-Give both relevant ADRs for dated decisions and rationale. Spec reviews an
-ADR correction when the selected contract requires it.
-Give Standards the fact list, standards-source paths and the full smell
-baseline from step 3; its isolated context cannot otherwise access them.
+Use parallel sub-agents only when each can receive its own inputs without the
+parent conversation or the other axis's report. Otherwise hand the operator
+each axis's prompt and pinned inputs and end this invocation for relay into
+fresh sessions. Resume only with both independent reports; the parent does
+not substitute its own axis assessment.
+
+For either transport, give each reviewer the pinned diff command and commit
+list, PR body (proposed for work in progress), Ownership check reference,
+relevant ADRs and selected contract. ADRs explain choices; Spec reviews their
+correction when contracted. Contract selection remains step 2's.
+Give Standards the fact list, standards-source paths and full smell baseline
+from step 3. Its contract is scope and cleanup context, never an additional
+source of requirement findings. Give Spec the contract's path or fetched contents.
 
 **Standards prompt:** "Report per file/hunk: (a) every documented-standard
-violation, citing the applicable rule and the hunk that violates it; (b)
-baseline smells, naming each and quoting the hunk. Distinguish documented violations from smell and ownership
-judgement calls. Repository standards override smells; skip tooling-enforced
-checks. Apply the Ownership check using the facts as evidence. Check whether
-existing ownership problems in touched code were fixed, noted or filed under
-that reference. Recognize its permitted cleanup listed on its own PR-body line;
-route other out-of-scope defects through the planning rules' Findings route.
-Judge against the recorded contract. Under 400 words."
-
-Give Spec the spec's path or fetched contents.
+violation, citing its rule and hunk; (b) possible baseline smells, naming each
+and quoting its hunk; (c) an explicit Ownership assessment using the facts.
+Distinguish these bases; repository standards override smells; skip tooling
+checks. Without documented standards, report none and retain smells and
+Ownership. Check touched ownership problems were fixed, noted or filed;
+recognize permitted cleanup on its own PR-body line. Use the contract only
+for scope and cleanup allowances. Missing, partial, incorrect or unrequested
+requirements and contract-required tests belong exclusively to Spec, even
+when no standards exist. Route other out-of-scope defects through planning's
+Findings route. Under 400 words."
 
 **Spec prompt:** "Report: (a) missing or partial requirements; (b) unrequested
-behavior; (c) incorrectly implemented requirements. Quote the selected contract clause and identify the code or missing behavior
-that demonstrates each finding. Cleanup permitted by the Ownership check and
-listed on its own PR-body line is allowed. Route other out-of-scope defects through the planning
-rules' Findings route. Judge against the recorded contract. Under 400 words."
+behavior; (c) incorrectly implemented requirements, including required tests.
+Quote the selected contract clause and code or missing behavior for each.
+Allow Ownership cleanup listed on its own PR-body line. Route other
+out-of-scope defects through planning's Findings route. Under 400 words."
 
 ### 6. Aggregate
 
-Present the reports under `## Standards` and `## Spec`, verbatim or lightly
-cleaned. Keep their findings separate without merging or reranking. End with
+Present the reports under `## Standards` and `## Spec`, preserving each axis's
+findings and evidence. Never move, delete or reclassify findings to repair an
+axis error; return it to its reviewer. End with
 one line giving each axis's finding count and worst issue, if any; pick no
 winner across axes.
 

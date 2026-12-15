@@ -1092,7 +1092,14 @@
           "contract": {
             "properties": {
               "status": {
-                "const": "valid"
+                "enum": ["valid", "invalid"]
+              },
+              "revision": {
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$"
+              },
+              "source": {
+                "$ref": "#/$defs/source"
               }
             },
             "type": "object"

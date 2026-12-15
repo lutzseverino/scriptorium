@@ -1,28 +1,13 @@
 #!/usr/bin/env node
 
-// Usage: node round.mjs <number> [--issue <number>]... [--repo <owner/name>]
-//        node round.mjs <number> --post <file> [--repo <owner/name>]
-//        node round.mjs <number> --reassess <file> [--repo <owner/name>]
-//        node round.mjs <number> --ready [--repo <owner/name>]
-//
-// Rounds are the standing (submitted, undismissed) reviews in the comment
-// rules' template that the account running this command posted; no other
-// account's review counts. Without an action, prints the pull request's
-// round: its head, the round number, whether that head already has this
-// account's review, whether the latest complete review of this account holds
-// on the current head, whether the PR is a draft, the issues it closes (plus
-// each --issue) and every owner gate (`gate:` label) on the PR or those issues.
-// --post posts the file as this round's review of the current head, once it is
-// a complete review of that head and the head has none of this account's yet.
-// --reassess updates this account's latest complete, non-holding review of
-// the current head, retaining its previous assessment as quoted history.
-// --ready marks the draft PR ready for review once the review held.
-// Exit 0: done. 1: invocation or platform error. 2: the file is not a complete
-// review of the current head (--post or --reassess), or the review has not
-// held (--ready).
-// 3: the current head already has this account's review (--post), or there is
-// no latest non-holding complete review of this head to update (--reassess).
+// Own-review facts govern review writes and readiness. The shared attempt
+// allowance is read independently of the acting account. The report also
+// gives implementation rounds across accounts and added-line growth, measured
+// from each head's merge-base with the current PR base commit; run it in the
+// target checkout with those immutable commits fetched first.
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { stopCard } from "./stop-card.mjs";
 import { runtimeModule } from "./runtime/runtime-module.mjs";
 
 const { connectionFor, executedAsScript, requestData } =
@@ -39,9 +24,10 @@ const { ownerGates } =
   );
 
 const usage =
-  "Usage: round.mjs <number> [--issue <number>]... [--post <file> | --reassess <file> | --ready] [--repo <owner/name>]";
+  "Usage: round.mjs <number> [--issue <number>]... [--post <file> | --reassess <file> | --ready | --continue | --stop <reason>] [--repo <owner/name>]";
 const positive = /^[1-9]\d*$/;
 const fullHead = /^[0-9a-f]{40}$/;
+const attemptLimit = 2;
 
 // The account this command runs as, the identity whose holding review it
 // trusts. GraphQL's viewer serves App installation tokens too; it names a Bot
@@ -63,14 +49,16 @@ function options(argv) {
       parsed.issues.push(Number(value));
       index++;
     } else if (
-      ["--post", "--reassess"].includes(flag) &&
-      value &&
+      ["--post", "--reassess", "--stop"].includes(flag) &&
+      value?.trim() &&
       !parsed.action
     ) {
-      parsed.action = { file: value, reassess: flag === "--reassess" };
+      parsed.action = flag.slice(2);
+      parsed.argument = value;
       index++;
-    } else if (flag === "--ready" && !parsed.action) parsed.action = "ready";
-    else if (flag === "--repo" && value) {
+    } else if (["--ready", "--continue"].includes(flag) && !parsed.action) {
+      parsed.action = flag.slice(2);
+    } else if (flag === "--repo" && value) {
       parsed.repository = value;
       index++;
     } else throw new Error(usage);
@@ -109,60 +97,216 @@ async function viewerLogin(connection) {
     : viewer.login;
 }
 
-async function round(connection, { number, issues: extra }) {
+const gitRead = (...args) =>
+  execFileSync("git", args, {
+    encoding: "utf8",
+    timeout: 15_000,
+    maxBuffer: 16 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+// Read immutable objects from the target checkout; never substitute working-tree
+// stats or GitHub's file-limited comparison. Missing history stops the reader.
+function additions(git, base, head) {
+  const ancestor = git("merge-base", base, head).trim();
+  if (!fullHead.test(ancestor)) throw new Error("Unreadable PR merge-base.");
+  const entries = git(
+    "diff",
+    "--numstat",
+    "-z",
+    "--find-renames",
+    ancestor,
+    head,
+    "--",
+  ).split("\0");
+  if (entries.at(-1) !== "")
+    throw new Error("Unreadable PR added-line statistics.");
+  let total = 0;
+  for (let index = 0; index < entries.length - 1; index++) {
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(entries[index]);
+    if (!match) throw new Error("Unreadable PR added-line statistics.");
+    // With -z a rename has an empty path followed by two NUL-delimited paths.
+    if (match[3] === "") {
+      if (!entries[index + 1] || !entries[index + 2])
+        throw new Error("Unreadable PR rename statistics.");
+      index += 2;
+    }
+    total += match[1] === "-" ? 0 : Number(match[1]);
+  }
+  return total;
+}
+
+function simplifyFacts(pull, assessments, git) {
+  const base = pull.base?.sha;
+  if (!fullHead.test(base ?? "")) throw new Error("Unreadable PR base.");
+  const head = pull.head.sha;
+  const first = assessments[0]?.head ?? head;
+  const latestByHead = new Map(assessments.map((entry) => [entry.head, entry]));
+  // Initial implementation plus completed non-holding heads followed by another
+  // implementation. Reassessment and reviewer-only holding heads add no attempt.
+  const implementRounds =
+    1 +
+    [...latestByHead.values()].filter(
+      (entry) => !entry.holds && entry.head !== head,
+    ).length;
+  const firstAdded = additions(git, base, first);
+  const currentAdded = first === head ? firstAdded : additions(git, base, head);
+  const growth =
+    firstAdded === 0
+      ? currentAdded === 0
+        ? "0%"
+        : "unbounded"
+      : `${((currentAdded - firstAdded) * 100) / firstAdded}%`;
+  return {
+    implementRounds,
+    first,
+    firstAdded,
+    currentAdded,
+    growth,
+    simplify: implementRounds >= 3 || currentAdded * 100 > firstAdded * 130,
+  };
+}
+
+async function readPull(connection, number, action) {
   const repository = connection.repository.path;
   const pull = await requestData(connection, {
     method: "GET",
     path: `/repos/${repository}/pulls/${number}`,
   });
-  const head = pull?.head?.sha;
-  if (!fullHead.test(head ?? "") || pull.state !== "open")
-    throw new Error(
-      `Pull request #${number} is not open with a readable head.`,
+  if (!fullHead.test(pull?.head?.sha ?? ""))
+    throw new Error(`Pull request #${number} has no readable head.`);
+  const readsHistory = action === "continue" || action === "stop";
+  if (
+    pull.state !== "open" &&
+    !(readsHistory && pull.state === "closed" && pull.merged === false)
+  )
+    throw new Error(`Pull request #${number} is not open.`);
+  return pull;
+}
+
+async function readAssessments(connection, number) {
+  try {
+    const reviews = await connection.pullRequests.reviews(number);
+    return completedAssessments(
+      reviews.filter(({ state }) => state !== "PENDING"),
     );
-  const { issues, gates } = await ownerGates(connection, number, extra);
-  // Complete assessments from this account record rounds, oldest first. Each
-  // reviewed head is one round; the current head's round is the next one until
-  // its review is posted. The review held when the latest one is a holding
-  // review of the current head.
-  const viewer = (await viewerLogin(connection)).toLowerCase();
-  const standing = (await connection.pullRequests.reviews(number)).filter(
-    (review) =>
-      !["PENDING", "DISMISSED"].includes(review.state) &&
-      review.author?.login?.toLowerCase() === viewer,
+  } catch (error) {
+    throw new Error(
+      `Could not read the reviews of PR #${number}. ${error.message}`,
+      {
+        cause: error,
+      },
+    );
+  }
+}
+
+function attemptFacts(assessments) {
+  // GitHub returns reviews in submission order. A later complete assessment
+  // replaces the result for that head while retaining its place in the series.
+  const latestByHead = new Map(
+    assessments.map(({ head, holds }) => [head, holds]),
   );
-  const assessments = completedAssessments(standing);
+  const attemptHeads = [...latestByHead]
+    .filter(([, holds]) => !holds)
+    .map(([head]) => head);
+  return { attemptHeads, firstReviewed: assessments[0]?.head };
+}
+
+async function round(
+  connection,
+  { number, issues: extra },
+  pull,
+  submitted,
+  git,
+) {
+  const head = pull.head.sha;
+  const { issues, gates } = await ownerGates(connection, number, extra);
+  const viewer = (await viewerLogin(connection)).toLowerCase();
+  const standing = submitted.filter(
+    ({ review }) => review.state !== "DISMISSED",
+  );
+  const assessments = standing.filter(
+    ({ review }) => review.author?.login?.toLowerCase() === viewer,
+  );
   const heads = new Set(assessments.map((entry) => entry.head));
   const latest = assessments.at(-1);
   return {
-    pull,
-    head,
     round: heads.size + (heads.has(head) ? 0 : 1),
     reviewed: heads.has(head),
     held: latest?.head === head && latest.holds,
     latest,
     issues,
     gates,
+    ...simplifyFacts(pull, standing, git),
   };
 }
+
+const reportAttempts = ({ attemptHeads }) => [
+  `attempts ${attemptHeads.length}/${attemptLimit}`,
+  `attempt-heads ${attemptHeads.join(" ") || "none"}`,
+];
 
 const report = (facts) =>
   [
     `head ${facts.head}`,
+    `base ${facts.pull.base.sha}`,
     `round ${facts.round}`,
+    ...reportAttempts(facts),
     `reviewed ${facts.reviewed ? "yes" : "no"}`,
     `held ${facts.held ? "yes" : "no"}`,
     `draft ${facts.pull.draft ? "yes" : "no"}`,
+    `implement-rounds ${facts.implementRounds}`,
+    `first-reviewed-head ${facts.first}`,
+    `first-added-lines ${facts.firstAdded}`,
+    `added-lines ${facts.currentAdded}`,
+    `growth ${facts.growth}`,
+    `simplify ${facts.simplify ? "yes" : "no"}`,
     `issues ${facts.issues.map(({ number }) => `#${number}`).join(" ") || "none"}`,
     `gates ${facts.gates.join(", ") || "none"}`,
   ].join("\n") + "\n";
 
-export const main = async (argv = process.argv.slice(2), connection) => {
+export const main = async (
+  argv = process.argv.slice(2),
+  connection,
+  git = gitRead,
+) => {
+  let parsed;
+  let pull;
+  let attempts;
   try {
-    const parsed = options(argv);
-    connection ??= connectionFor(parsed.repository);
-    const facts = await round(connection, parsed);
+    parsed = options(argv);
     const { number, action } = parsed;
+    connection ??= connectionFor(parsed.repository);
+    pull = await readPull(connection, number, action);
+    const { sha: head } = pull.head;
+    const submitted = await readAssessments(connection, number);
+    attempts = attemptFacts(submitted);
+    if (action === "stop") {
+      process.stdout.write(
+        stopCard(number, pull, attempts, attemptLimit, parsed.argument),
+      );
+      return 0;
+    }
+    if (action === "continue") {
+      if (attempts.attemptHeads.length >= attemptLimit) {
+        const reason =
+          "The pull request exhausted its two implementation attempts.";
+        process.stderr.write(
+          stopCard(number, pull, attempts, attemptLimit, reason),
+        );
+        return 4;
+      }
+      process.stdout.write(
+        [`head ${head}`, ...reportAttempts(attempts), ""].join("\n"),
+      );
+      return 0;
+    }
+    const facts = {
+      pull,
+      head,
+      ...attempts,
+      ...(await round(connection, parsed, pull, submitted, git)),
+    };
     if (action === null) {
       process.stdout.write(report(facts));
       return 0;
@@ -193,14 +337,14 @@ export const main = async (argv = process.argv.slice(2), connection) => {
       process.stdout.write(`${facts.head}: #${number} is ready for review\n`);
       return 0;
     }
-    const body = readFileSync(action.file, "utf8");
+    const body = readFileSync(parsed.argument, "utf8");
     if (!completeReview(body, facts.head)) {
       process.stderr.write(
         `round.mjs: the file is not a complete review of ${facts.head}; fill the template ${reviewsSection} gives, with that head.\n`,
       );
       return 2;
     }
-    if (action.reassess) {
+    if (action === "reassess") {
       const latest = facts.latest;
       if (latest?.head !== facts.head || !latest.review.id || latest.holds) {
         process.stderr.write(
@@ -241,7 +385,15 @@ export const main = async (argv = process.argv.slice(2), connection) => {
     );
     return 0;
   } catch (error) {
-    process.stderr.write(`round.mjs: ${error.message}\n`);
+    if (["continue", "stop"].includes(parsed?.action)) {
+      const reason =
+        parsed.action === "stop"
+          ? `${parsed.argument} ${error.message}`
+          : error.message;
+      process.stderr.write(
+        stopCard(parsed.number, pull, attempts, attemptLimit, reason),
+      );
+    } else process.stderr.write(`round.mjs: ${error.message}\n`);
     return 1;
   }
 };
