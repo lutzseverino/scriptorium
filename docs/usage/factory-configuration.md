@@ -868,7 +868,7 @@ Action:
 Parent close:
 
 ```json
-"All sub-issues are closed. Closing this parent.\n{#tickets}\n- {tickets}{/tickets}"
+"✅ **All sub-issues closed** · closing this parent\n{#tickets}\n- {tickets}{/tickets}"
 ```
 
 ## Repository pause and recovery

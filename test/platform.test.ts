@@ -1511,6 +1511,12 @@ test("the factory's own hold comments and configured label writes do not make th
     hold(
       "<!-- scriptorium:hold:model-label -->\nResolved: this reason no longer holds the issue.",
     ),
+    hold(
+      "<!-- scriptorium:hold:readiness -->\n⏸️ **Held:** its readiness is refused: a reason.",
+    ),
+    hold(
+      "<!-- scriptorium:hold:model-label -->\n✅ **Resolved:** this reason no longer holds the issue.",
+    ),
   ])
     assert.equal(
       await held([briefComment, resultComment(), comment], {
@@ -1521,6 +1527,7 @@ test("the factory's own hold comments and configured label writes do not make th
   // Anything else under a hold marker is a change the validator evaluates.
   for (const body of [
     "<!-- scriptorium:hold:readiness -->\nThe factory is holding this issue: a reason.\n\n## Agent Brief",
+    "<!-- scriptorium:hold:readiness -->\n⏸️ **Held:** a reason.\n\n## Agent Brief",
     "<!-- scriptorium:hold:readiness -->\n## Agent Brief",
     "Note\n<!-- scriptorium:hold:readiness -->\nResolved: this reason no longer holds the issue.",
   ])
