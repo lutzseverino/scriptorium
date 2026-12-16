@@ -89,6 +89,11 @@ access is unchanged.
 ## Contract publication mode
 
 Before publishing triage, the host verifies the repository's mode and cutoff.
+Read `.github/issue-contracts.json` at the destination repository's current
+default-branch head, the source used by `readContractSourceConfiguration`.
+Confirmed file absence means `prepared`; a failed or refused read, or an
+unknown mode, holds publication. Establish the mode from that file; no
+repository-variable read or other speculative source is required.
 Preparation retains legacy comment publication and v1 authorization. Follow
 the GitHub rules' Agent Brief section for content-selected precedence and their
 Labels and Readiness roles sections for classification-only categories and
@@ -100,8 +105,8 @@ include held and skip-routed issues. Unknown mode or proof holds publication.
 In body mode the read-only agent still returns its brief; the host preserves
 one verbatim Original request and independently captured intake author/writer
 proof, publishes the body, and posts separate immutable exact-revision
-attestation evidence with one configured run marker. Mutable run reports never
-replace contract evidence. Wait for the validator's matching body/proof notice,
+attestation evidence bound through its own authenticated `run` field.
+Mutable run reports never replace contract evidence. Wait for the validator's matching body/proof notice,
 then request readiness and wait for approval of that current event. Consume the
 validator's verified factory-triage association; never parse a competing contract or infer
 authority from an app author. Retain the exact unchanged inventoried legacy
@@ -309,16 +314,9 @@ triage never sets one. A contract that designates owner review under the
 the owner's intent, which a grill settles before the work under the
 planning rules' Triage section, never a gate.
 
-A `gate:` label on a pull request or its issue stops its review at
-ready-to-merge: the pull request is ready for review with its current head
-reviewed and its checks passed. The existing gate label carries this wait;
-a gate-only stop applies no workflow stop label to the PR or its issue.
-The action comment names each applicable gate and the PR or issue carrying it.
-Nothing merges until the owner clears all applicable gates, including those
-on closing issues. Clearance permits automation to resume on the same PR
-without reapplying readiness or reviewing an unchanged head whose review
-already holds. Required checks, current-head owner approval and merge ownership
-still apply. No merge is manual; an agent always merges.
+A gate wait, its action comment and clearance follow the
+`github-repository-configuration` rules' Delivery gates. No merge is manual;
+an agent always merges.
 
 A genuine owner question before or during a gate wait keeps its separate
 workflow stop under Questions and stops. Gate clearance neither clears that
@@ -375,6 +373,16 @@ records the workers using it. Workers never end a grant: it ends when the last
 of them reports back, or at its own time bound. Whoever applies `factory:skip`
 creates it if the repository lacks it, as for `model:` labels; the factory
 never creates or removes it.
+
+The implementing worker applies configured `labels.skip` to every PR it opens
+for skip-labelled work as part of opening the PR. A PR linking or closing a
+skipped issue, whether with `Closes #N` or `Part of #N`, still needs its own
+label; issue references convey no skip inheritance. Keep that label on the
+open PR throughout hand delivery, including waits and resumed work. The worker
+verifies the PR's actual label before recording a completed handoff; the
+orchestrating agent verifies it before accepting that handoff or continuing
+hand delivery. A missing label leaves the handoff incomplete until corrected
+and verified on the PR.
 
 For every skip-labelled PR and every PR opened by a directly launched worker,
 including a PR without a skip label, the implementing worker delivers an open PR

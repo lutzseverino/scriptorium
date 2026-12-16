@@ -36,6 +36,12 @@ const needsOwner = (message) => result(3, "owner", message);
 
 function unreadableFreshness(error) {
   if (["forbidden", "unauthenticated"].includes(error.reason)) throw error;
+  if (["unavailable", "rateLimited"].includes(error.reason))
+    return result(
+      1,
+      "error",
+      `Could not confirm required-check freshness (${error.message}); no merge was attempted.`,
+    );
   return needsOwner(
     `Could not confirm required-check freshness (${error.message}); unattended merging stops until the owner fixes GitHub enforcement.`,
   );

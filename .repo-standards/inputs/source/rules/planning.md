@@ -123,6 +123,14 @@ run's result, not as issues. They open an issue only for one that blocks an acti
 harm (security, data loss, a broken default branch), after checking for an
 existing one, in the responsible repository with `state:triage`.
 
+Exception: from round 2 of an implemented-PR review, file observations outside
+the three-check scope in the `github-repository-configuration` rules' Review of
+an implemented pull request section as follow-up issues even when they neither
+block a goal nor cause harm. Search the responsible repository's open issues
+first and reuse an existing issue when one tracks the observation. Record each
+as a Filed row; it neither blocks the PR nor sends it back to implementation.
+In a factory run, return these findings to the host for filing.
+
 Park a person's idea as an issue only when they ask. Search the responsible
 repository's tracker first and reuse an existing issue. File it with
 `state:grill` only when they want it decided; otherwise file an ordinary issue

@@ -10,4 +10,5 @@ operations/lib/rendered-markdown.mjs linguist-vendored
 .agents/skills/diagnosing-bugs/** linguist-vendored
 operations/lib/factory-labels.mjs linguist-vendored
 operations/lib/canonical-labels.mjs linguist-vendored
+.agents/skills/writing-for-agents/** linguist-vendored
 # END Repo Canon linguist-vendored

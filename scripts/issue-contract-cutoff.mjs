@@ -1,16 +1,21 @@
 #!/usr/bin/env node
 import { executedAsScript } from "../vendor/repo-canon/validate.mjs";
-import { connectionFor } from "../.agents/skills/babysit/platform.mjs";
+import {
+  connectionFor,
+  pinnedFiles,
+} from "../.agents/skills/babysit/platform.mjs";
 import {
   contractCutoffInventory,
   issueContractResult,
   readIssueContractObservation,
-  readTrustedResultAccount,
+  issueContractAccountFiles,
+  pinnedIssueContractAccounts,
 } from "../vendor/repo-canon/validate-issue-contract.mjs";
 import {
   captureContractCutoff,
   installContractCutoff,
   loadContractSources,
+  issueContractConfigurationPath,
   readContractSourceConfiguration,
   requestContractEvaluation,
 } from "./issue-contract-store.mjs";
@@ -51,7 +56,17 @@ export async function main(
     return;
   }
   if (action === "inspect") {
-    const configuration = await readContractSourceConfiguration(connection);
+    const pinned = await pinnedFiles(connection, {
+      ...issueContractAccountFiles,
+      mode: issueContractConfigurationPath,
+    });
+    const configuration = await readContractSourceConfiguration(
+      connection,
+      pinned,
+    );
+    const { resultAccount } = pinnedIssueContractAccounts(pinned, {
+      allowLegacyGithub: true,
+    });
     const number = flags.get("--issue") ? Number(flags.get("--issue")) : null;
     if (number !== null && (!Number.isSafeInteger(number) || number < 1))
       throw new Error("Issue must be a positive integer.");
@@ -60,7 +75,6 @@ export async function main(
       number ?? 0,
       configuration,
     );
-    const resultAccount = await readTrustedResultAccount(connection);
     let result = null;
     if (number) {
       const issue = await connection.issueTracker.issue(number);

@@ -12,8 +12,9 @@ immediately, with no legacy-directory reading window.
 - [Host installation and configuration](host.md): starting the process, the
   host configuration schema, the agent CLIs and models it runs, the token command's
   contract, redaction, the state directory, sandbox image retention, the
-  status file, and the live terminal view of it.
-- [Model advice](host.md#model-advice): the last pass's launch and skip decisions for each issue and pull request, as the status file records them.
+  status file, and its live terminal view. The host guide's Model advice section
+  explains how the status file records the last pass's launch and skip
+  decisions for each issue and pull request.
 - [Repository factory configuration](factory-configuration.md): repository
   labels, model label prefix, enabled run kinds, trusted contract result, pauses, and protection.
 - [Sandbox image contract](sandbox-image.md): repository toolchain requirements,

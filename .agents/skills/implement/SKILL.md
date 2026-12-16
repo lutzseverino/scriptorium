@@ -5,22 +5,32 @@ description: "Implement a spec or ticket, or address review findings on its exis
 
 A prompt or brief naming this skill is its invocation.
 
-Before editing, read `CONTRIBUTING.md` for the repository's branch and
-validation requirements. Implement the work described in the spec or tickets.
-When the input is review findings on an existing pull request, read the
-findings and continue on that pull request's branch.
+Before editing, read `CONTRIBUTING.md`. Resolve the issue's existing PR from
+the handoff, branch and issue links, even on an issue-only launch or resume.
+For continuation on an existing PR, run the
+[continuation gate](../review/references/attempts.md) before changing work or
+delegating. Continue on that PR's branch with its recorded findings. When
+there is no existing PR, implement the approved contract.
 
 Apply `codebase-design`'s [Ownership check](../codebase-design/OWNERSHIP.md) to the change, including its contract-disagreement route.
 
 Before delegating, read [delegation and session naming](DELEGATION.md).
 
-For implementation questions and stops, follow [Posting](../writing-for-agents/POSTING.md);
-a factory run returns its result to the host. PR delivery stays below.
+For questions and stops, use the [stop card](../review/references/attempts.md)
+and [Posting](../writing-for-agents/POSTING.md). A factory run returns its result
+to the host.
 
 Use /tdd where possible, at pre-agreed seams.
 
 Run typechecking regularly, single test files regularly, and the repository's
 required validation on the final commit.
+
+Before opening a PR, read the installed `factory-workflow` rules' Skipped work
+section. For skip-labelled work, read configured `labels.skip` from
+`.scriptorium/config.json` and supply it when creating each PR, such as with
+`gh pr create --label <configured-skip-label>`. Read back its actual labels
+before recording a completed Delivery handoff; correct a missing skip label
+and verify again under Skipped work.
 
 Before factory delivery, read the installed `factory-workflow` rules' Run kinds
 section to determine the configured route. When no
@@ -63,6 +73,8 @@ is this report.
 
 ## Reads
 
+- The `review` skill: the existing-PR continuation gate and stop card. If
+  its command is missing, stop continuation and report the missing runtime.
 - The `writing-for-agents` skill's `POSTING.md`: ordinary and evidence
   publication. If missing, use the target's installed comment rules.
 
@@ -82,6 +94,8 @@ Paths are relative to the repository root.
   body's Evidence section and report the fixes there.
 - `.repo-standards/rules/factory-workflow.md`: delivery and environment-performed steps.
   When it is missing, use the draft handoff above.
+- `.scriptorium/config.json`: the skip label role for skipped work. If missing
+  or unreadable on that route, ask the owner before publishing a PR.
 - `.github/required-checks.json` at the pinned trusted default-branch commit:
   the required names and check location. When it is missing or unreadable,
   record that in the handoff; delivery refuses until it is corrected.

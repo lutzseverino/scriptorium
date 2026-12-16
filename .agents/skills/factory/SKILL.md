@@ -47,22 +47,23 @@ configuration cannot comment. Keep secrets out of tracker records.
 
 ## Take the skip route
 
-Follow the installed `factory-workflow` rules' **Skipped work** for eligibility,
-grant ownership, live acceptance and merge ownership. Arrange ready, model and
-skip labels through `triage`'s readiness command; rerun it for missing skip/model
-labels on approved readiness. Launch `implement` directly with the contract,
-evidence, decisions, issue link and delivery role. Continue as the orchestrating
-agent through `babysit` from the worker's
+Follow installed `factory-workflow` rules' **Skipped work**. Arrange ready,
+model and skip labels through `triage`'s readiness command; rerun for missing
+skip/model labels on approved readiness. Launch `implement` directly with the
+contract, evidence, decisions, issue and delivery role under that rule.
+Before accepting Delivery handoff or continuing hand delivery, verify configured
+`labels.skip` with `gh pr view <PR> --json labels`. Correct missing skip and
+read back before proceeding. Continue
+`babysit` as orchestrating agent from the worker's
 Delivery handoff (`.repo-standards/rules/comments.md#delivery-records`);
 apply its current-head owner-approval gate when designated.
 
-For an unanswered owner question, retain the skip marker and the question's
-workflow state.
-After resolution and required renewed readiness, resume the worker if no PR
-exists, or continue the existing PR and handoff.
+For an unanswered owner question, keep its workflow state and the skip label.
+After resolution and required renewed readiness, continue an existing PR and
+handoff; otherwise resume the worker.
 
-In the contribution guide's split case, launch the live-acceptance worker through
-this route to record acceptance on its ticket under
+In the guide's split case, launch the live-acceptance worker to record acceptance
+on its ticket under
 `.repo-standards/rules/comments.md#disclaimers` and report back, without a PR.
 
 ## Resume stopped work

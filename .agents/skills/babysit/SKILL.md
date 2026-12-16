@@ -54,9 +54,13 @@ and findings.
    approval for the current head. Read the authoritative implementation
    contract, worker handoff and PR comments holding designation provenance
    and approval. Apply the GitHub rules' Designated owner review gate;
-   record approval under Delivery records. For missing approval, leave the PR
-   unmerged: use installed Gates while a live `gate:` label holds it; otherwise
-   use the owner-question handoff, including renewed approval after clearance.
+   record approval under Delivery records. Establish designation independently
+   of gate labels and action records. Apply the GitHub rules' Delivery gates
+   while any live gate holds delivery, recording each gate and its location.
+   Without a gate, missing designated approval takes the planning rules'
+   owner-question handoff in `state:owner`, with the answer path on the issue
+   (or PR without an issue). After clearance, require approval only for an
+   independently established designation; retain separate question stops.
 5. Once merge conditions hold, run
    `node <this skill's directory>/merge.mjs <number> <SHA>` with the full SHA
    starting wait's latest outcome. Read the merge [exit actions](COMMANDS.md#merge)
