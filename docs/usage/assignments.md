@@ -56,7 +56,8 @@ immediately.
 | `check`      | Optional check command. Defaults to `npm test` when `package.json` defines it.                                                                                           |
 
 `implement` needs a check command and a clean checkout. The worker edits a
-private copy with no network. `sc` commits its change, runs the checks in a
+private copy with no network. The copy includes your installed
+`node_modules`; other toolchains must already be installed on the host. `sc` commits its change, runs the checks in a
 sandbox and creates the branch in your repository. It never merges or pushes.
 
 `implement_and_review` and `review` are not available yet and are refused.

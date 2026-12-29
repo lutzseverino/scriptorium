@@ -85,10 +85,10 @@ export function effective(
 } {
   let { priority, urgentSince } = assignment;
   for (const dependent of snapshot.assignments) {
-    const needs =
+    const passes =
       dependent.dependsOn.includes(assignment.id) ||
       assignment.root === dependent.id;
-    if (!needs || settled(dependent) || holdOn(snapshot, dependent)) continue;
+    if (!passes || settled(dependent) || holdOn(snapshot, dependent)) continue;
     const passed = effective(snapshot, dependent);
     if (ranks[passed.priority] < ranks[priority]) priority = passed.priority;
     if (
@@ -129,18 +129,46 @@ export function eligible(snapshot: Snapshot): Assignment[] {
     .map(({ entry }) => entry);
 }
 
+// Whether settling `from` needs `to` settled, through dependencies or, for a
+// root, the work under it.
+export function needs(
+  snapshot: Snapshot,
+  from: Assignment,
+  to: Assignment,
+  seen = new Set<number>(),
+): boolean {
+  if (from.id === to.id) return true;
+  if (seen.has(from.id)) return false;
+  seen.add(from.id);
+  return snapshot.assignments.some(
+    (entry) =>
+      (from.dependsOn.includes(entry.id) || entry.root === from.id) &&
+      needs(snapshot, entry, to, seen),
+  );
+}
+
 // Whether the assignment will move without anybody acting.
 export function progressing(
   snapshot: Snapshot,
   assignment: Assignment,
+  interrupted: (assignment: Assignment) => boolean,
 ): boolean {
-  if (assignment.state === "running") return true;
-  if (assignment.state !== "accepted" || assignment.operation === "outcome")
-    return false;
+  if (assignment.state === "running") return !interrupted(assignment);
+  if (assignment.operation === "outcome")
+    return snapshot.assignments.some(
+      (entry) =>
+        entry.root === assignment.id &&
+        progressing(snapshot, entry, interrupted),
+    );
+  if (assignment.state !== "accepted") return false;
   return blockers(snapshot, assignment).every(
     (blocker) =>
       blocker.kind === "dependency" &&
-      progressing(snapshot, find(snapshot, Number(blocker.target.slice(1)))),
+      progressing(
+        snapshot,
+        find(snapshot, Number(blocker.target.slice(1))),
+        interrupted,
+      ),
   );
 }
 

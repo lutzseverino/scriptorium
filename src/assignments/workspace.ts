@@ -1,9 +1,9 @@
 // The private copy a worker edits. Its Git directory sits outside the copy,
 // where the worker's sandbox cannot write, and every host Git call names both,
 // so nothing a worker leaves behind redirects or configures them.
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { hostGitEnvironment, localGitEnvironment } from "../git.ts";
 
 export type Workspace = { tree: string; git: string };
@@ -61,7 +61,36 @@ export function prepare(
     workspace.tree,
   ]);
   inside(workspace, ["checkout", "--quiet", "-B", branch, base]);
+  provide(workspace, repository);
   mkdirSync(`${workspace.git}/ready`);
+}
+
+// Copies the repository's installed, ignored `node_modules`, since a worker has
+// no network to install them.
+function provide(workspace: Workspace, repository: string): void {
+  const ignored = git(repository, [
+    "ls-files",
+    "-z",
+    "--others",
+    "--ignored",
+    "--exclude-standard",
+    "--directory",
+  ]).split("\0");
+  // Even where an ignore rule changes, installed packages are never committed.
+  mkdirSync(`${workspace.git}/info`, { recursive: true });
+  appendFileSync(`${workspace.git}/info/exclude`, "node_modules\n");
+  for (const path of ignored) {
+    if (basename(path) !== "node_modules") continue;
+    const destination = join(workspace.tree, path);
+    if (!existsSync(dirname(destination))) continue;
+    // Shares storage where the file system can.
+    execFileSync("cp", [
+      "--archive",
+      "--reflink=auto",
+      join(repository, path),
+      destination,
+    ]);
+  }
 }
 
 // Commits whatever the worker left and returns the head.

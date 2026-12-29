@@ -15,7 +15,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { effective, eligible } from "../src/assignments/schedule.ts";
+import {
+  effective,
+  eligible,
+  progressing,
+} from "../src/assignments/schedule.ts";
 import type { Assignment } from "../src/assignments/store.ts";
 
 const sc = fileURLToPath(new URL("../bin/sc", import.meta.url));
@@ -346,6 +350,94 @@ test("submissions that cannot run as asked are refused", (t) => {
   assert.match(w.refuse(w.submission("x", { check: undefined })), /no check/);
   writeFileSync(w.path("repository/base.txt"), "edited\n");
   assert.match(w.refuse(w.submission("x")), /uncommitted changes/);
+});
+
+test("requests that would need each other are refused", (t) => {
+  const w = world(t);
+  const outcome = { operation: "outcome", branch: undefined, check: undefined };
+  const answer = { ...outcome, operation: "run" };
+  w.ok(["submit", "--input", "-"], w.submission("x", outcome));
+  w.ok(["submit", "--input", "-"], w.submission("x", outcome));
+  w.submit(w.submission("say x", { ...answer, root: "A1", dependsOn: ["A2"] }));
+  assert.match(
+    w.refuse(
+      w.submission("say x", { ...answer, root: "A2", dependsOn: ["A1"] }),
+    ),
+    /A1 already needs A2/,
+  );
+  assert.equal(w.ok(["status"]).version, 1);
+});
+
+test("recovery waits for a worker slot", (t) => {
+  const w = world(t);
+  const answer = { operation: "run", branch: undefined, check: undefined };
+  w.submit(w.submission("fail", answer));
+  assert.equal(w.ok(["wait", "A1"]).next.reason, "worker_failed");
+  w.submit(w.submission("sleep", answer));
+  w.submit(w.submission("sleep", answer));
+  w.ok(["resume", "A1"]);
+  const status = w.ok(["status"]);
+  assert.equal(status.running.length, 2);
+  assert.equal(status.ready[0].assignment, "A1");
+  w.ok(["cancel", "A2", "--reason", "make room"]);
+  const again = w.ok(["wait", "A1"]);
+  assert.equal(again.state, "completed");
+  assert.equal(again.attempts.length, 1);
+});
+
+test(
+  "installed packages reach the checks and never the branch",
+  needsSandbox,
+  (t) => {
+    const w = world(t);
+    writeFileSync(w.path("repository/.gitignore"), "node_modules/\n");
+    w.git("add", ".");
+    w.git(
+      "-c",
+      "user.name=T",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-qm",
+      "ignore",
+    );
+    mkdirSync(w.path("repository/node_modules/tool"), { recursive: true });
+    writeFileSync(w.path("repository/node_modules/tool/index.js"), "");
+    w.submit(
+      w.submission("write good yes", {
+        check: "test -f node_modules/tool/index.js",
+      }),
+    );
+    assert.equal(w.ok(["wait", "A1"]).checks, "passed");
+    assert.equal(
+      w.git("ls-tree", "-r", "--name-only", "branch-1"),
+      ".gitignore\nbase.txt\ngood",
+    );
+  },
+);
+
+test("a prerequisite that lost its worker ends a wait elsewhere", () => {
+  const entry = (id: number, more: object) =>
+    ({
+      id,
+      operation: "run",
+      root: null,
+      dependsOn: [],
+      group: null,
+      hold: null,
+      ...more,
+    }) as unknown as Assignment;
+  const first = entry(1, { state: "running" });
+  const second = entry(2, { state: "accepted", dependsOn: [1] });
+  const snapshot = { assignments: [first, second], holds: [] };
+  assert.equal(
+    progressing(snapshot, second, () => false),
+    true,
+  );
+  assert.equal(
+    progressing(snapshot, second, (each) => each.id === 1),
+    false,
+  );
 });
 
 test("urgency and priority reach a shared prerequisite, except through a hold", () => {

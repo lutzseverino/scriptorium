@@ -16,6 +16,19 @@ export function dispatch(store: Store): void {
     return eligible(snapshot)
       .slice(0, Math.max(0, workers - running))
       .map((assignment) => {
+        const last = assignment.runs.at(-1);
+        if (assignment.recovering && last) {
+          assignment.recovering = false;
+          assignment.state = "running";
+          assignment.stop = null;
+          last.token = randomUUID();
+          last.startedAt = new Date().toISOString();
+          last.endedAt = null;
+          last.outcome = null;
+          write.save(assignment);
+          write.event(assignment.id, null, `run ${last.number} recovered`);
+          return { id: assignment.id, token: last.token };
+        }
         const run = {
           number: assignment.runs.length + 1,
           token: randomUUID(),
@@ -37,7 +50,7 @@ export function dispatch(store: Store): void {
   for (const { id, token } of reserved) startRunner(store, id, token);
 }
 
-export function startRunner(store: Store, id: number, token: string): void {
+function startRunner(store: Store, id: number, token: string): void {
   // The caller's identity stays out of everything the runner starts.
   const { SC_SESSION: _, ...environment } = process.env;
   spawn(

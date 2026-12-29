@@ -1,13 +1,13 @@
 // The operations behind `sc`. Each validates the caller and the current facts
 // in the transaction that applies it.
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { dispatch, startRunner } from "./dispatch.ts";
+import { dispatch } from "./dispatch.ts";
 import {
   closingDue,
   find,
   holdOn,
+  needs,
   openQuestion,
   progressing,
   rootOf,
@@ -203,9 +203,11 @@ export function submit(
       dependsOn.add(source.id);
     }
     for (const id of dependsOn) {
+      if (root && needs(snapshot, find(snapshot, id), root))
+        throw new Refusal(
+          `${label(id)} already needs ${label(root.id)}, so work under it cannot depend on ${label(id)}`,
+        );
       find(snapshot, id);
-      if (id === root?.id)
-        throw new Refusal("an assignment cannot depend on its own root");
     }
     const now = new Date().toISOString();
     const assignment = write.insert({
@@ -347,28 +349,26 @@ export async function resume(
   owned(store.read(), current, session);
   // The former runner may have died and left its worker writing.
   await endRun(run!.token);
-  const token = store.change((snapshot, write) => {
+  store.change((snapshot, write) => {
     const assignment = find(snapshot, id);
     owned(snapshot, assignment, session);
-    const latest = assignment.runs.at(-1)!;
-    if (assignment.state !== current.state || latest.token !== run!.token)
+    if (
+      assignment.state !== current.state ||
+      assignment.runs.at(-1)!.token !== run!.token
+    )
       throw new Refusal(`${label(id)} changed meanwhile; check it again`);
     const hold = holdOn(snapshot, assignment);
     if (hold)
       throw new Refusal(
         `${label(id)} is held by ${hold.target}: ${hold.detail}`,
       );
-    latest.token = randomUUID();
-    latest.startedAt = new Date().toISOString();
-    latest.endedAt = null;
-    latest.outcome = null;
-    assignment.state = "running";
-    assignment.stop = null;
+    // It waits for a worker slot like any other start.
+    assignment.state = "accepted";
+    assignment.recovering = true;
     write.save(assignment);
-    write.event(id, session, `run ${latest.number} recovered`);
-    return latest.token;
+    write.event(id, session, "recovery requested");
   });
-  startRunner(store, id, token);
+  dispatch(store);
 }
 
 export function hold(
@@ -593,8 +593,8 @@ export async function wait(store: Store, id: number): Promise<void> {
     const work = scope(snapshot, target).filter(
       (entry) => entry.operation !== "outcome",
     );
-    const moving = work.filter(
-      (entry) => progressing(snapshot, entry) && !interrupted(entry),
+    const moving = work.filter((entry) =>
+      progressing(snapshot, entry, interrupted),
     );
     const stopped = work.some(
       (entry) => !settled(entry) && !moving.includes(entry),

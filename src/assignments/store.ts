@@ -90,6 +90,8 @@ export type Assignment = {
   hold: string | null;
   state: State;
   stop: { reason: string; detail: string } | null;
+  // Its last run continues, keeping what it finished, instead of a new one.
+  recovering?: boolean;
   // Given to the next run.
   instruction: string | null;
   workerSession: string | null;
