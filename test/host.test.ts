@@ -12739,6 +12739,7 @@ test("only a new reporter author reply starts triage after a restart", async (t)
   });
   await run.drain();
   await run.tick();
+  assert.deepEqual(issue.labels, ["state:reporter"]);
   const restarted = run.restart();
   await restarted.tick();
   assert.equal(run.launched.length, 1);
@@ -12827,6 +12828,119 @@ test("a failed implement run in a repository that runs triage still asks only fo
     ],
   );
 });
+
+test("a reporter reply followed by an owner stop settles the reporter state", async (t) => {
+  const run = host(t, {
+    repositories: {
+      "acme/widgets": [
+        {
+          number: 4,
+          labels: ["state:reporter"],
+          author: "outsider",
+          discussion: [],
+        },
+      ],
+    },
+    remotes: { "acme/widgets": remote(t, kindsFiles) },
+  });
+  run.github.owners["acme/widgets"] = { type: "User" };
+  await run.tick();
+  assert.equal(run.launched.length, 0);
+  const issue = run.github.find("acme/widgets", 4);
+  assert.ok(Array.isArray(issue.discussion));
+  issue.discussion.push({
+    id: 1,
+    nodeId: null,
+    url: "https://platform.test/comments/1",
+    author: { login: "outsider", bot: false },
+    body: "facts",
+    createdAt: "2026-10-09T11:59:00Z",
+    updatedAt: "2026-10-09T11:59:00Z",
+  });
+  await run.tick();
+  assert.equal(run.launched.length, 1);
+  assert.equal(invocation(run.launched[0].options.prompt), "/triage #4");
+  run.launched[0].finish(undefined, undefined, {
+    outcome: "stop",
+    state: "state:owner",
+    body: "Which API should the client call?",
+  });
+  await run.drain();
+  await run.tick();
+  assert.deepEqual(issue.labels, ["state:owner"]);
+  assert.equal(
+    leadOf(runComment(issue)),
+    "### 👤 Waiting for an answer · @acme must act",
+  );
+  assert.match(
+    runComment(issue),
+    /\n\n> \[!IMPORTANT\]\n> @acme: Which API should the client call\?\n\n/,
+  );
+  assert.deepEqual(
+    actions(issue).map((comment) => comment.split("\n")[0]),
+    [
+      "👤 **@acme, Which API should the client call?** The factory waits in `state:owner` for an answer. To answer, apply `state:triage` to triage it again, or close the issue. A comment alone starts nothing. See [the run comment](https://platform.test/comment).",
+    ],
+  );
+});
+
+for (const state of ["state:grill", "state:ready"] as const)
+  test(`a reporter reply settles the reporter state on ${state}`, async (t) => {
+    const repository = "acme/widgets";
+    const run = host(t, {
+      repositories: {
+        [repository]: [
+          {
+            number: 4,
+            labels: ["state:reporter"],
+            author: "outsider",
+            discussion: [],
+            body: "Search is slow.",
+          },
+        ],
+      },
+      remotes: { [repository]: remote(t, kindsFiles) },
+    });
+    await run.tick();
+    assert.equal(run.launched.length, 0);
+    const issue = run.github.find(repository, 4);
+    assert.ok(Array.isArray(issue.discussion));
+    issue.discussion.push({
+      id: 1,
+      nodeId: null,
+      url: "https://platform.test/comments/1",
+      author: { login: "outsider", bot: false },
+      body: "facts",
+      createdAt: "2026-10-09T11:59:00Z",
+      updatedAt: "2026-10-09T11:59:00Z",
+    });
+    await run.tick();
+    assert.equal(run.launched.length, 1);
+    assert.equal(invocation(run.launched[0].options.prompt), "/triage #4");
+    const done = state === "state:ready";
+    run.launched[0].finish(undefined, undefined, {
+      outcome: done ? "done" : "stop",
+      state,
+      body: done ? bodyBrief : "Which API fits the design?",
+    });
+    await run.drain();
+    run.clock.now = new Date("2026-10-09T12:00:01Z");
+    await run.tick();
+    assert.deepEqual(issue.labels, [state], run.reports.join("\n"));
+    if (done) {
+      assert.match(leadOf(runComment(issue)), /^### ✅ Triaged/);
+      assert.deepEqual(actions(issue), []);
+      issue.timeline.push({
+        event: "labeled",
+        label: state,
+        actor: "owner",
+        at: "2026-10-09T12:00:01Z",
+      });
+      await run.tick();
+      assert.equal(run.launched.length, 2);
+      assert.equal(invocation(run.launched[1].options.prompt), "/implement #4");
+    }
+  });
 
 test("an owner stop mentions the repository's user owner in the run comment and its action, until work resumes", async (t) => {
   const run = host(t, {

@@ -1236,8 +1236,8 @@ export function createHost(
             }
           }
           let result = withFindings(run.result, run.findingRecords ?? []);
-          const frameResult = (options?: { literalStandalone: true }) =>
-            resultPost(
+          const frameResult = (options?: { literalStandalone: true }) => {
+            const framed = resultPost(
               result,
               {
                 ...run,
@@ -1248,6 +1248,11 @@ export function createHost(
               run.configuration,
               options,
             );
+            // A publication stop returns to triage before readiness and
+            // leaves the issue's other stops in place.
+            if (run.withdrawnResultId) framed.remove = [];
+            return framed;
+          };
           let post = frameResult();
           let consolidated =
             !post.triage &&
