@@ -37,7 +37,7 @@ const args = process.argv.slice(2);
 const resumed = args[1] === "resume";
 if (resumed && args.includes("--no-subagents")) process.exit(2);
 const prompt = readFileSync(0, "utf8");
-appendFileSync(process.env.HOME + "/launches", JSON.stringify({ resumed, prompt, env: Object.keys(process.env) }) + "\\n");
+appendFileSync(process.env.HOME + "/launches", JSON.stringify({ resumed, prompt, args, env: Object.keys(process.env) }) + "\\n");
 if (!resumed) console.log(JSON.stringify({ type: "thread.started", thread_id: "session-1" }));
 const schema = JSON.parse(readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"));
 if (schema.properties.verdict) {
