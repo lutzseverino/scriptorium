@@ -104,10 +104,12 @@ the owner. Answering it allows one more.
 | `scriptorium delivered [<root>]`                      | Confirm that this conversation's recorded messages reached the requester          |
 
 A closing reply is refused while work under the root is unsettled. A recorded
-message stays unconfirmed until `scriptorium delivered`. Delivery clears pending notes but keeps their text in
-`show <root> --json` under `notes`. Check the conversation for every unconfirmed
-reply before confirming the root. Resend only a message known to be missing.
-If history is incomplete, ask the requester to confirm receipt.
+message stays unconfirmed until `scriptorium delivered`. Plain `scriptorium show <root>`
+lists pending notes under **Tell the requester** and confirmed notes under
+**Delivered notes**, omitting empty sections. `show <root> --json` retains
+both under `notes`. Check the conversation for every unconfirmed reply before
+confirming the root. Resend only a message known to be missing. If history is
+incomplete, ask the requester to confirm receipt.
 
 ## Take over
 

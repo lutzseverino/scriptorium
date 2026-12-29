@@ -118,6 +118,11 @@ function world(t: TestContext) {
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
+  const plain = (args: string[]) => {
+    const result = call("one", args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
   const refused = (args: string[], input?: string, session = "one") => {
     const result = call(session, args, input);
     assert.equal(result.status, 2, result.stdout);
@@ -146,6 +151,7 @@ function world(t: TestContext) {
     environment,
     git,
     ok,
+    plain,
     refused,
     submission,
     submit: (input: string, ...args: string[]) =>
@@ -327,6 +333,60 @@ test(
     assert.equal(w.ok(["wait", "A4"]).state, "completed");
   },
 );
+
+test("plain show separates pending and delivered notes in their original order", (t) => {
+  const w = world(t);
+  w.ok(
+    ["submit", "--input", "-"],
+    w.submission("plan", {
+      operation: "outcome",
+      branch: undefined,
+      check: undefined,
+    }),
+  );
+  w.ok(["note", "A1", "--text", "First delivered decision"]);
+  w.ok(["note", "A1", "--text", "Second delivered decision"]);
+  w.ok(["reply", "A1", "--text", "Delivered both decisions"]);
+  w.ok(["delivered", "A1"]);
+  w.ok(["note", "A1", "--text", "First pending decision"]);
+  w.ok(["note", "A1", "--text", "Second pending decision"]);
+
+  assert.match(
+    w.plain(["show", "A1"]),
+    /^Tell the requester\n {2}First pending decision\n {2}Second pending decision\n\nDelivered notes\n {2}First delivered decision\n {2}Second delivered decision$/m,
+  );
+  assert.doesNotMatch(
+    w.plain(["reply", "A1", "--text", "Cover both pending decisions"]),
+    /^Delivered notes$|delivered decision/m,
+  );
+});
+
+test("plain show omits empty note sections", (t) => {
+  const w = world(t);
+  w.ok(
+    ["submit", "--input", "-"],
+    w.submission("plan", {
+      operation: "outcome",
+      branch: undefined,
+      check: undefined,
+    }),
+  );
+  assert.doesNotMatch(
+    w.plain(["show", "A1"]),
+    /^(Tell the requester|Delivered notes)$/m,
+  );
+
+  w.ok(["note", "A1", "--text", "Saved decision"]);
+  const pending = w.plain(["show", "A1"]);
+  assert.match(pending, /^Tell the requester\n {2}Saved decision$/m);
+  assert.doesNotMatch(pending, /^Delivered notes$/m);
+
+  w.ok(["reply", "A1", "--text", "Sent the decision"]);
+  w.ok(["delivered", "A1"]);
+  const delivered = w.plain(["show", "A1"]);
+  assert.match(delivered, /^Delivered notes\n {2}Saved decision$/m);
+  assert.doesNotMatch(delivered, /^Tell the requester$/m);
+});
 
 test("an outcome keeps its owner's question before any worker starts", (t) => {
   const w = world(t);
