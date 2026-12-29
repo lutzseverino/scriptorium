@@ -39,6 +39,7 @@ export function dispatch(store: Store): void {
           revision: null,
         };
         assignment.runs.push(run);
+        assignment.reported = false;
         assignment.state = "running";
         assignment.stop = null;
         assignment.instruction = null;

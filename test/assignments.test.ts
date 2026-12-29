@@ -1,7 +1,7 @@
 // Drives the real `sc` command and its detached runners over real Git
 // repositories, with a stand-in for the Codex CLI.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -13,8 +13,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   effective,
   eligible,
@@ -87,19 +90,20 @@ function world(t: TestContext) {
     "-m",
     "base",
   );
+  const environment = (session: string) => ({
+    PATH: `${path("bin")}:${process.env.PATH}`,
+    HOME: path("home"),
+    SC_HOME: path("state"),
+    SC_SESSION: session,
+    GH_TOKEN: "secret",
+  });
   const call = (session: string, args: string[], input = "") =>
     spawnSync(sc, args, {
       cwd: root,
       input,
       encoding: "utf8",
       timeout: 30_000,
-      env: {
-        PATH: `${path("bin")}:${process.env.PATH}`,
-        HOME: path("home"),
-        SC_HOME: path("state"),
-        SC_SESSION: session,
-        GH_TOKEN: "secret",
-      },
+      env: environment(session),
     });
   const ok = (args: string[], input?: string, session = "one") => {
     const result = call(session, [...args, "--json"], input);
@@ -142,6 +146,12 @@ function world(t: TestContext) {
       ),
     refuse: (input: string) =>
       refused(["submit", "--local", path("repository"), "--input", "-"], input),
+    background: (args: string[]) =>
+      promisify(execFile)(sc, args, {
+        cwd: root,
+        env: environment("one"),
+        timeout: 30_000,
+      }).then(({ stdout }) => stdout),
     launches: () =>
       readFileSync(path("home/launches"), "utf8")
         .trim()
@@ -290,6 +300,8 @@ test(
     w.ok(["submit", "--input", "-"], w.submission("nothing", outcome));
     w.submit(w.submission("write good 1", { root: "A1", group: "g" }));
     w.submit(w.submission("write next 2", { root: "A1", base: "A2" }));
+    // One wait for each of the two results.
+    w.ok(["wait", "A1"]);
     const settled = w.ok(["wait", "A1"]);
     assert.equal(settled.next.reason, "closing_reply_due");
     assert.equal(w.git("show", "branch-3:good"), "1");
@@ -350,6 +362,36 @@ test("submissions that cannot run as asked are refused", (t) => {
   assert.match(w.refuse(w.submission("x", { check: undefined })), /no check/);
   writeFileSync(w.path("repository/base.txt"), "edited\n");
   assert.match(w.refuse(w.submission("x")), /uncommitted changes/);
+});
+
+test("a wait on a root returns each result once, even to concurrent waits", async (t) => {
+  const w = world(t);
+  const answer = { operation: "run", branch: undefined, check: undefined };
+  w.ok(
+    ["submit", "--input", "-"],
+    w.submission("x", { ...answer, operation: "outcome" }),
+  );
+  w.submit(w.submission("say x", { ...answer, root: "A1" }));
+  w.ok(["wait", "A2"], "", "observer");
+  w.submit(w.submission("sleep", { ...answer, root: "A1" }));
+  const states = (view: { work: { state: string }[] }) =>
+    view.work.map(({ state }) => state);
+  // Hold the write lock until both waits have read the same new result.
+  const lock = new DatabaseSync(w.path("state/assignments.sqlite"));
+  lock.exec("BEGIN IMMEDIATE");
+  const waits = [1, 2].map(() => w.background(["wait", "A1", "--json"]));
+  await delay(1500);
+  lock.exec("COMMIT");
+  lock.close();
+  const first = await Promise.race(waits);
+  assert.deepEqual(states(JSON.parse(first)), ["completed", "running"]);
+  // The other has nothing new to return until the remaining work ends.
+  await delay(1500);
+  w.ok(["cancel", "A3", "--reason", "enough"]);
+  const seen = (await Promise.all(waits)).map((output) =>
+    states(JSON.parse(output)).at(1),
+  );
+  assert.deepEqual(seen.sort(), ["cancelled", "running"]);
 });
 
 test("requests that would need each other are refused", (t) => {

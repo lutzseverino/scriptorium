@@ -66,17 +66,17 @@ sandbox and creates the branch in your repository. It never merges or pushes.
 
 ## Follow and steer
 
-| Command                                | Effect                                                                                                                                                          |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sc status [--json]`                   | What needs attention, runs, waits and is owed. Changes nothing.                                                                                                 |
-| `sc show <A> [--json]`                 | One assignment: brief, attempts, result, question and next action                                                                                               |
-| `sc wait <A>`                          | Block until the assignment needs you or settles, then print it. Waiting on a root covers the work under it. Run it in the background so your harness wakes you. |
-| `sc answer <Q> --text <reply>`         | Answer the question `Q`. The same worker continues with it. A second or stale answer is refused.                                                                |
-| `sc resume <A> [--text <instruction>]` | Reconcile interrupted work and continue it, or send a correction to stopped or completed work on the same branch                                                |
-| `sc hold <A or group> --reason <why>`  | Prevent starts, retries and continuations. Running work finishes.                                                                                               |
-| `sc release <A or group>`              | Remove that hold                                                                                                                                                |
-| `sc urgent <A> [--withdraw]`           | Move work ahead of ordinary work                                                                                                                                |
-| `sc cancel <A> --reason <why>`         | Stop the worker and give up the assignment. Its branch, if any, stays.                                                                                          |
+| Command                                | Effect                                                                                                                                                                                                                              |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sc status [--json]`                   | What needs attention, runs, waits and is owed. Changes nothing.                                                                                                                                                                     |
+| `sc show <A> [--json]`                 | One assignment: brief, attempts, result, question and next action                                                                                                                                                                   |
+| `sc wait <A>`                          | Block until the assignment needs you or settles, then print it. On a root, it returns as each result under it lands, once per result, so act and wait again while work remains. Run it in the background so your harness wakes you. |
+| `sc answer <Q> --text <reply>`         | Answer the question `Q`. The same worker continues with it. A second or stale answer is refused.                                                                                                                                    |
+| `sc resume <A> [--text <instruction>]` | Reconcile interrupted work and continue it, or send a correction to stopped or completed work on the same branch                                                                                                                    |
+| `sc hold <A or group> --reason <why>`  | Prevent starts, retries and continuations. Running work finishes.                                                                                                                                                                   |
+| `sc release <A or group>`              | Remove that hold                                                                                                                                                                                                                    |
+| `sc urgent <A> [--withdraw]`           | Move work ahead of ordinary work                                                                                                                                                                                                    |
+| `sc cancel <A> --reason <why>`         | Stop the worker and give up the assignment. Its branch, if any, stays.                                                                                                                                                              |
 
 `--text -` reads stdin. Every command accepts `--json`.
 

@@ -585,8 +585,30 @@ export const interrupted = (assignment: Assignment) => {
   );
 };
 
-// Blocks until the assignment, or work under a root, needs somebody.
-export async function wait(store: Store, id: number): Promise<void> {
+// Marks results as returned and counts them, leaving out any that a concurrent
+// wait claimed first or that a correction reopened.
+function claimed(store: Store, results: Assignment[]): number {
+  return store.change((current, write) => {
+    const fresh = results
+      .map(({ id, runs }) => ({ entry: find(current, id), runs }))
+      .filter(
+        ({ entry, runs }) =>
+          settled(entry) &&
+          !entry.reported &&
+          entry.runs.length === runs.length,
+      );
+    for (const { entry } of fresh) write.save({ ...entry, reported: true });
+    return fresh.length;
+  });
+}
+
+// Blocks until the assignment, or work under a root, needs somebody or has a
+// result that no earlier wait returned to the accountable conversation.
+export async function wait(
+  store: Store,
+  id: number,
+  session: string | null,
+): Promise<void> {
   for (;;) {
     const snapshot = store.read();
     const target = find(snapshot, id);
@@ -599,7 +621,12 @@ export async function wait(store: Store, id: number): Promise<void> {
     const stopped = work.some(
       (entry) => !settled(entry) && !moving.includes(entry),
     );
-    if (stopped || moving.length === 0) return;
+    const results = work.filter((entry) => settled(entry) && !entry.reported);
+    // Another conversation's wait observes without consuming anything.
+    const consumes = rootOf(snapshot, target).session!.address === session;
+    const news =
+      results.length > 0 && (!consumes || claimed(store, results) > 0);
+    if (stopped || moving.length === 0 || news) return;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }

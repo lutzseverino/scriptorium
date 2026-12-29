@@ -90,6 +90,8 @@ export type Assignment = {
   hold: string | null;
   state: State;
   stop: { reason: string; detail: string } | null;
+  // A wait on the root already returned this result to its conversation.
+  reported?: boolean;
   // Its last run continues, keeping what it finished, instead of a new one.
   recovering?: boolean;
   // Given to the next run.
