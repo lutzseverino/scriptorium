@@ -1,5 +1,5 @@
 // Pure scheduling facts over one snapshot. Dispatch, status and `wait` share
-// them, so what `sc` shows is what it does.
+// them, so what `scriptorium` shows is what it does.
 import { label, type Assignment, type Snapshot } from "./store.ts";
 
 export type Blocker = {

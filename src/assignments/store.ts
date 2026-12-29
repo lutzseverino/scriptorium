@@ -1,5 +1,5 @@
 // The durable record of accepted assignments. Each change is one immediate
-// SQLite transaction, so concurrent `sc` processes and detached runners never
+// SQLite transaction, so concurrent `scriptorium` processes and detached runners never
 // claim, answer or finish the same work twice.
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -127,7 +127,7 @@ export const label = (id: number) => `A${id}`;
 
 export function stateHome(environment: NodeJS.ProcessEnv): string {
   return resolve(
-    environment.SC_HOME ||
+    environment.SCRIPTORIUM_HOME ||
       join(homedir(), ".local", "state", "scriptorium", "assignments"),
   );
 }

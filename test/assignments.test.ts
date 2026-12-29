@@ -1,4 +1,4 @@
-// Drives the real `sc` command and its detached runners over real Git
+// Drives the real `scriptorium` command and its detached runners over real Git
 // repositories, with a stand-in for the Codex CLI.
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
@@ -25,7 +25,9 @@ import {
 } from "../src/assignments/schedule.ts";
 import type { Assignment } from "../src/assignments/store.ts";
 
-const sc = fileURLToPath(new URL("../bin/sc", import.meta.url));
+const scriptorium = fileURLToPath(
+  new URL("../bin/scriptorium", import.meta.url),
+);
 
 // The last `do:` line of its prompt is what this worker does.
 const worker = `#!/usr/bin/env node
@@ -69,7 +71,7 @@ const needsScopes =
     : { skip: "no systemd user manager here" };
 
 function world(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "sc-test-"));
+  const root = mkdtempSync(join(tmpdir(), "scriptorium-test-"));
   const path = (name: string) => join(root, name);
   for (const name of ["bin", "home", "repository"]) mkdirSync(path(name));
   writeFileSync(path("bin/codex"), worker);
@@ -99,12 +101,12 @@ function world(t: TestContext) {
   const environment = (session: string) => ({
     PATH: `${path("bin")}:${process.env.PATH}`,
     HOME: path("home"),
-    SC_HOME: path("state"),
-    SC_SESSION: session,
+    SCRIPTORIUM_HOME: path("state"),
+    SCRIPTORIUM_SESSION: session,
     GH_TOKEN: "secret",
   });
   const call = (session: string, args: string[], input = "") =>
-    spawnSync(sc, args, {
+    spawnSync(scriptorium, args, {
       cwd: root,
       input,
       encoding: "utf8",
@@ -154,7 +156,7 @@ function world(t: TestContext) {
     refuse: (input: string) =>
       refused(["submit", "--local", path("repository"), "--input", "-"], input),
     background: (args: string[]) =>
-      promisify(execFile)(sc, args, {
+      promisify(execFile)(scriptorium, args, {
         cwd: root,
         env: environment("one"),
         timeout: 30_000,
@@ -183,7 +185,7 @@ test(
     assert.equal(w.git("status", "--porcelain"), "");
     assert.equal(w.git("branch", "--show-current"), "main");
     // The worker learns neither who called nor any credential.
-    for (const name of ["SC_SESSION", "GH_TOKEN"])
+    for (const name of ["SCRIPTORIUM_SESSION", "GH_TOKEN"])
       assert.ok(!w.launches()[0].env.includes(name));
 
     assert.equal(w.submit(input).assignment, "A1");
@@ -406,7 +408,7 @@ test(
   needsScopes,
   async (t) => {
     const w = world(t);
-    const unit = `sc-test-${process.pid}.scope`;
+    const unit = `scriptorium-test-${process.pid}.scope`;
     const submitted = spawnSync(
       "systemd-run",
       [
@@ -417,7 +419,7 @@ test(
         "sh",
         "-c",
         '"$0" submit --input - && sleep 1 && systemctl --user stop "$1"; sleep 20',
-        sc,
+        scriptorium,
         unit,
       ],
       {

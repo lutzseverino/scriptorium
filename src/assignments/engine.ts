@@ -1,4 +1,4 @@
-// The operations behind `sc`. Each validates the caller and the current facts
+// The operations behind `scriptorium`. Each validates the caller and the current facts
 // in the transaction that applies it.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -98,7 +98,7 @@ function owned(
   const root = rootOf(snapshot, assignment);
   if (root.session!.address !== session)
     throw new Refusal(
-      `${label(root.id)} belongs to another conversation (session ${root.session!.number}). Take it over only when its requester asks: sc takeover ${label(root.id)} --if-current ${root.session!.number}`,
+      `${label(root.id)} belongs to another conversation (session ${root.session!.number}). Take it over only when its requester asks: scriptorium takeover ${label(root.id)} --if-current ${root.session!.number}`,
     );
 }
 
@@ -316,7 +316,7 @@ export async function resume(
         );
       if (assignment.state === "needs_input")
         throw new Refusal(
-          `answer ${openQuestion(assignment)!.id} instead: sc answer`,
+          `answer ${openQuestion(assignment)!.id} instead: scriptorium answer`,
         );
       if (!["completed", "stopped"].includes(assignment.state))
         throw new Refusal(

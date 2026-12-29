@@ -1,4 +1,4 @@
-// The `sc` command: assignments in local repositories, run on demand.
+// The `scriptorium` command: assignments in local repositories, run on demand.
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import * as engine from "./assignments/engine.ts";
@@ -6,20 +6,20 @@ import { label, openStore, stateHome } from "./assignments/store.ts";
 import { show, showText, status, statusText } from "./assignments/view.ts";
 
 const usage = `Usage:
-  sc status
-  sc show <A>
-  sc submit [--local <repository>] --input - [--urgent]
-  sc wait <A>
-  sc answer <Q> --text <reply>
-  sc resume <A> [--text <instruction>]
-  sc hold <A or group> --reason <why>
-  sc release <A or group>
-  sc urgent <A> [--withdraw]
-  sc cancel <A> --reason <why>
-  sc note <root> --text <choice and reason>
-  sc reply <root> [--closing] --text <message>
-  sc delivered [<root>]
-  sc takeover <root> --if-current <number>
+  scriptorium status
+  scriptorium show <A>
+  scriptorium submit [--local <repository>] --input - [--urgent]
+  scriptorium wait <A>
+  scriptorium answer <Q> --text <reply>
+  scriptorium resume <A> [--text <instruction>]
+  scriptorium hold <A or group> --reason <why>
+  scriptorium release <A or group>
+  scriptorium urgent <A> [--withdraw]
+  scriptorium cancel <A> --reason <why>
+  scriptorium note <root> --text <choice and reason>
+  scriptorium reply <root> [--closing] --text <message>
+  scriptorium delivered [<root>]
+  scriptorium takeover <root> --if-current <number>
 Every command accepts --json. --text - reads stdin.`;
 
 async function main(): Promise<void> {
@@ -55,11 +55,11 @@ async function main(): Promise<void> {
     throw new engine.Refusal(`unexpected argument ${extra[0]}\n${usage}`);
 
   const store = openStore(stateHome(process.env));
-  const caller = process.env.SC_SESSION || null;
+  const caller = process.env.SCRIPTORIUM_SESSION || null;
   const session = () => {
     if (!caller)
       throw new engine.Refusal(
-        "SC_SESSION is not set, so results would have no conversation to return to",
+        "SCRIPTORIUM_SESSION is not set, so results would have no conversation to return to",
       );
     return caller;
   };
@@ -193,6 +193,6 @@ async function main(): Promise<void> {
 try {
   await main();
 } catch (error) {
-  console.error(`sc: ${(error as Error).message}`);
+  console.error(`scriptorium: ${(error as Error).message}`);
   process.exitCode = error instanceof engine.Refusal ? 2 : 1;
 }

@@ -53,7 +53,7 @@ export function dispatch(store: Store): void {
 
 function startRunner(store: Store, id: number, token: string): void {
   // The caller's identity stays out of everything the runner starts.
-  const { SC_SESSION: _, ...environment } = process.env;
+  const { SCRIPTORIUM_SESSION: _, ...environment } = process.env;
   const [command, ...args] = [
     ...ownScope(store.settings().slice),
     process.execPath,
@@ -67,7 +67,7 @@ function startRunner(store: Store, id: number, token: string): void {
     cwd: store.home,
     detached: true,
     stdio: "ignore",
-    env: { ...environment, SC_RUN: token },
+    env: { ...environment, SCRIPTORIUM_RUN: token },
   }).unref();
 }
 

@@ -331,7 +331,7 @@ test("every Git the host starts, its own and Sandcastle's, inherits the host's s
       /\bexec\w*\(\s*"git"|\bspawn\w*\(\s*"git"/,
       file,
     );
-  // The `sc` command's one Git call applies them itself.
+  // The `scriptorium` command's one Git call applies them itself.
   const local = readFileSync(join(source, "assignments/workspace.ts"), "utf8");
   assert.equal(local.match(/"git",/g)?.length, 1);
   assert.match(
