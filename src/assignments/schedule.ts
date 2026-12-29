@@ -184,5 +184,7 @@ export const closingDue = (snapshot: Snapshot, assignment: Assignment) =>
   scope(snapshot, assignment).every(
     (entry) =>
       settled(entry) ||
-      (entry.id === assignment.id && entry.operation === "outcome"),
+      (entry.id === assignment.id &&
+        entry.operation === "outcome" &&
+        entry.state === "accepted"),
   );

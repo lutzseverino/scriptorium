@@ -69,19 +69,27 @@ sandbox and creates the branch in your repository. It never merges or pushes.
 
 ## Follow and steer
 
-| Command                                         | Effect                                                                                                                                                                                                                              |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scriptorium status [--json]`                   | What needs attention, runs, waits and is owed. Changes nothing.                                                                                                                                                                     |
-| `scriptorium show <A> [--json]`                 | One assignment: brief, attempts, result, question and next action                                                                                                                                                                   |
-| `scriptorium wait <A>`                          | Block until the assignment needs you or settles, then print it. On a root, it returns as each result under it lands, once per result, so act and wait again while work remains. Run it in the background so your harness wakes you. |
-| `scriptorium answer <Q> --text <reply>`         | Answer the question `Q`. The same worker continues with it. A second or stale answer is refused.                                                                                                                                    |
-| `scriptorium resume <A> [--text <instruction>]` | Reconcile interrupted work and continue it, or send a correction to stopped or completed work on the same branch                                                                                                                    |
-| `scriptorium hold <A or group> --reason <why>`  | Prevent starts, retries and continuations. Running work finishes.                                                                                                                                                                   |
-| `scriptorium release <A or group>`              | Remove that hold                                                                                                                                                                                                                    |
-| `scriptorium urgent <A> [--withdraw]`           | Move work ahead of ordinary work                                                                                                                                                                                                    |
-| `scriptorium cancel <A> --reason <why>`         | Stop the worker and give up the assignment. Its branch, if any, stays.                                                                                                                                                              |
+| Command                                                                                | Effect                                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scriptorium status [--json]`                                                          | What needs attention, runs, waits and is owed. Changes nothing.                                                                                                                                                                     |
+| `scriptorium show <A> [--json]`                                                        | One assignment: brief, attempts, result, question and next action                                                                                                                                                                   |
+| `scriptorium wait <A>`                                                                 | Block until the assignment needs you or settles, then print it. On a root, it returns as each result under it lands, once per result, so act and wait again while work remains. Run it in the background so your harness wakes you. |
+| `scriptorium expect <root> --until <ISO-time> --text <event> [--file <absolute-path>]` | Name an outside wait, its source and end condition. Check again at the deadline or when the named file appears. Use the host’s watch for other events. Replace the wait or use `scriptorium expect <root> --clear` before closing.  |
+| `scriptorium handled <A> --if-current <run>`                                           | Record that you checked a completed contribution. Until then it stays under Needs attention even after a wait. A correction produces a new result to check.                                                                         |
+| `scriptorium ask <outcome> --text <question>`                                          | Keep a question for the requester on an open outcome, even before submitting any work. Independent work continues. Use `answer` to record the decision before closing.                                                              |
+| `scriptorium answer <Q> --text <reply>`                                                | Answer the question `Q`. The same worker continues with it. A second or stale answer is refused.                                                                                                                                    |
+| `scriptorium resume <A> [--text <instruction>]`                                        | Reconcile interrupted work and continue it, or send a correction to stopped or completed work on the same branch                                                                                                                    |
+| `scriptorium hold <A or group> --reason <why>`                                         | Prevent starts, retries and continuations. Running work finishes.                                                                                                                                                                   |
+| `scriptorium release <A or group>`                                                     | Remove that hold                                                                                                                                                                                                                    |
+| `scriptorium urgent <A> [--withdraw]`                                                  | Move work ahead of ordinary work                                                                                                                                                                                                    |
+| `scriptorium cancel <A> --reason <why>`                                                | Stop the worker and give up the assignment. Its branch, if any, stays.                                                                                                                                                              |
 
 `--text -` reads stdin. Every command accepts `--json`.
+
+A live worker with no new events or output for 900 seconds (configurable
+with `idleSeconds`) needs inspection. Both `status` and `wait` report the last
+activity and limit. Quiet checks can be healthy. Inspect the logs before
+intervening. A stalled worker still owns its work.
 
 Two failed implementation attempts stop an assignment and raise a question for
 the owner. Answering it allows one more.
@@ -96,8 +104,10 @@ the owner. Answering it allows one more.
 | `scriptorium delivered [<root>]`                      | Confirm that this conversation's recorded messages reached the requester          |
 
 A closing reply is refused while work under the root is unsettled. A recorded
-message stays unconfirmed until `scriptorium delivered`. If you find one, check whether
-it arrived before sending it again.
+message stays unconfirmed until `scriptorium delivered`. Delivery clears pending notes but keeps their text in
+`show <root> --json` under `notes`. Check the conversation for every unconfirmed
+reply before confirming the root. Resend only a message known to be missing.
+If history is incomplete, ask the requester to confirm receipt.
 
 ## Take over
 

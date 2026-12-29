@@ -1,6 +1,6 @@
 // One view for people, agents and wakes: the text is written from the same
 // facts the JSON carries.
-import { interrupted } from "./engine.ts";
+import { interrupted, stall, moving, outsideState } from "./engine.ts";
 import {
   blockers,
   closingDue,
@@ -17,9 +17,18 @@ import { label, type Assignment, type Snapshot, type Store } from "./store.ts";
 type Next = { reason: string; instruction: string };
 
 // What must happen next, and by whom, or null when it moves by itself.
-function next(snapshot: Snapshot, assignment: Assignment): Next | null {
+function next(
+  store: Store,
+  snapshot: Snapshot,
+  assignment: Assignment,
+): Next | null {
   const id = label(assignment.id);
   const question = openQuestion(assignment);
+  if (question?.kind === "outcome")
+    return {
+      reason: "needs_input",
+      instruction: `Wait for the requester’s answer, then scriptorium answer ${question.id} --text "…".`,
+    };
   if (question)
     return {
       reason:
@@ -40,6 +49,18 @@ function next(snapshot: Snapshot, assignment: Assignment): Next | null {
       instruction: `Its worker is gone. scriptorium resume ${id} keeps what it finished and continues.`,
     };
   const blocked = blockers(snapshot, assignment);
+  const idle = stall(store, assignment);
+  if (idle)
+    return {
+      reason: "stalled",
+      instruction: `No worker activity since ${idle.last} (limit ${idle.limit}s). Inspect the live run before intervening.`,
+    };
+  const outside = outsideState(assignment);
+  if (outside && outside !== "waiting")
+    return {
+      reason: "outside_" + outside,
+      instruction: `${assignment.outside!.text}. Check the event and update the wait or run scriptorium expect ${id} --clear.`,
+    };
   if (assignment.state === "accepted") {
     const held = blocked.find((blocker) => blocker.kind === "held");
     if (held)
@@ -56,14 +77,35 @@ function next(snapshot: Snapshot, assignment: Assignment): Next | null {
         instruction: `${lost.target} was cancelled. Cancel this and submit it again without it.`,
       };
   }
-  if (closingDue(snapshot, assignment)) {
+  if (
+    assignment.state === "accepted" &&
+    assignment.operation !== "outcome" &&
+    !moving(store, snapshot, assignment)
+  )
+    return {
+      reason: "blocked",
+      instruction: `Check the prerequisites and worker capacity for ${id}. If dispatch was interrupted, run scriptorium resume ${id}.`,
+    };
+  const run = assignment.runs.at(-1);
+  if (
+    assignment.root !== null &&
+    assignment.state === "completed" &&
+    run &&
+    !run.handled &&
+    !rootOf(snapshot, assignment).closed
+  )
+    return {
+      reason: "result_due",
+      instruction: `Check the result, then scriptorium handled ${id} --if-current ${run.number} or send a correction with scriptorium resume ${id} --text "…".`,
+    };
+  if (!outside && closingDue(snapshot, assignment)) {
     if (
       assignment.operation === "outcome" &&
       scope(snapshot, assignment).length === 1
     )
       return {
         reason: "no_work",
-        instruction: `Submit work with "root": "${id}".`,
+        instruction: `Continue the request, name an outside wait with scriptorium expect, or close when satisfied.`,
       };
     return {
       reason: "closing_reply_due",
@@ -73,7 +115,7 @@ function next(snapshot: Snapshot, assignment: Assignment): Next | null {
   if (assignment.replies.some((entry) => entry.deliveredAt === null))
     return {
       reason: "reply_unconfirmed",
-      instruction: `Check whether the recorded message reached the requester. If so: scriptorium delivered ${id}. Otherwise send it once, then confirm.`,
+      instruction: `Check whether the recorded message reached the requester. If so: scriptorium delivered ${id}. Resend only if known missing. If uncertain, ask for confirmation.`,
     };
   return null;
 }
@@ -109,6 +151,9 @@ export function describe(
     since: run?.endedAt ?? run?.startedAt ?? assignment.createdAt,
     failedAttempts: assignment.failedAttempts,
     question: openQuestion(assignment),
+    unconfirmed: assignment.replies
+      .filter((entry) => !entry.deliveredAt)
+      .map((entry) => entry.id),
     pendingNotes: assignment.notes.filter((entry) => !entry.delivered),
     closingReply:
       assignment.root !== null
@@ -118,7 +163,8 @@ export function describe(
           : assignment.replies.findLast((entry) => entry.closing)?.deliveredAt
             ? "delivered"
             : "unconfirmed",
-    next: next(snapshot, assignment),
+    outside: outsideState(assignment) && assignment.outside,
+    next: next(store, snapshot, assignment),
   };
 }
 export type Described = ReturnType<typeof describe>;
@@ -133,7 +179,9 @@ export function status(store: Store, session: string | null) {
   );
   const order = eligible(snapshot).map((entry) => label(entry.id));
   const isDone = (entry: Described) =>
-    ["completed", "cancelled"].includes(entry.state) && !entry.next;
+    ["completed", "cancelled"].includes(entry.state) &&
+    !entry.next &&
+    !entry.outside;
   return {
     version: 1,
     mode: "on_demand",
@@ -144,10 +192,13 @@ export function status(store: Store, session: string | null) {
     holds: snapshot.holds,
     needsAttention: all.filter((entry) => entry.next !== null),
     running: all.filter((entry) => entry.state === "running" && !entry.next),
-    ready: order.map((id) => all.find((entry) => entry.assignment === id)!),
+    ready: order
+      .map((id) => all.find((entry) => entry.assignment === id)!)
+      .filter((entry) => !entry.next),
     waiting: all.filter(
       (entry) =>
-        entry.state === "accepted" &&
+        (entry.state === "accepted" ||
+          (entry.state === "completed" && !!entry.outside)) &&
         !entry.next &&
         !order.includes(entry.assignment),
     ),
@@ -167,7 +218,16 @@ export function show(store: Store, id: number, session: string | null) {
     check: assignment.check,
     result: assignment.result,
     attempts: assignment.runs.map(
-      ({ number, startedAt, endedAt, instruction, outcome, revision }) => ({
+      ({
+        number,
+        startedAt,
+        endedAt,
+        instruction,
+        outcome,
+        revision,
+        handled,
+      }) => ({
+        handled,
         number,
         startedAt,
         endedAt,
@@ -200,6 +260,12 @@ function line(entry: Described): string {
     entry.state.replace("_", " "),
     entry.branch && entry.head
       ? `${entry.branch} @ ${entry.head.slice(0, 7)}, checks ${entry.checks}`
+      : null,
+    entry.outside
+      ? `outside: ${entry.outside.text}, check by ${entry.outside.until}`
+      : null,
+    entry.unconfirmed.length
+      ? `unconfirmed: ${entry.unconfirmed.join(", ")}`
       : null,
     entry.urgent ? "urgent" : null,
     entry.blockedBy.length

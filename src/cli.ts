@@ -10,6 +10,9 @@ const usage = `Usage:
   scriptorium show <A>
   scriptorium submit [--local <repository>] --input - [--urgent]
   scriptorium wait <A>
+  scriptorium expect <root> --until <time> --text <event> [--file <path>] | --clear
+  scriptorium handled <A> --if-current <run>
+  scriptorium ask <outcome> --text <question>
   scriptorium answer <Q> --text <reply>
   scriptorium resume <A> [--text <instruction>]
   scriptorium hold <A or group> --reason <why>
@@ -35,6 +38,9 @@ async function main(): Promise<void> {
         urgent: { type: "boolean" },
         withdraw: { type: "boolean" },
         closing: { type: "boolean" },
+        until: { type: "string" },
+        file: { type: "string" },
+        clear: { type: "boolean" },
         text: { type: "string" },
         reason: { type: "string" },
         "if-current": { type: "string" },
@@ -101,6 +107,34 @@ async function main(): Promise<void> {
       }
       case "wait":
         await engine.wait(store, id(), caller);
+        print(id());
+        return;
+      case "expect":
+        engine.expect(
+          store,
+          session(),
+          id(),
+          values.clear
+            ? undefined
+            : {
+                text: need(values.text, "--text"),
+                until: need(values.until, "--until"),
+                file: values.file,
+              },
+        );
+        print(id());
+        return;
+      case "ask":
+        engine.ask(store, session(), id(), need(values.text, "--text"));
+        print(id());
+        return;
+      case "handled":
+        engine.handled(
+          store,
+          session(),
+          id(),
+          Number(need(values["if-current"], "--if-current")),
+        );
         print(id());
         return;
       case "answer":
