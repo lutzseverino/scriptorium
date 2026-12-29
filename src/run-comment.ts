@@ -1530,6 +1530,7 @@ export function issueComments(
       projectStop?: ProjectStop,
       observation?: CommentObservation,
       fresh?: true,
+      unverified?: readonly HoldKey[],
     ): Promise<void> {
       const observed = observation && true;
       if (!consolidates && !projectStop) {
@@ -1540,6 +1541,7 @@ export function issueComments(
           false,
           observation?.comments,
           observed,
+          unverified,
         );
         return;
       }
@@ -1560,6 +1562,7 @@ export function issueComments(
           consolidates,
           comments,
           observed,
+          unverified,
         );
         return;
       }
@@ -1599,6 +1602,7 @@ export function issueComments(
           projectStop,
           undefined,
           true,
+          unverified,
         );
       const writeHolds = async (projectedHolds: Hold[], link?: string) => {
         if (!needsWrite(projectedHolds, link)) return;
@@ -1641,6 +1645,7 @@ export function issueComments(
               true,
               comments,
               observed,
+              unverified,
             )
           : undefined;
         await writeHolds(
@@ -1659,6 +1664,7 @@ export function issueComments(
         consolidates,
         comments,
         observed,
+        unverified,
       );
     },
 

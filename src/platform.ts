@@ -1280,6 +1280,7 @@ export function repositoryPlatform(
       holds: Parameters<typeof comments.reconcileHolds>[1],
       projectStop?: Parameters<typeof comments.reconcileHolds>[2],
       useObservation = true,
+      unverified?: Parameters<typeof comments.reconcileHolds>[5],
     ) {
       try {
         await comments.reconcileHolds(
@@ -1288,6 +1289,7 @@ export function repositoryPlatform(
           projectStop,
           useObservation ? continuationObservations.get(issue) : undefined,
           useObservation ? undefined : true,
+          unverified,
         );
       } finally {
         continuationObservations.delete(issue);
