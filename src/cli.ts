@@ -77,7 +77,11 @@ async function main(): Promise<void> {
   };
   const print = (id: number) => {
     const view = show(store, id, caller);
-    console.log(values.json ? JSON.stringify(view, null, 2) : showText(view));
+    console.log(
+      values.json
+        ? JSON.stringify(view, null, 2)
+        : showText(view, command === "show"),
+    );
   };
   const printStatus = () => {
     const view = status(store, caller);

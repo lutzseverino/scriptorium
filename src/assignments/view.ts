@@ -317,7 +317,10 @@ export function statusText(view: ReturnType<typeof status>): string {
   return lines.length === 1 ? `${lines[0]}\nNo work.` : lines.join("\n");
 }
 
-export function showText(view: ReturnType<typeof show>): string {
+export function showText(
+  view: ReturnType<typeof show>,
+  includeDeliveredNotes: boolean,
+): string {
   const block = (title: string, lines: string[]) =>
     lines.length ? ["", title, ...lines.map((text) => `  ${text}`)] : [];
   return [
@@ -350,6 +353,14 @@ export function showText(view: ReturnType<typeof show>): string {
       "Tell the requester",
       view.pendingNotes.map((entry) => entry.text),
     ),
+    ...(includeDeliveredNotes
+      ? block(
+          "Delivered notes",
+          view.notes
+            .filter((entry) => entry.delivered)
+            .map((entry) => entry.text),
+        )
+      : []),
     ...block(
       "Work",
       view.work.flatMap((entry) => [line(entry).trim()]),
