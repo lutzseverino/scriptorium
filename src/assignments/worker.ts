@@ -1,0 +1,333 @@
+// Runs one Codex worker, and a repository's checks, each in a sandbox without
+// network access. A worker's environment carries no caller identity or
+// credential variable, and its sandbox can write only its own copy.
+import { spawn, spawnSync } from "node:child_process";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { Assignment, Settings } from "./store.ts";
+import type { Workspace } from "./workspace.ts";
+
+export type WorkerOutput = {
+  outcome: "completed" | "needs_input";
+  summary: string;
+  commit: string | null;
+  question: {
+    text: string;
+    options: string[];
+    recommendation: string | null;
+  } | null;
+};
+
+const nullable = (schema: object) => ({ anyOf: [schema, { type: "null" }] });
+const object = (properties: Record<string, object>) => ({
+  type: "object",
+  additionalProperties: false,
+  required: Object.keys(properties),
+  properties,
+});
+const outputSchema = object({
+  outcome: { type: "string", enum: ["completed", "needs_input"] },
+  summary: { type: "string" },
+  commit: nullable({ type: "string" }),
+  question: nullable(
+    object({
+      text: { type: "string" },
+      options: { type: "array", items: { type: "string" } },
+      recommendation: nullable({ type: "string" }),
+    }),
+  ),
+});
+
+export function prompt(assignment: Assignment): string {
+  const writes = assignment.operation === "implement";
+  return [
+    `# ${assignment.title}`,
+    assignment.brief,
+    ...(assignment.references.length
+      ? [
+          `## References\n\n${assignment.references.map((line) => `- ${line}`).join("\n")}`,
+        ]
+      : []),
+    `## How to work
+
+- ${
+      writes
+        ? "Make the change in the current directory, a private copy of the repository. Follow its conventions and add or update tests for changed behavior."
+        : "Answer from the current directory and the references. You cannot change files."
+    }
+- Stay inside this assignment. Mention anything else you notice in the summary.
+- You have no network access.${
+      writes
+        ? ` Do not commit; your change is committed for you and checked with \`${assignment.check}\`. Run that check yourself first.`
+        : ""
+    }
+- If the assignment leaves open a choice that changes what its requester gets, and neither it nor the repository settles it, stop with \`needs_input\` and ask one plain question with your recommendation. Decide routine technical choices yourself and name them in the summary.
+
+## Result
+
+Return \`completed\` with a short \`summary\` of ${
+      writes
+        ? "what changed, how you tested it and what remains uncertain, and `commit`, a one-line Conventional Commit message"
+        : "your answer with its sources and what remains uncertain, and a null `commit`"
+    }. \`question\` is null unless you return \`needs_input\`.`,
+  ].join("\n\n");
+}
+
+export type WorkerRequest = {
+  assignment: Assignment;
+  settings: Settings;
+  directory: string;
+  cwd: string;
+  instruction: string | null;
+  token: string;
+};
+
+// The Codex thread a run started, readable even while it is running.
+export function startedSession(directory: string): string | null {
+  for (const event of events(directory))
+    if (event.type === "thread.started" && typeof event.thread_id === "string")
+      return event.thread_id;
+  return null;
+}
+
+function events(directory: string): any[] {
+  let text;
+  try {
+    text = readFileSync(join(directory, "events.jsonl"), "utf8");
+  } catch {
+    return [];
+  }
+  return text.split("\n").flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+export function readOutput(directory: string): WorkerOutput | null {
+  try {
+    const output = JSON.parse(
+      readFileSync(join(directory, "output.json"), "utf8"),
+    );
+    if (output.outcome === "completed" && typeof output.summary === "string")
+      return output;
+    if (output.outcome === "needs_input" && output.question?.text)
+      return output;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+const workerVariables = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "LANG",
+  "CODEX_HOME",
+  "XDG_RUNTIME_DIR",
+];
+
+// Without a network, pnpm must use the packages the copy was given instead of
+// reinstalling them.
+const offline = { pnpm_config_verify_deps_before_run: "false" };
+
+function environment(token: string): NodeJS.ProcessEnv {
+  return {
+    ...Object.fromEntries(
+      workerVariables.flatMap((name) =>
+        process.env[name] === undefined ? [] : [[name, process.env[name]]],
+      ),
+    ),
+    ...offline,
+    SC_RUN: token,
+  };
+}
+
+const workerLimitMs = 60 * 60_000;
+
+// Resolves once Codex exits, with its own error when it failed.
+export async function launch(request: WorkerRequest): Promise<string | null> {
+  const { assignment, settings, directory, cwd } = request;
+  mkdirSync(directory, { recursive: true });
+  const schema = join(directory, "schema.json");
+  writeFileSync(schema, JSON.stringify(outputSchema));
+  const session = assignment.workerSession;
+  const text = session
+    ? (request.instruction ??
+      "You were interrupted. Check the current state of your work and finish the assignment.")
+    : [prompt(assignment), request.instruction]
+        .filter((part) => part !== null)
+        .join("\n\n");
+  writeFileSync(join(directory, "prompt.md"), text);
+  const mode =
+    assignment.operation === "implement" ? "workspace-write" : "read-only";
+  const options = [
+    "--json",
+    "--ignore-user-config",
+    "--skip-git-repo-check",
+    "-m",
+    settings.model,
+    "-c",
+    `model_reasoning_effort="${settings.effort}"`,
+    "-c",
+    `sandbox_mode="${mode}"`,
+    "--output-schema",
+    schema,
+    "-o",
+    join(directory, "output.json"),
+  ];
+  const input = openSync(join(directory, "prompt.md"), "r");
+  const output = openSync(join(directory, "events.jsonl"), "a");
+  const errors = openSync(join(directory, "stderr.log"), "a");
+  try {
+    const child = spawn(
+      "codex",
+      session
+        ? ["exec", "resume", ...options, session, "-"]
+        : // A resumed thread keeps this choice, and Codex refuses it there.
+          ["exec", "--no-subagents", ...options, "-"],
+      {
+        cwd,
+        env: environment(request.token),
+        stdio: [input, output, errors],
+        timeout: workerLimitMs,
+      },
+    );
+    const code = await new Promise<number | string | null>(
+      (resolve, reject) => {
+        child.on("error", reject);
+        child.on("close", (code, signal) => resolve(code ?? signal));
+      },
+    );
+    if (code === 0) return null;
+    const failure = events(directory).findLast(
+      (event) => event.type === "error" || event.type === "turn.failed",
+    );
+    return (
+      failure?.message ??
+      failure?.error?.message ??
+      `codex ended with ${code}: ${readFileSync(join(directory, "stderr.log"), "utf8").trim().slice(-1000)}`
+    );
+  } finally {
+    for (const file of [input, output, errors]) closeSync(file);
+  }
+}
+
+// Runs the check command over the committed copy. It may write there and to a
+// private /tmp, and sees no other `sc` state.
+export function check(
+  command: string,
+  workspace: Workspace,
+  home: string,
+): { passed: boolean; output: string } {
+  const { tree } = workspace;
+  const { status, stdout, stderr, error, signal } = spawnSync(
+    "bwrap",
+    [
+      "--ro-bind",
+      "/",
+      "/",
+      "--dev",
+      "/dev",
+      "--proc",
+      "/proc",
+      "--tmpfs",
+      "/tmp",
+      "--tmpfs",
+      "/run",
+      "--tmpfs",
+      home,
+      "--bind",
+      tree,
+      tree,
+      "--ro-bind",
+      workspace.git,
+      workspace.git,
+      "--unshare-net",
+      "--unshare-pid",
+      "--die-with-parent",
+      "--clearenv",
+      "--setenv",
+      "HOME",
+      "/tmp",
+      "--setenv",
+      "CI",
+      "1",
+      "--setenv",
+      "PATH",
+      process.env.PATH ?? "/usr/bin:/bin",
+      // The host's installed package managers, which it cannot download.
+      "--setenv",
+      "COREPACK_HOME",
+      process.env.COREPACK_HOME ??
+        join(
+          process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"),
+          "node",
+          "corepack",
+        ),
+      ...Object.entries(offline).flatMap((entry) => ["--setenv", ...entry]),
+      "--chdir",
+      tree,
+      "--",
+      "sh",
+      "-c",
+      command,
+    ],
+    {
+      encoding: "utf8",
+      timeout: 10 * 60_000,
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
+  const output = `${stdout ?? ""}${stderr ?? ""}`;
+  if (error && signal === null) throw error;
+  return {
+    passed: status === 0,
+    output: signal ? `${output}\nended with ${signal}` : output,
+  };
+}
+
+// The live processes of one run, by the token in their environment. A runner
+// that died can leave its worker behind, so its own process proves nothing.
+export function runProcesses(token: string): number[] {
+  return readdirSync("/proc").flatMap((name) => {
+    if (!/^\d+$/.test(name) || Number(name) === process.pid) return [];
+    try {
+      return readFileSync(`/proc/${name}/environ`, "utf8")
+        .split("\0")
+        .includes(`SC_RUN=${token}`)
+        ? [Number(name)]
+        : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// Ends every process of a run and confirms that none is left.
+export async function endRun(token: string): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const live = runProcesses(token);
+    if (live.length === 0) return;
+    for (const process_ of live)
+      try {
+        process.kill(process_, attempt < 20 ? "SIGTERM" : "SIGKILL");
+      } catch {
+        // It ended between the listing and the signal.
+      }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("the previous worker did not stop");
+}

@@ -239,3 +239,14 @@ named runner: polled each pass from a durable cursor, run under the runner
 account's token from a pinned default-branch commit, with no history on its
 first pass beyond one catch-up.
 _Avoid_: Webhook delivery, runner checks, event forwarding
+
+**Assignment**:
+One bounded result `sc` accepted, with its brief, runs, questions and outcome.
+Corrections and recovery continue the same assignment.
+_Avoid_: Job, task record
+
+**Root assignment**:
+The assignment that represents what is owed to a requester, held by one
+accountable conversation and answered with one closing reply. It can be the
+work itself or the outcome other assignments supply.
+_Avoid_: Parent job, epic

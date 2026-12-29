@@ -1,0 +1,198 @@
+// The `sc` command: assignments in local repositories, run on demand.
+import { readFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import * as engine from "./assignments/engine.ts";
+import { label, openStore, stateHome } from "./assignments/store.ts";
+import { show, showText, status, statusText } from "./assignments/view.ts";
+
+const usage = `Usage:
+  sc status
+  sc show <A>
+  sc submit [--local <repository>] --input - [--urgent]
+  sc wait <A>
+  sc answer <Q> --text <reply>
+  sc resume <A> [--text <instruction>]
+  sc hold <A or group> --reason <why>
+  sc release <A or group>
+  sc urgent <A> [--withdraw]
+  sc cancel <A> --reason <why>
+  sc note <root> --text <choice and reason>
+  sc reply <root> [--closing] --text <message>
+  sc delivered [<root>]
+  sc takeover <root> --if-current <number>
+Every command accepts --json. --text - reads stdin.`;
+
+async function main(): Promise<void> {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      allowPositionals: true,
+      options: {
+        json: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+        local: { type: "string" },
+        input: { type: "string" },
+        urgent: { type: "boolean" },
+        withdraw: { type: "boolean" },
+        closing: { type: "boolean" },
+        text: { type: "string" },
+        reason: { type: "string" },
+        "if-current": { type: "string" },
+      },
+    });
+  } catch (error) {
+    throw new engine.Refusal(`${(error as Error).message}\n${usage}`, {
+      cause: error,
+    });
+  }
+  const { values, positionals } = parsed;
+  const [command = "status", target, ...extra] = positionals;
+  if (values.help) {
+    console.log(usage);
+    return;
+  }
+  if (extra.length > 0)
+    throw new engine.Refusal(`unexpected argument ${extra[0]}\n${usage}`);
+
+  const store = openStore(stateHome(process.env));
+  const caller = process.env.SC_SESSION || null;
+  const session = () => {
+    if (!caller)
+      throw new engine.Refusal(
+        "SC_SESSION is not set, so results would have no conversation to return to",
+      );
+    return caller;
+  };
+  const need = (value: string | undefined, name: string) => {
+    const text =
+      value === "-" ? readFileSync(0, "utf8").trim() : (value ?? "").trim();
+    if (text === "") throw new engine.Refusal(`${command} needs ${name}`);
+    return text;
+  };
+  const print = (id: number) => {
+    const view = show(store, id, caller);
+    console.log(values.json ? JSON.stringify(view, null, 2) : showText(view));
+  };
+  const printStatus = () => {
+    const view = status(store, caller);
+    console.log(values.json ? JSON.stringify(view, null, 2) : statusText(view));
+  };
+  const id = () => engine.parseId(target);
+
+  try {
+    switch (command) {
+      case "status":
+        printStatus();
+        return;
+      case "show":
+        print(id());
+        return;
+      case "submit": {
+        const { assignment, existing } = engine.submit(
+          store,
+          session(),
+          engine.parseSubmission(need(values.input, "--input -")),
+          { local: values.local, urgent: values.urgent },
+        );
+        if (existing && !values.json)
+          console.log(`Already accepted as ${label(assignment.id)}.`);
+        print(assignment.id);
+        return;
+      }
+      case "wait":
+        await engine.wait(store, id());
+        print(id());
+        return;
+      case "answer":
+        print(
+          engine.answer(
+            store,
+            session(),
+            target ?? "",
+            need(values.text, "--text"),
+          ),
+        );
+        return;
+      case "resume":
+        await engine.resume(
+          store,
+          session(),
+          id(),
+          values.text === undefined ? null : need(values.text, "--text"),
+        );
+        print(id());
+        return;
+      case "hold":
+      case "release":
+        engine.hold(
+          store,
+          session(),
+          need(target, "an assignment or group"),
+          command === "hold" ? need(values.reason, "--reason") : null,
+        );
+        printStatus();
+        return;
+      case "urgent":
+        engine.urgent(store, session(), id(), !values.withdraw);
+        print(id());
+        return;
+      case "cancel":
+        await engine.cancel(
+          store,
+          session(),
+          id(),
+          need(values.reason, "--reason"),
+        );
+        print(id());
+        return;
+      case "note":
+        engine.note(store, session(), id(), need(values.text, "--text"));
+        print(id());
+        return;
+      case "reply":
+        engine.reply(
+          store,
+          session(),
+          id(),
+          need(values.text, "--text"),
+          values.closing === true,
+        );
+        print(id());
+        return;
+      case "delivered": {
+        const confirmed = engine.delivered(
+          store,
+          session(),
+          target === undefined ? null : id(),
+        );
+        console.log(
+          values.json
+            ? JSON.stringify({ version: 1, delivered: confirmed })
+            : confirmed.length
+              ? `Delivered: ${confirmed.join(", ")}`
+              : "Nothing was waiting for confirmation.",
+        );
+        return;
+      }
+      case "takeover": {
+        const expected = Number(need(values["if-current"], "--if-current"));
+        if (!Number.isInteger(expected))
+          throw new engine.Refusal("--if-current takes a session number");
+        engine.takeover(store, session(), id(), expected);
+        print(id());
+        return;
+      }
+      default:
+        throw new engine.Refusal(`unknown command ${command}\n${usage}`);
+    }
+  } finally {
+    store.close();
+  }
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(`sc: ${(error as Error).message}`);
+  process.exitCode = error instanceof engine.Refusal ? 2 : 1;
+}

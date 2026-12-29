@@ -1,0 +1,474 @@
+// Drives the real `sc` command and its detached runners over real Git
+// repositories, with a stand-in for the Codex CLI.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  effective,
+  eligible,
+  progressing,
+} from "../src/assignments/schedule.ts";
+import type { Assignment } from "../src/assignments/store.ts";
+
+const sc = fileURLToPath(new URL("../bin/sc", import.meta.url));
+
+// The last `do:` line of its prompt is what this worker does.
+const worker = `#!/usr/bin/env node
+const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+const resumed = args[1] === "resume";
+if (resumed && args.includes("--no-subagents")) process.exit(2);
+const prompt = readFileSync(0, "utf8");
+appendFileSync(process.env.HOME + "/launches", JSON.stringify({ resumed, prompt, env: Object.keys(process.env) }) + "\\n");
+if (!resumed) console.log(JSON.stringify({ type: "thread.started", thread_id: "session-1" }));
+// Told nothing, it claims success without a change.
+const action = prompt.match(/do: .*/g)?.at(-1).slice(4) ?? "say nothing";
+const finish = (output) => writeFileSync(args[args.indexOf("-o") + 1], JSON.stringify({ summary: "did it", commit: "feat: change", question: null, outcome: "completed", ...output }));
+const [verb, name, ...content] = action.split(" ");
+if (verb === "write") { writeFileSync(name, content.join(" ")); finish({}); }
+if (verb === "ask") finish({ outcome: "needs_input", question: { text: "Which?", options: ["a", "b"], recommendation: "a" } });
+if (verb === "say") finish({ summary: name });
+if (verb === "sleep") { writeFileSync("started", ""); setTimeout(() => finish({}), 60000); }
+if (verb === "fail") process.exit(1);
+`;
+
+const checksRun =
+  spawnSync("bwrap", [
+    "--ro-bind",
+    "/",
+    "/",
+    "--proc",
+    "/proc",
+    "--unshare-net",
+    "--unshare-pid",
+    "true",
+  ]).status === 0;
+const needsSandbox = checksRun
+  ? {}
+  : { skip: "bubblewrap cannot create a sandbox here" };
+
+function world(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "sc-test-"));
+  const path = (name: string) => join(root, name);
+  for (const name of ["bin", "home", "repository"]) mkdirSync(path(name));
+  writeFileSync(path("bin/codex"), worker);
+  chmodSync(path("bin/codex"), 0o755);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: path("repository"),
+      encoding: "utf8",
+    }).trim();
+  writeFileSync(
+    path("home/.gitconfig"),
+    "[user]\n\tname = Test\n\temail = test@example.com\n",
+  );
+  git("init", "--quiet", "--initial-branch=main");
+  writeFileSync(path("repository/base.txt"), "base\n");
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "commit",
+    "--quiet",
+    "-m",
+    "base",
+  );
+  const call = (session: string, args: string[], input = "") =>
+    spawnSync(sc, args, {
+      cwd: root,
+      input,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: {
+        PATH: `${path("bin")}:${process.env.PATH}`,
+        HOME: path("home"),
+        SC_HOME: path("state"),
+        SC_SESSION: session,
+        GH_TOKEN: "secret",
+      },
+    });
+  const ok = (args: string[], input?: string, session = "one") => {
+    const result = call(session, [...args, "--json"], input);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const refused = (args: string[], input?: string, session = "one") => {
+    const result = call(session, args, input);
+    assert.equal(result.status, 2, result.stdout);
+    return result.stderr;
+  };
+  let keys = 0;
+  const submission = (action: string, more: object = {}) =>
+    JSON.stringify({
+      version: 1,
+      key: `key-${++keys}`,
+      operation: "implement",
+      title: "Change it",
+      brief: `do: ${action}`,
+      branch: `branch-${keys}`,
+      check: "test -f good",
+      ...more,
+    });
+  t.after(() => {
+    for (const { assignment, root: owner } of ok(["status"]).running)
+      if (assignment === owner)
+        call("one", ["cancel", assignment, "--reason", "test ended"]);
+    rmSync(root, { recursive: true, force: true });
+  });
+  return {
+    path,
+    git,
+    ok,
+    refused,
+    submission,
+    submit: (input: string, ...args: string[]) =>
+      ok(
+        ["submit", "--local", path("repository"), "--input", "-", ...args],
+        input,
+      ),
+    refuse: (input: string) =>
+      refused(["submit", "--local", path("repository"), "--input", "-"], input),
+    launches: () =>
+      readFileSync(path("home/launches"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+  };
+}
+
+test(
+  "a change is checked, returned on its branch and closed once",
+  needsSandbox,
+  (t) => {
+    const w = world(t);
+    const input = w.submission("write good yes");
+    assert.equal(w.submit(input).assignment, "A1");
+    const done = w.ok(["wait", "A1"]);
+    assert.equal(done.state, "completed");
+    assert.equal(done.checks, "passed");
+    assert.equal(done.review, null);
+    assert.equal(w.git("rev-parse", "branch-1"), done.head);
+    assert.equal(w.git("show", "branch-1:good"), "yes");
+    assert.equal(w.git("status", "--porcelain"), "");
+    assert.equal(w.git("branch", "--show-current"), "main");
+    // The worker learns neither who called nor any credential.
+    for (const name of ["SC_SESSION", "GH_TOKEN"])
+      assert.ok(!w.launches()[0].env.includes(name));
+
+    assert.equal(w.submit(input).assignment, "A1");
+    assert.match(
+      w.refuse(JSON.stringify({ ...JSON.parse(input), brief: "other" })),
+      /different content/,
+    );
+    assert.equal(w.launches().length, 1);
+
+    w.ok(["note", "A1", "--text", "Chose yes"]);
+    const replied = w.ok(["reply", "A1", "--closing", "--text", "Done"]);
+    assert.equal(replied.closingReply, "unconfirmed");
+    assert.equal(replied.pendingNotes.length, 1);
+    assert.match(
+      w.refused(["reply", "A1", "--closing", "--text", "Done"]),
+      /already has its closing reply/,
+    );
+    assert.deepEqual(w.ok(["delivered"]).delivered, ["A1.R1"]);
+    assert.deepEqual(w.ok(["delivered"]).delivered, []);
+    const status = w.ok(["status"]);
+    assert.deepEqual(status.needsAttention, []);
+    assert.deepEqual(status.done[0].pendingNotes, []);
+  },
+);
+
+test(
+  "a question returns to the same worker with its answer, once",
+  needsSandbox,
+  (t) => {
+    const w = world(t);
+    w.submit(w.submission("ask"));
+    const asked = w.ok(["wait", "A1"]);
+    assert.equal(asked.next.reason, "needs_input");
+    assert.equal(asked.question.recommendation, "a");
+    assert.match(
+      w.refused(["reply", "A1", "--closing", "--text", "Done"]),
+      /unsettled/,
+    );
+    w.ok(["answer", "A1.Q1", "--text", "do: write good a"]);
+    assert.match(
+      w.refused(["answer", "A1.Q1", "--text", "again"]),
+      /already answered/,
+    );
+    assert.equal(w.ok(["wait", "A1"]).state, "completed");
+    assert.equal(w.launches()[1].resumed, true);
+
+    w.ok(["resume", "A1", "--text", "do: write more b"]);
+    const corrected = w.ok(["wait", "A1"]);
+    assert.equal(w.git("show", "branch-1:more"), "b");
+    assert.equal(
+      w.git("rev-parse", "branch-1^"),
+      corrected.attempts[1].revision,
+    );
+  },
+);
+
+test("two failed attempts stop for the owner", needsSandbox, (t) => {
+  const w = world(t);
+  w.submit(w.submission("write bad no"));
+  const limited = w.ok(["wait", "A1"]);
+  assert.equal(limited.attempts.length, 2);
+  assert.equal(limited.next.reason, "attempt_limit");
+  assert.equal(limited.question.recipient, "owner");
+  assert.throws(() => w.git("rev-parse", "--verify", "--quiet", "branch-1"));
+  w.ok(["answer", limited.question.id, "--text", "do: write good now"]);
+  assert.equal(w.ok(["wait", "A1"]).checks, "passed");
+});
+
+test("a killed worker is recovered without a duplicate", async (t) => {
+  const w = world(t);
+  w.submit(
+    w.submission("sleep", {
+      operation: "run",
+      branch: undefined,
+      check: undefined,
+    }),
+  );
+  // Read-only is enforced by the real Codex; the stand-in marks its start.
+  while (!existsSync(w.path("repository/started")))
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  const listed = execFileSync(
+    "sh",
+    [
+      "-c",
+      `grep -lzE '^HOME=${w.path("home")}$' /proc/[0-9]*/environ 2>/dev/null || true`,
+    ],
+    { encoding: "utf8" },
+  );
+  for (const line of listed.trim().split("\n"))
+    try {
+      process.kill(Number(line.split("/")[2]), "SIGKILL");
+    } catch {
+      // It was a process of the listing itself.
+    }
+  await new Promise((resolve) => setTimeout(resolve, 5200));
+  assert.equal(w.ok(["status"]).needsAttention[0].state, "interrupted");
+  w.ok(["resume", "A1"]);
+  const recovered = w.ok(["wait", "A1"]);
+  assert.equal(recovered.state, "completed");
+  assert.equal(recovered.attempts.length, 1);
+  assert.deepEqual(
+    w.launches().map(({ resumed }) => resumed),
+    [false, true],
+  );
+  w.ok(["resume", "A1", "--text", "do: sleep"]);
+  const cancelled = w.ok(["cancel", "A1", "--reason", "enough"]);
+  assert.equal(cancelled.state, "cancelled");
+  assert.equal(cancelled.closingReply, "due");
+});
+
+test(
+  "work under a root waits for dependencies and builds on results",
+  needsSandbox,
+  (t) => {
+    const w = world(t);
+    const outcome = {
+      operation: "outcome",
+      branch: undefined,
+      check: undefined,
+    };
+    w.ok(["submit", "--input", "-"], w.submission("nothing", outcome));
+    w.submit(w.submission("write good 1", { root: "A1", group: "g" }));
+    w.submit(w.submission("write next 2", { root: "A1", base: "A2" }));
+    const settled = w.ok(["wait", "A1"]);
+    assert.equal(settled.next.reason, "closing_reply_due");
+    assert.equal(w.git("show", "branch-3:good"), "1");
+
+    w.ok(["hold", "g", "--reason", "frozen"]);
+    w.submit(w.submission("write good 3", { root: "A1", group: "g" }));
+    const held = w
+      .ok(["status"])
+      .needsAttention.find(
+        (entry: { assignment: string }) => entry.assignment === "A4",
+      );
+    assert.equal(held.next.reason, "held");
+    w.ok(["release", "g"]);
+    assert.equal(w.ok(["wait", "A4"]).state, "completed");
+  },
+);
+
+test("takeover moves one root and shuts out its former conversation", (t) => {
+  const w = world(t);
+  const answer = { operation: "run", branch: undefined, check: undefined };
+  w.submit(w.submission("say hello", answer));
+  w.submit(w.submission("say other", answer));
+  w.ok(["wait", "A1"]);
+  w.ok(["wait", "A2"]);
+  assert.match(
+    w.refused(["reply", "A1", "--text", "x"], "", "two"),
+    /belongs to another conversation \(session 1\)/,
+  );
+  assert.equal(
+    w.ok(["takeover", "A1", "--if-current", "1"], "", "two").session,
+    2,
+  );
+  assert.match(
+    w.refused(["takeover", "A1", "--if-current", "1"], "", "three"),
+    /session 2, not 1/,
+  );
+  assert.match(
+    w.refused(["note", "A1", "--text", "x"]),
+    /another conversation/,
+  );
+  assert.equal(w.ok(["show", "A2"]).yours, true);
+});
+
+test("submissions that cannot run as asked are refused", (t) => {
+  const w = world(t);
+  assert.match(
+    w.refuse(w.submission("x", { operation: "implement_and_review" })),
+    /no review was requested or performed/,
+  );
+  assert.match(
+    w.refuse(w.submission("x", { extra: 1 })),
+    /unknown field extra/,
+  );
+  assert.match(
+    w.refuse(w.submission("x", { branch: "main" })),
+    /already exists/,
+  );
+  assert.match(w.refuse(w.submission("x", { check: undefined })), /no check/);
+  writeFileSync(w.path("repository/base.txt"), "edited\n");
+  assert.match(w.refuse(w.submission("x")), /uncommitted changes/);
+});
+
+test("requests that would need each other are refused", (t) => {
+  const w = world(t);
+  const outcome = { operation: "outcome", branch: undefined, check: undefined };
+  const answer = { ...outcome, operation: "run" };
+  w.ok(["submit", "--input", "-"], w.submission("x", outcome));
+  w.ok(["submit", "--input", "-"], w.submission("x", outcome));
+  w.submit(w.submission("say x", { ...answer, root: "A1", dependsOn: ["A2"] }));
+  assert.match(
+    w.refuse(
+      w.submission("say x", { ...answer, root: "A2", dependsOn: ["A1"] }),
+    ),
+    /A1 already needs A2/,
+  );
+  assert.equal(w.ok(["status"]).version, 1);
+});
+
+test("recovery waits for a worker slot", (t) => {
+  const w = world(t);
+  const answer = { operation: "run", branch: undefined, check: undefined };
+  w.submit(w.submission("fail", answer));
+  assert.equal(w.ok(["wait", "A1"]).next.reason, "worker_failed");
+  w.submit(w.submission("sleep", answer));
+  w.submit(w.submission("sleep", answer));
+  w.ok(["resume", "A1"]);
+  const status = w.ok(["status"]);
+  assert.equal(status.running.length, 2);
+  assert.equal(status.ready[0].assignment, "A1");
+  w.ok(["cancel", "A2", "--reason", "make room"]);
+  const again = w.ok(["wait", "A1"]);
+  assert.equal(again.state, "completed");
+  assert.equal(again.attempts.length, 1);
+});
+
+test(
+  "installed packages reach the checks and never the branch",
+  needsSandbox,
+  (t) => {
+    const w = world(t);
+    writeFileSync(w.path("repository/.gitignore"), "node_modules/\n");
+    w.git("add", ".");
+    w.git(
+      "-c",
+      "user.name=T",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-qm",
+      "ignore",
+    );
+    mkdirSync(w.path("repository/node_modules/tool"), { recursive: true });
+    writeFileSync(w.path("repository/node_modules/tool/index.js"), "");
+    w.submit(
+      w.submission("write good yes", {
+        check: "test -f node_modules/tool/index.js",
+      }),
+    );
+    assert.equal(w.ok(["wait", "A1"]).checks, "passed");
+    assert.equal(
+      w.git("ls-tree", "-r", "--name-only", "branch-1"),
+      ".gitignore\nbase.txt\ngood",
+    );
+  },
+);
+
+test("a prerequisite that lost its worker ends a wait elsewhere", () => {
+  const entry = (id: number, more: object) =>
+    ({
+      id,
+      operation: "run",
+      root: null,
+      dependsOn: [],
+      group: null,
+      hold: null,
+      ...more,
+    }) as unknown as Assignment;
+  const first = entry(1, { state: "running" });
+  const second = entry(2, { state: "accepted", dependsOn: [1] });
+  const snapshot = { assignments: [first, second], holds: [] };
+  assert.equal(
+    progressing(snapshot, second, () => false),
+    true,
+  );
+  assert.equal(
+    progressing(snapshot, second, (each) => each.id === 1),
+    false,
+  );
+});
+
+test("urgency and priority reach a shared prerequisite, except through a hold", () => {
+  const make = (id: number, more: Partial<Assignment>) =>
+    ({
+      id,
+      title: String(id),
+      operation: "run",
+      state: "accepted",
+      root: null,
+      dependsOn: [],
+      priority: "normal",
+      group: null,
+      hold: null,
+      urgentSince: null,
+      runs: [],
+      createdAt: `2026-01-0${id}`,
+      ...more,
+    }) as unknown as Assignment;
+  const assignments = [
+    make(1, {}),
+    make(2, { priority: "low" }),
+    make(3, { dependsOn: [2] }),
+    make(4, { dependsOn: [3], priority: "high", urgentSince: "2026-02-01" }),
+  ];
+  const order = () => eligible({ assignments, holds: [] }).map(({ id }) => id);
+  assert.deepEqual(order(), [2, 1]);
+  assert.deepEqual(effective({ assignments, holds: [] }, assignments[1]), {
+    priority: "high",
+    urgentSince: "2026-02-01",
+  });
+  assignments[3].hold = "later";
+  assert.deepEqual(order(), [1, 2]);
+});
