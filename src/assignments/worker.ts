@@ -1,6 +1,7 @@
-// Runs one Codex worker, and a repository's checks, each in a sandbox without
-// network access. A worker's environment carries no caller identity or
-// credential variable, and its sandbox can write only its own copy.
+// Runs one Codex worker and a repository's checks in separate sandboxes without
+// internet access. Writing workers have private loopback for local servers.
+// A worker's environment carries no caller identity or credential variable,
+// and its sandbox can write only its own copy.
 import { spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
@@ -72,10 +73,11 @@ export function prompt(assignment: Assignment): string {
         : "Answer from the current directory and the references. You cannot change files."
     }
 - Stay inside this assignment. Mention anything else you notice in the summary.
-- You have no network access.${
+- ${
       writes
-        ? ` Do not commit; your change is committed for you and checked with \`${assignment.check}\`. Run that check yourself first.`
-        : ""
+        ? `You have no internet access but can use local servers on 127.0.0.1. Do not commit. Your change is committed for you and checked with \`${assignment.check}\`. Run that check yourself first.
+- If the sandbox prevents a test or the check from running, name it and explain why in your summary, then finish with \`completed\`. Do not ask for access or work around the sandbox. The check runs again outside it.`
+        : "You have no network access."
     }
 - If the assignment leaves open a choice that changes what its requester gets, and neither it nor the repository settles it, stop with \`needs_input\` and ask one plain question with your recommendation. Decide routine technical choices yourself and name them in the summary.
 
@@ -124,7 +126,7 @@ function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
     `Base: ${review.base}\nHead: ${review.head}`,
     `Read the exact base-to-head diff at ${review.diff}. Inspect the clean checkout of head. Assess correctness against the request and maintainability together. Use read-only inspection and checks, with no network or subagents.`,
     review.checkEvidence,
-    "With the required check evidence accounted for, reject only for a material defect in realistic use of the requested change or a clearly missed requirement. Keep unlikely or harmless cases in the summary. Preferences never block approval. Weigh the cost of a proposed fix against requester intent, especially when simplification is the goal and extra code for an edge case would do more harm than good.",
+    "Reject only for a material defect in realistic use of the requested change or a clearly missed requirement. Keep unlikely or harmless cases in the summary. Preferences never block approval. Weigh the cost of a proposed fix against requester intent, especially when simplification is the goal and extra code for an edge case would do more harm than good.",
     ...(previous?.verdict === "rejected"
       ? [
           `Previous blocking findings for ${previous.base}..${previous.head}:\n\n${previous.findings
@@ -136,7 +138,7 @@ function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
           "Treat the previous findings as context subordinate to the current brief and requester clarifications. Focus on verifying the fixes against the current request and checking for regressions they introduced. Only serious new issues can block.",
         ]
       : []),
-    "Return a JSON verdict for the exact base and head. Approve only if the change satisfies the request and the evidence supports approval. An approval may include nonblocking remarks in the summary and must have empty findings. Reserve structured findings for blockers. A rejection includes at least one finding with the failed requirement, steps to reproduce the failure, and the expected behavior.",
+    "Return a JSON verdict for the exact base and head. A check that ran and failed blocks approval. Never reject for missing evidence. Name it in the summary and let the requester decide. An approval may include nonblocking remarks in the summary and must have empty findings. Reserve structured findings for blockers. A rejection includes at least one finding with the failed requirement, steps to reproduce the failure, and the expected behavior.",
   ].join("\n\n");
 }
 
@@ -278,10 +280,17 @@ export async function launch(request: WorkerRequest): Promise<string | null> {
           .filter((part) => part !== null)
           .join("\n\n");
   writeFileSync(join(directory, "prompt.md"), text);
-  const mode =
+  const sandbox =
     !review && implementsChange(assignment.operation)
-      ? "workspace-write"
-      : "read-only";
+      ? [
+          "-c",
+          "features.network_proxy=true",
+          "-c",
+          'default_permissions="worker"',
+          "-c",
+          'permissions.worker={extends=":workspace",network={enabled=true,allow_local_binding=true}}',
+        ]
+      : ["-c", 'sandbox_mode="read-only"'];
   const options = [
     "--json",
     "--ignore-user-config",
@@ -290,8 +299,7 @@ export async function launch(request: WorkerRequest): Promise<string | null> {
     settings.model,
     "-c",
     `model_reasoning_effort="${settings.effort}"`,
-    "-c",
-    `sandbox_mode="${mode}"`,
+    ...sandbox,
     "--output-schema",
     schema,
     "-o",

@@ -60,8 +60,10 @@ immediately.
 | `group`      | Optional label for holds                                                                                                                              |
 | `check`      | Check command. For implementation it defaults to `npm test` when `package.json` defines it. For standalone review it runs only when supplied.         |
 
-Both implementation operations need a check command and a clean checkout. The worker edits a
-private copy with no network. The copy includes your installed
+Both implementation operations need a check command and a clean checkout.
+The worker edits a private copy and can run local servers on its private
+loopback (`127.0.0.1`). It cannot reach the internet or host services.
+The copy includes your installed
 `node_modules`; other toolchains must already be installed on the host.
 Install packages in your checkout before submitting, and use tools that work
 offline. `scriptorium` commits its change, runs the checks in a
@@ -94,7 +96,9 @@ commit pair. Each review starts one fresh, read-only worker that
 assesses correctness and maintainability together. It receives the exact diff,
 check evidence, brief, requester intent and references. When supplied, the
 runner's check command can write to a disposable copy. The reviewer can run
-checks that work in its read-only snapshot.
+checks that work in its read-only snapshot. Reviewers block approval only for
+defects (including clearly missed requirements) or failed checks and report
+missing evidence in the summary for the requester to judge.
 
 `show` and `wait` display the verdict and the exact base and head it covers.
 The verdict stays with those two commits when refs move or disappear, including
