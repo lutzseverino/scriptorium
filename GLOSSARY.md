@@ -144,10 +144,15 @@ package. Short form "platform".
 _Avoid_: Forge
 
 **Never-authorize account**:
-An account the host configuration excludes from pre-v5 readiness, trigger
-authorization, parent link authorization and trusted findings. V5 readiness
-follows the validator’s grant. The list is required on a platform that
-doesn't mark bots.
+An account the host configuration lists per hosting platform and excludes
+from trigger authorization, parent link authorization and trusted findings.
+It is excluded from pre-v5 person-applied readiness regardless of its role.
+With version 3 factory configuration, `runKinds.triage` on and `triageResult`
+configured, pre-v5 factory-triage readiness can count when the factory's own
+triage run made the latest application as `triageResult.author` and the
+validator's current result approves that event and verifies the factory proof.
+V5 readiness follows the validator’s grant. The list is required on a
+platform that doesn't mark bots.
 _Avoid_: Bot list, denylist
 
 **Provider**:
