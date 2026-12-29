@@ -76,6 +76,11 @@ function next(
         reason: "dependency_cancelled",
         instruction: `${lost.target} was cancelled. Cancel this and submit it again without it.`,
       };
+    if (assignment.stop?.reason === "low_disk")
+      return {
+        reason: assignment.stop.reason,
+        instruction: assignment.stop.detail,
+      };
   }
   if (
     assignment.state === "accepted" &&

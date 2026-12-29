@@ -67,6 +67,18 @@ Install packages in your checkout before submitting, and use tools that work
 offline. `scriptorium` commits its change, runs the checks in a
 sandbox and creates the branch in your repository. It never merges or pushes.
 
+A closing reply triggers best-effort removal of ignored `node_modules`
+directories in that request’s implementation copies, including combined review
+and cancelled work. Git history, edits and run evidence stay available.
+Reopening a standalone implementation restores missing dependencies from
+your checkout on the same branch.
+
+Dispatch defers starts when it observes less than 1 GiB free on the state,
+work or run filesystem. The assignment stays queued without using an attempt.
+`show` and `status` identify where to free space and how to retry with
+`scriptorium resume`. If a filesystem reading is unavailable, dispatch
+continues. Large copies and simultaneous work can still exhaust space later.
+
 ### Review a change
 
 Submit `review` with `--local`, the approved `brief`, and explicit `base` and

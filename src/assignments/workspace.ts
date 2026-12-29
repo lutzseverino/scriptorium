@@ -2,8 +2,14 @@
 // where the worker's sandbox cannot write, and every host Git call names both,
 // so nothing a worker leaves behind redirects or configures them.
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  rmSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { hostGitEnvironment, localGitEnvironment } from "../git.ts";
 
 export type Workspace = { tree: string; git: string };
@@ -21,7 +27,7 @@ export function git(cwd: string, args: string[]): string {
   if (error) throw error;
   if (status !== 0)
     throw new Error(`git ${args[0]} failed: ${stderr.trim() || status}`);
-  return stdout.trim();
+  return args.includes("-z") ? stdout : stdout.trim();
 }
 
 const inside = (workspace: Workspace, args: string[]) =>
@@ -58,7 +64,8 @@ export function prepare(
   base: string,
   dependencies = repository,
 ): void {
-  if (existsSync(`${workspace.git}/ready`)) return;
+  if (existsSync(`${workspace.git}/ready`))
+    return provide(workspace, dependencies);
   // A copy interrupted while it was made holds no work yet.
   discard(workspace);
   mkdirSync(dirname(workspace.tree), { recursive: true });
@@ -76,28 +83,53 @@ export function prepare(
     ...(branch ? ["-B", branch] : ["--detach"]),
     base,
   ]);
+  // Even where an ignore rule changes, installed packages are never committed.
+  mkdirSync(`${workspace.git}/info`, { recursive: true });
+  appendFileSync(`${workspace.git}/info/exclude`, "node_modules\n");
   provide(workspace, dependencies);
   mkdirSync(`${workspace.git}/ready`);
+}
+
+const ignored = [
+  "ls-files",
+  "-z",
+  "--others",
+  "--ignored",
+  "--exclude-standard",
+  "--directory",
+];
+
+function* packagePaths(listing: string) {
+  // Git marks directories with a final slash. Skip undecodable names.
+  for (const path of listing.split("\0"))
+    if (/(^|\/)node_modules\/$/.test(path) && !path.includes("\uFFFD"))
+      yield path.slice(0, -1);
+}
+
+export function reclaim(workspace: Workspace): void {
+  try {
+    if (!lstatSync(workspace.tree).isDirectory()) return;
+    for (const path of packagePaths(inside(workspace, ignored)))
+      rmSync(join(workspace.tree, path), { recursive: true, force: true });
+  } catch {
+    // Cleanup is best effort, including when a cancelled copy never started.
+  }
 }
 
 // Copies the repository's installed, ignored `node_modules`, since a worker has
 // no network to install them.
 function provide(workspace: Workspace, repository: string): void {
-  const ignored = git(repository, [
-    "ls-files",
-    "-z",
-    "--others",
-    "--ignored",
-    "--exclude-standard",
-    "--directory",
-  ]).split("\0");
-  // Even where an ignore rule changes, installed packages are never committed.
-  mkdirSync(`${workspace.git}/info`, { recursive: true });
-  appendFileSync(`${workspace.git}/info/exclude`, "node_modules\n");
-  for (const path of ignored) {
-    if (basename(path) !== "node_modules") continue;
+  const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+  if (!stat(workspace.tree)?.isDirectory()) return;
+  copies: for (const path of packagePaths(git(repository, ignored))) {
+    // A worker may have replaced a parent with a symlink.
+    let parent = workspace.tree;
+    for (const part of dirname(path).split("/")) {
+      parent = join(parent, part);
+      if (!stat(parent)?.isDirectory()) continue copies;
+    }
     const destination = join(workspace.tree, path);
-    if (!existsSync(dirname(destination))) continue;
+    if (stat(destination)) continue;
     // Shares storage where the file system can.
     execFileSync("cp", [
       "--archive",

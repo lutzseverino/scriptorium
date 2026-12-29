@@ -23,7 +23,7 @@ import {
   type Submission,
 } from "./store.ts";
 import { endRun, runProcesses } from "./worker.ts";
-import { branchExists, git, resolveRevision } from "./workspace.ts";
+import { branchExists, git, reclaim, resolveRevision } from "./workspace.ts";
 
 export class Refusal extends Error {}
 
@@ -685,6 +685,10 @@ export function reply(
           );
         if (assignment.state === "accepted") assignment.state = "completed";
         assignment.closed = true;
+        // Serialize cleanup with corrections that can reopen this root.
+        for (const entry of scope(snapshot, assignment))
+          if (implementsChange(entry.operation) && settled(entry))
+            reclaim(store.workspace(entry.id));
       }
       assignment.replies.push({
         id: `${label(id)}.R${assignment.replies.length + 1}`,
