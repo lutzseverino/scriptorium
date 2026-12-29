@@ -30,7 +30,9 @@ export type Git = (
   options?: GitOptions,
 ) => Promise<string>;
 
-export type GitOptions = { local?: boolean };
+// A published run clone supplies refs and objects, while its remote calls
+// use the host's HTTP transport configuration.
+export type GitOptions = { local?: boolean; runClone?: boolean };
 
 export type Recovery = { branch: string; head: string; worktree?: string };
 
@@ -50,23 +52,19 @@ export async function readRunCloneBranch(
   }
   try {
     const ref = (
-      await git(clone, [
-        "--git-dir",
-        gitDirectory,
-        "symbolic-ref",
-        "--quiet",
-        "HEAD",
-      ])
+      await git(
+        clone,
+        ["--git-dir", gitDirectory, "symbolic-ref", "--quiet", "HEAD"],
+        { runClone: true },
+      )
     ).replace(/\n$/, "");
     const prefix = "refs/heads/";
     if (!ref.startsWith(prefix) || ref.length === prefix.length) return null;
-    await git(clone, [
-      "--git-dir",
-      gitDirectory,
-      "rev-parse",
-      "--verify",
-      "HEAD^{commit}",
-    ]);
+    await git(
+      clone,
+      ["--git-dir", gitDirectory, "rev-parse", "--verify", "HEAD^{commit}"],
+      { runClone: true },
+    );
     return ref.slice(prefix.length);
   } catch {
     return null;

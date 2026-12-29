@@ -57,7 +57,7 @@ export type EndingReads = {
   platform: Pick<RepositoryPlatform, "pullRequestObservation">;
   git: Git;
   clone: string;
-  // Private checkout for local work; freshness reads still use the shared clone.
+  // Published checkout for recovery and delivery comparison.
   recoveryClone?: string;
   configuration: FactoryConfiguration;
   paused: boolean;
@@ -134,23 +134,16 @@ export async function observeEnding(
     issue &&
     ["none", "closed"].includes(observation.state) &&
     !isStopped(issue.labels, reads.configuration.labels);
+  const git: Git = reads.recoveryClone
+    ? (cwd, args) => reads.git(cwd, args, { runClone: true })
+    : reads.git;
   if (reads.recoveryClone && inspectUnpushed) {
-    await reads.git(reads.recoveryClone, [
-      "fetch",
-      "--quiet",
-      "--prune",
-      "origin",
-    ]);
-    await reads.git(reads.recoveryClone, [
-      "remote",
-      "set-head",
-      "origin",
-      "--auto",
-    ]);
+    await git(reads.recoveryClone, ["fetch", "--quiet", "--prune", "origin"]);
+    await git(reads.recoveryClone, ["remote", "set-head", "origin", "--auto"]);
   }
   const paths = inspectUnpushed
     ? await unpushedChanges(
-        reads.git,
+        git,
         reads.recoveryClone ?? reads.clone,
         runBranch(issue.number),
         reads.unpushablePaths,
