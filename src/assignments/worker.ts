@@ -75,8 +75,8 @@ export function prompt(assignment: Assignment): string {
 - Stay inside this assignment. Mention anything else you notice in the summary.
 - ${
       writes
-        ? `You have no internet access but can use local servers on 127.0.0.1. Do not commit. Your change is committed for you and checked with \`${assignment.check}\`. Run that check yourself first.
-- If the sandbox prevents a test or the check from running, name it and explain why in your summary, then finish with \`completed\`. Do not ask for access or work around the sandbox. The check runs again outside it.`
+        ? `You have no internet access but can use local servers on 127.0.0.1. Run the affected tests as you work. Do not commit. Afterwards, the runner commits your change and runs \`${assignment.check}\` once on the finished commit.
+- If the sandbox prevents a test from running, name it and explain why in your summary, then finish with \`completed\`. Do not ask for access or work around the sandbox. The check runs outside it.`
         : "You have no network access."
     }
 - If the assignment leaves open a choice that changes what its requester gets, and neither it nor the repository settles it, stop with \`needs_input\` and ask one plain question with your recommendation. Decide routine technical choices yourself and name them in the summary.
