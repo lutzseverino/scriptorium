@@ -12,7 +12,12 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Assignment, Settings } from "./store.ts";
+import {
+  implementsChange,
+  type Assignment,
+  type Review,
+  type Settings,
+} from "./store.ts";
 import type { Workspace } from "./workspace.ts";
 
 export type WorkerOutput = {
@@ -47,10 +52,13 @@ const outputSchema = object({
 });
 
 export function prompt(assignment: Assignment): string {
-  const writes = assignment.operation === "implement";
+  const writes = implementsChange(assignment.operation);
   return [
     `# ${assignment.title}`,
     assignment.brief,
+    ...(assignment.intent
+      ? [`## Requester intent\n\n${assignment.intent}`]
+      : []),
     ...(assignment.references.length
       ? [
           `## References\n\n${assignment.references.map((line) => `- ${line}`).join("\n")}`,
@@ -81,6 +89,87 @@ Return \`completed\` with a short \`summary\` of ${
   ].join("\n\n");
 }
 
+const string = { type: "string" };
+const findingFields = {
+  requirement: string,
+  reproduce: string,
+  expected: string,
+};
+const reviewSchema = object({
+  base: string,
+  head: string,
+  verdict: { type: "string", enum: ["approved", "rejected"] },
+  summary: string,
+  findings: { type: "array", items: object(findingFields) },
+});
+
+type ReviewRequest = Pick<Review, "base" | "head"> & {
+  diff: string;
+  checkEvidence: string;
+};
+
+function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
+  return [
+    `# Review: ${assignment.title}`,
+    `Approved brief:\n\n${assignment.brief}`,
+    ...(assignment.intent
+      ? [
+          `Requester intent and clarifications (later corrections take precedence):\n\n${assignment.intent}`,
+        ]
+      : []),
+    `References:\n${assignment.references.join("\n") || "None supplied."}`,
+    `Base: ${review.base}\nHead: ${review.head}`,
+    `Read the exact base-to-head diff at ${review.diff}. Inspect the clean checkout of head. Assess correctness against the request and maintainability together. Use read-only inspection and checks, with no network or subagents.`,
+    review.checkEvidence,
+    "Return a JSON verdict for the exact base and head. Approve only if the change satisfies the request and the evidence supports approval. An approval has no findings. A rejection includes at least one finding with the failed requirement, steps to reproduce the failure, and the expected behavior.",
+  ].join("\n\n");
+}
+
+export function readReview(
+  directory: string,
+  pair: Pick<Review, "base" | "head">,
+): Review | null {
+  const nonempty = (value: unknown) =>
+    typeof value === "string" && value.trim() !== "";
+  try {
+    const review = JSON.parse(
+      readFileSync(join(directory, "output.json"), "utf8"),
+    );
+    if (
+      review.base !== pair.base ||
+      review.head !== pair.head ||
+      !nonempty(review.summary) ||
+      !Array.isArray(review.findings) ||
+      !(
+        (review.verdict === "approved" && review.findings.length === 0) ||
+        (review.verdict === "rejected" &&
+          review.findings.length > 0 &&
+          review.findings.every((finding: Review["findings"][number]) =>
+            Object.keys(findingFields).every((field) =>
+              nonempty(finding?.[field as keyof typeof findingFields]),
+            ),
+          ))
+      )
+    )
+      return null;
+    return {
+      base: pair.base,
+      head: pair.head,
+      verdict: review.verdict,
+      summary: review.summary,
+      findings: review.findings.map(
+        ({ requirement, reproduce, expected }: Review["findings"][number]) => ({
+          requirement,
+          reproduce,
+          expected,
+        }),
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export type WorkerRequest = {
   assignment: Assignment;
   settings: Settings;
@@ -88,6 +177,7 @@ export type WorkerRequest = {
   cwd: string;
   instruction: string | null;
   token: string;
+  review?: ReviewRequest;
 };
 
 // The Codex thread a run started, readable even while it is running.
@@ -159,20 +249,24 @@ const workerLimitMs = 60 * 60_000;
 
 // Resolves once Codex exits, with its own error when it failed.
 export async function launch(request: WorkerRequest): Promise<string | null> {
-  const { assignment, settings, directory, cwd } = request;
+  const { assignment, settings, directory, cwd, review } = request;
   mkdirSync(directory, { recursive: true });
   const schema = join(directory, "schema.json");
-  writeFileSync(schema, JSON.stringify(outputSchema));
-  const session = assignment.workerSession;
-  const text = session
-    ? (request.instruction ??
-      "You were interrupted. Check the current state of your work and finish the assignment.")
-    : [prompt(assignment), request.instruction]
-        .filter((part) => part !== null)
-        .join("\n\n");
+  writeFileSync(schema, JSON.stringify(review ? reviewSchema : outputSchema));
+  const session = review ? null : assignment.workerSession;
+  const text = review
+    ? reviewPrompt(assignment, review)
+    : session
+      ? (request.instruction ??
+        "You were interrupted. Check the current state of your work and finish the assignment.")
+      : [prompt(assignment), request.instruction]
+          .filter((part) => part !== null)
+          .join("\n\n");
   writeFileSync(join(directory, "prompt.md"), text);
   const mode =
-    assignment.operation === "implement" ? "workspace-write" : "read-only";
+    !review && implementsChange(assignment.operation)
+      ? "workspace-write"
+      : "read-only";
   const options = [
     "--json",
     "--ignore-user-config",

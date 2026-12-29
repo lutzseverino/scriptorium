@@ -15,6 +15,7 @@ import {
   settled,
 } from "./schedule.ts";
 import {
+  implementsChange,
   label,
   type Assignment,
   type Snapshot,
@@ -38,11 +39,13 @@ const fields: Record<
 > = {
   version: "version",
   key: "string",
-  operation: ["run", "implement", "outcome"],
+  operation: ["run", "implement", "implement_and_review", "review", "outcome"],
   title: "string",
   brief: "string",
   branch: "string",
   base: "string",
+  head: "string",
+  intent: "string",
   root: "string",
   dependsOn: "strings",
   references: "strings",
@@ -60,10 +63,6 @@ export function parseSubmission(text: string): Submission {
   }
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Refusal("the input must be one JSON object");
-  if (["implement_and_review", "review"].includes(value.operation))
-    throw new Refusal(
-      `${value.operation} is not available yet; no review was requested or performed`,
-    );
   for (const name of Object.keys(value))
     if (!Object.hasOwn(fields, name))
       throw new Refusal(`unknown field ${name}`);
@@ -110,6 +109,16 @@ function defaultCheck(repository: string): string | null {
     : null;
 }
 
+function committed(repository: string, revision: string): string {
+  try {
+    return resolveRevision(repository, revision);
+  } catch (error) {
+    throw new Refusal(`${revision} does not resolve to a commit`, {
+      cause: error,
+    });
+  }
+}
+
 export function submit(
   store: Store,
   session: string,
@@ -142,12 +151,23 @@ export function submit(
   };
   if (prior) return reuse(prior);
 
-  const check =
-    input.operation === "implement"
-      ? (input.check ?? (target && defaultCheck(target)) ?? null)
+  const writes = implementsChange(input.operation);
+  const review = input.operation === "review";
+  const check = writes
+    ? (input.check ?? (target ? defaultCheck(target) : null))
+    : review
+      ? (input.check ?? null)
       : null;
-  const fromAssignment = /^A\d+$/.test(input.base ?? "");
-  if (input.operation === "implement") {
+  const fromAssignment = writes && /^A\d+$/.test(input.base ?? "");
+  if (!review && input.head) throw new Refusal("head applies to review only");
+  if (review) {
+    if (!target || !input.base || !input.head)
+      throw new Refusal(
+        "review needs --local <repository> and explicit committed base and head",
+      );
+    if (input.branch) throw new Refusal("review takes head instead of branch");
+  }
+  if (writes) {
     if (!target) throw new Refusal("implement needs --local <repository>");
     if (!input.branch) throw new Refusal("implement needs a branch");
     if (!check)
@@ -159,15 +179,18 @@ export function submit(
       );
     if (branchExists(target, input.branch))
       throw new Refusal(`the branch ${input.branch} already exists`);
-  } else if (input.branch || input.base || input.check)
-    throw new Refusal("branch, base and check apply to implement only");
+  } else if (!review && (input.branch || input.base || input.check))
+    throw new Refusal(
+      "branch, base and check apply to implementation or review",
+    );
 
   const base =
-    input.operation !== "implement"
+    !writes && !review
       ? null
       : fromAssignment
         ? input.base!
-        : resolveRevision(target, input.base ?? "HEAD");
+        : committed(target, input.base ?? "HEAD");
+  const head = review ? committed(target, input.head!) : null;
   const result = store.change((snapshot, write) => {
     const raced = snapshot.assignments.find(
       (entry) => entry.target === target && entry.key === input.key,
@@ -175,7 +198,7 @@ export function submit(
     if (raced) return reuse(raced);
     const claim = snapshot.assignments.find(
       (entry) =>
-        input.operation === "implement" &&
+        writes &&
         entry.target === target &&
         entry.branch === input.branch &&
         entry.state !== "cancelled",
@@ -196,7 +219,7 @@ export function submit(
     const dependsOn = new Set((input.dependsOn ?? []).map(parseId));
     if (fromAssignment) {
       const source = find(snapshot, parseId(input.base));
-      if (source.target !== target || source.operation !== "implement")
+      if (source.target !== target || !implementsChange(source.operation))
         throw new Refusal(
           `${label(source.id)} supplies no revision in this repository`,
         );
@@ -235,8 +258,10 @@ export function submit(
       runs: [],
       failedAttempts: 0,
       attemptLimit: 2,
-      baseRevision: null,
-      head: null,
+      baseRevision: review ? base : null,
+      head,
+      intent: input.intent,
+      reviewPending: review,
       checks: null,
       result: null,
       questions: [],
@@ -350,6 +375,10 @@ export function answer(
     open.answer = text;
     assignment.state = "accepted";
     if (open.kind === "outcome") return;
+    rememberIntent(
+      assignment,
+      `Question: ${open.text}\nRequester answer: ${text}`,
+    );
     if (open.kind === "attempt_limit") {
       assignment.attemptLimit += 1;
       assignment.instruction = `${assignment.instruction}\n\nUse this different approach: ${text}`;
@@ -357,6 +386,10 @@ export function answer(
       assignment.instruction = `Your question was: ${open.text}\n\nThe answer: ${text}\n\nContinue and finish the assignment.`;
   });
   return id;
+}
+
+function rememberIntent(assignment: Assignment, text: string): void {
+  assignment.intent = [assignment.intent, text].filter(Boolean).join("\n\n");
 }
 
 export async function resume(
@@ -394,6 +427,12 @@ export async function resume(
       assignment.state = "accepted";
       assignment.stop = null;
       assignment.instruction = `${missed ? `${missed}\n\n` : ""}A correction from the requester, which overrides the brief where they differ:\n\n${text}`;
+      rememberIntent(
+        assignment,
+        `Requester correction (overrides earlier instructions where they differ): ${text}`,
+      );
+      assignment.review = null;
+      if (assignment.operation === "review") assignment.reviewPending = true;
       // A corrected root owes a new closing reply.
       assignment.closed = false;
     });
@@ -562,10 +601,11 @@ export function stall(store: Store, assignment: Assignment) {
   const directory = store.runDirectory(assignment.id, run.number);
   const last = Math.max(
     Date.parse(run.startedAt),
-    ...["events.jsonl", "output.json", "checks.log"].map(
-      (file) =>
-        statSync(join(directory, file), { throwIfNoEntry: false })?.mtimeMs ??
-        0,
+    ...[directory, join(directory, "reviews", run.token)].flatMap((path) =>
+      ["events.jsonl", "output.json", "checks.log"].map(
+        (file) =>
+          statSync(join(path, file), { throwIfNoEntry: false })?.mtimeMs ?? 0,
+      ),
     ),
   );
   const limit = store.settings().idleSeconds ?? 900;

@@ -14,6 +14,8 @@ import {
 } from "./schedule.ts";
 import { label, type Assignment, type Snapshot, type Store } from "./store.ts";
 
+import { resolveRevision } from "./workspace.ts";
+
 type Next = { reason: string; instruction: string };
 
 // What must happen next, and by whom, or null when it moves by itself.
@@ -120,6 +122,17 @@ function next(
   return null;
 }
 
+function publishedHeadMatches(assignment: Assignment): boolean {
+  try {
+    return (
+      resolveRevision(assignment.target, `refs/heads/${assignment.branch}`) ===
+      assignment.head
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function describe(
   store: Store,
   snapshot: Snapshot,
@@ -129,6 +142,14 @@ export function describe(
   const root = rootOf(snapshot, assignment);
   const run = assignment.runs.at(-1);
   const rank = effective(snapshot, assignment);
+  const review = assignment.review;
+  const reviewStale =
+    !!review &&
+    (review.base !== assignment.baseRevision ||
+      review.head !== assignment.head ||
+      (assignment.operation === "implement_and_review" &&
+        assignment.state === "completed" &&
+        !publishedHeadMatches(assignment)));
   return {
     assignment: label(assignment.id),
     title: assignment.title,
@@ -142,8 +163,10 @@ export function describe(
     base: assignment.baseRevision ?? assignment.base,
     head: assignment.head,
     checks: assignment.checks,
-    // Reviews do not exist yet, so none is ever implied.
-    review: null,
+    review: !reviewStale && !assignment.reviewPending ? (review ?? null) : null,
+    reviewStale,
+    reviewPending:
+      assignment.state !== "cancelled" && (assignment.reviewPending ?? false),
     group: assignment.group,
     priority: rank.priority,
     urgent: rank.urgentSince !== null,
@@ -215,6 +238,7 @@ export function show(store: Store, id: number, session: string | null) {
     ...describe(store, snapshot, assignment, session),
     brief: assignment.brief,
     references: assignment.references,
+    intent: assignment.intent ?? null,
     check: assignment.check,
     result: assignment.result,
     attempts: assignment.runs.map(
@@ -226,6 +250,7 @@ export function show(store: Store, id: number, session: string | null) {
         outcome,
         revision,
         handled,
+        review,
       }) => ({
         handled,
         number,
@@ -234,6 +259,7 @@ export function show(store: Store, id: number, session: string | null) {
         instruction,
         outcome,
         revision,
+        review,
       }),
     ),
     questions: assignment.questions,
@@ -261,6 +287,13 @@ function line(entry: Described): string {
     entry.branch && entry.head
       ? `${entry.branch} @ ${entry.head.slice(0, 7)}, checks ${entry.checks}`
       : null,
+    entry.reviewPending
+      ? "review pending"
+      : entry.reviewStale
+        ? "review stale"
+        : entry.review
+          ? `review ${entry.review.verdict}`
+          : null,
     entry.outside
       ? `outside: ${entry.outside.text}, check by ${entry.outside.until}`
       : null,
@@ -327,7 +360,7 @@ export function showText(
     line(view).trim(),
     ...detail(view),
     ...(view.target ? [`Repository  ${view.target}`] : []),
-    ...(view.branch && view.head
+    ...(view.base && view.head
       ? [`Compare     git diff ${view.base}..${view.head}`]
       : []),
     ...(view.root === view.assignment
@@ -336,6 +369,22 @@ export function showText(
     ...(view.logs ? [`Logs        ${view.logs}`] : []),
     ...block("Brief", view.brief.split("\n")),
     ...block("Result", view.result?.split("\n") ?? []),
+    ...block(
+      "Review",
+      view.review
+        ? [
+            `${view.review.verdict} at ${view.review.base}..${view.review.head}`,
+            view.review.summary,
+            ...view.review.findings.flatMap(
+              ({ requirement, reproduce, expected }) => [
+                `Failed requirement: ${requirement}`,
+                `Reproduce: ${reproduce}`,
+                `Expected: ${expected}`,
+              ],
+            ),
+          ]
+        : [],
+    ),
     ...block(
       "Attempts",
       view.attempts.map(
