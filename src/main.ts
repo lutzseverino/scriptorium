@@ -28,6 +28,7 @@ import {
   stopSandboxes,
 } from "./sandbox-image.ts";
 import { runEntryPoint } from "./runner.ts";
+import { captureRelease } from "./release-identity.ts";
 
 const command = process.argv[2];
 if (command === "watch") {
@@ -174,7 +175,31 @@ const storage = createImageStorage(configuration.imageStorage, {
     configuration.imageRetention.cacheMaximumBytes !== undefined,
 });
 
+const release = await captureRelease(async (cwd) => {
+  // Select the package's Git directory or gitfile with no ambient selectors.
+  const { stdout } = await run(
+    "git",
+    ["--git-dir=.git", "rev-parse", "--verify", "HEAD^{commit}"],
+    {
+      cwd,
+      env: {
+        ...hostGitEnvironment({
+          PATH: process.env.PATH,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_NO_LAZY_FETCH: "1",
+        }),
+        GIT_ALLOW_PROTOCOL: "",
+      },
+      timeout: 1_000,
+      killSignal: "SIGKILL",
+    },
+  );
+  return stdout;
+});
+
 const host = createHost(configuration, registry, {
+  release: release ?? undefined,
   connect,
   async git(token, cwd, args, options) {
     const { stdout } = await run(
