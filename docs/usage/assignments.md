@@ -42,30 +42,61 @@ immediately.
 }
 ```
 
-| Field        | Meaning                                                                                                                                                                  |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `version`    | `1`                                                                                                                                                                      |
-| `key`        | Your name for this request in this repository. The same key and content returns the existing assignment; different content is refused.                                   |
-| `operation`  | `implement` returns a tested change on `branch`. `run` returns an answer and cannot write. `outcome` runs nothing: it is a result you owe that other assignments supply. |
-| `title`      | A short name shown in status                                                                                                                                             |
-| `brief`      | Everything the worker needs. It sees no conversation, plan or private context.                                                                                           |
-| `branch`     | `implement` only: a new local branch                                                                                                                                     |
-| `base`       | Optional committed revision, or an assignment such as `A2` to build on its result. Defaults to `HEAD`.                                                                   |
-| `root`       | Optional assignment this one contributes to. Without it, the assignment is itself a root: one request, one closing reply.                                                |
-| `dependsOn`  | Optional assignments that must complete first                                                                                                                            |
-| `references` | Optional sources to pass to the worker                                                                                                                                   |
-| `priority`   | Optional `high`, `normal` or `low`                                                                                                                                       |
-| `group`      | Optional label for holds                                                                                                                                                 |
-| `check`      | Optional check command. Defaults to `npm test` when `package.json` defines it.                                                                                           |
+| Field        | Meaning                                                                                                                                               |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`    | `1`                                                                                                                                                   |
+| `key`        | Your name for this request in this repository. The same key and content returns the existing assignment; different content is refused.                |
+| `operation`  | `implement`, `implement_and_review`, `review`, `run` (read-only answer), or `outcome` (a result you owe that other assignments supply).               |
+| `title`      | A short name shown in status                                                                                                                          |
+| `brief`      | The approved request and its requirements. Workers receive only the context supplied to the assignment.                                               |
+| `intent`     | Optional extra requester context. Answers and corrections recorded on the assignment are included in review.                                          |
+| `branch`     | A new local branch for `implement` or `implement_and_review`.                                                                                         |
+| `base`       | For implementation, a committed revision or an assignment such as `A2`. Defaults to `HEAD`. For `review`, an explicit committed revision is required. |
+| `head`       | Required committed revision for `review`.                                                                                                             |
+| `root`       | Optional assignment this one contributes to. Without it, the assignment is itself a root: one request, one closing reply.                             |
+| `dependsOn`  | Optional assignments that must complete first                                                                                                         |
+| `references` | Optional sources to pass to the worker                                                                                                                |
+| `priority`   | Optional `high`, `normal` or `low`                                                                                                                    |
+| `group`      | Optional label for holds                                                                                                                              |
+| `check`      | Check command. For implementation it defaults to `npm test` when `package.json` defines it. For standalone review it runs only when supplied.         |
 
-`implement` needs a check command and a clean checkout. The worker edits a
+Both implementation operations need a check command and a clean checkout. The worker edits a
 private copy with no network. The copy includes your installed
 `node_modules`; other toolchains must already be installed on the host.
 Install packages in your checkout before submitting, and use tools that work
 offline. `scriptorium` commits its change, runs the checks in a
 sandbox and creates the branch in your repository. It never merges or pushes.
 
-`implement_and_review` and `review` are not available yet and are refused.
+### Review a change
+
+Submit `review` with `--local`, the approved `brief`, and explicit `base` and
+`head` revisions. Both revisions are resolved to commit IDs at submission.
+The review uses a clean snapshot even if your checkout has local edits. It
+returns an approval or a rejection without updating your branch. Rejections
+list the failed requirements, how to reproduce them and the expected behavior.
+
+Use `implement_and_review` with the same fields as `implement` to return a
+tested, approved branch. Each review starts one fresh, read-only worker that
+assesses correctness and maintainability together. It receives the exact diff,
+check evidence, brief, requester intent and references. When supplied, the
+runner's check command can write to a disposable copy. The reviewer can run
+checks that work in its read-only snapshot.
+
+`show` and `wait` display the verdict and the exact base and head it covers.
+The verdict stays with those two commits when refs move or disappear, including
+after a merge or a correction to an assignment used as the base. Before
+merging, compare the actual base and head with the reviewed commit IDs. To
+review a different pair, submit a new `review` with a new key and the desired
+base and head. Earlier verdicts remain in the attempt history when a correction
+or a new attempt clears the current verdict. Plain `implement` and `run` report
+`review: null`.
+
+A missing, invalid or interrupted review remains pending. Run
+`scriptorium resume <A>` to retry only the review on the saved pair without
+using another failed attempt. On a stopped `implement_and_review`,
+`scriptorium resume <A> --text <correction>` sends the correction to the original
+writer, checks the resulting commit and starts a fresh review. For standalone
+`review`, a correction goes to a fresh read-only reviewer on the original pair.
 
 ## Follow and steer
 
@@ -91,8 +122,13 @@ with `idleSeconds`) needs inspection. Both `status` and `wait` report the last
 activity and limit. Quiet checks can be healthy. Inspect the logs before
 intervening. A stalled worker still owns its work.
 
-Two failed implementation attempts stop an assignment and raise a question for
-the owner. Answering it allows one more.
+A combined review rejection sends its findings to the implementer on the
+same private branch. The runner checks the fixes and requests fresh review
+before publishing. A fix attempt that leaves the rejected commit unchanged
+uses one failed attempt without another review. It shares the
+two-failed-attempt limit with check failures and combined review rejections. At the limit the assignment asks the owner a
+question, and answering allows one more attempt. Pending reviews use none of
+that budget.
 
 ## Answer the requester
 

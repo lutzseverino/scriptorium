@@ -7,7 +7,19 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export type Priority = "high" | "normal" | "low";
-export type Operation = "run" | "implement" | "outcome";
+export type Operation =
+  "run" | "implement" | "implement_and_review" | "review" | "outcome";
+
+export const implementsChange = (operation: Operation) =>
+  operation === "implement" || operation === "implement_and_review";
+
+export type Review = {
+  base: string;
+  head: string;
+  verdict: "approved" | "rejected";
+  summary: string;
+  findings: { requirement: string; reproduce: string; expected: string }[];
+};
 export type State =
   | "accepted"
   | "running"
@@ -24,6 +36,8 @@ export type Submission = {
   brief: string;
   branch?: string;
   base?: string;
+  head?: string;
+  intent?: string;
   root?: string;
   dependsOn?: string[];
   references?: string[];
@@ -43,6 +57,7 @@ export type Run = {
   outcome: string | null;
   revision: string | null;
   handled?: boolean;
+  review?: Review;
 };
 
 export type Question = {
@@ -104,6 +119,9 @@ export type Assignment = {
   baseRevision: string | null;
   head: string | null;
   checks: "passed" | "failed" | null;
+  intent?: string;
+  reviewPending?: boolean;
+  review?: Review | null;
   result: string | null;
   questions: Question[];
   // Roots only: the accountable conversation and what it owes the requester.

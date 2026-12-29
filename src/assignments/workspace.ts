@@ -32,7 +32,12 @@ const inside = (workspace: Workspace, args: string[]) =>
   ]);
 
 export const resolveRevision = (repository: string, revision: string) =>
-  git(repository, ["rev-parse", "--verify", `${revision}^{commit}`]);
+  git(repository, [
+    "rev-parse",
+    "--verify",
+    "--end-of-options",
+    `${revision}^{commit}`,
+  ]);
 
 export function branchExists(repository: string, branch: string): boolean {
   return (
@@ -41,16 +46,21 @@ export function branchExists(repository: string, branch: string): boolean {
   );
 }
 
+export function discard(workspace: Workspace): void {
+  for (const path of [workspace.tree, workspace.git])
+    rmSync(path, { recursive: true, force: true });
+}
+
 export function prepare(
   workspace: Workspace,
   repository: string,
-  branch: string,
+  branch: string | null,
   base: string,
+  dependencies = repository,
 ): void {
   if (existsSync(`${workspace.git}/ready`)) return;
   // A copy interrupted while it was made holds no work yet.
-  for (const path of [workspace.tree, workspace.git])
-    rmSync(path, { recursive: true, force: true });
+  discard(workspace);
   mkdirSync(dirname(workspace.tree), { recursive: true });
   git(repository, [
     "clone",
@@ -60,8 +70,13 @@ export function prepare(
     repository,
     workspace.tree,
   ]);
-  inside(workspace, ["checkout", "--quiet", "-B", branch, base]);
-  provide(workspace, repository);
+  inside(workspace, [
+    "checkout",
+    "--quiet",
+    ...(branch ? ["-B", branch] : ["--detach"]),
+    base,
+  ]);
+  provide(workspace, dependencies);
   mkdirSync(`${workspace.git}/ready`);
 }
 
@@ -115,5 +130,28 @@ export function publish(
     "--no-write-fetch-head",
     workspace.git,
     `${head}:refs/heads/${branch}`,
+  ]);
+}
+
+export function reviewDiff(
+  workspace: Workspace,
+  base: string,
+  head: string,
+  path: string,
+): void {
+  if (
+    inside(workspace, ["rev-parse", "HEAD"]) !== head ||
+    inside(workspace, ["status", "--porcelain"]) !== ""
+  )
+    throw new Error("review snapshot is not clean at the requested head");
+  inside(workspace, [
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--binary",
+    `--output=${path}`,
+    base,
+    head,
+    "--",
   ]);
 }
