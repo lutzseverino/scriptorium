@@ -13,7 +13,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -362,7 +364,7 @@ test("submissions that cannot run as asked are refused", (t) => {
   assert.match(w.refuse(w.submission("x")), /uncommitted changes/);
 });
 
-test("a wait on a root returns each result once, even one that landed first", (t) => {
+test("a wait on a root returns each result once, even to concurrent waits", async (t) => {
   const w = world(t);
   const answer = { operation: "run", branch: undefined, check: undefined };
   w.ok(
@@ -374,13 +376,22 @@ test("a wait on a root returns each result once, even one that landed first", (t
   w.submit(w.submission("sleep", { ...answer, root: "A1" }));
   const states = (view: { work: { state: string }[] }) =>
     view.work.map(({ state }) => state);
-  assert.deepEqual(states(w.ok(["wait", "A1"])), ["completed", "running"]);
-  // The next wait has nothing new to return until the other work ends.
-  const waiting = w.background(["wait", "A1", "--json"]);
+  // Hold the write lock until both waits have read the same new result.
+  const lock = new DatabaseSync(w.path("state/assignments.sqlite"));
+  lock.exec("BEGIN IMMEDIATE");
+  const waits = [1, 2].map(() => w.background(["wait", "A1", "--json"]));
+  await delay(1500);
+  lock.exec("COMMIT");
+  lock.close();
+  const first = await Promise.race(waits);
+  assert.deepEqual(states(JSON.parse(first)), ["completed", "running"]);
+  // The other has nothing new to return until the remaining work ends.
+  await delay(1500);
   w.ok(["cancel", "A3", "--reason", "enough"]);
-  return waiting.then((output) => {
-    assert.deepEqual(states(JSON.parse(output)), ["completed", "cancelled"]);
-  });
+  const seen = (await Promise.all(waits)).map((output) =>
+    states(JSON.parse(output)).at(1),
+  );
+  assert.deepEqual(seen.sort(), ["cancelled", "running"]);
 });
 
 test("requests that would need each other are refused", (t) => {
