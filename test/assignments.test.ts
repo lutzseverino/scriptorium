@@ -1143,6 +1143,13 @@ exec "$@"
   return w;
 }
 
+function installFixtureDependencies(w: ReturnType<typeof world>) {
+  mkdirSync(w.path("repository/node_modules/tool"), { recursive: true });
+  writeFileSync(w.path("repository/node_modules/tool/index.js"), "package");
+  symlinkSync("tool", w.path("repository/node_modules/link"));
+  writeFileSync(w.path("repository/.git/info/exclude"), "node_modules/\n");
+}
+
 test("closure reclaims a combined copy after an open-request correction", (t) => {
   const w = reclamationWorld(t);
   w.submit(
@@ -1152,10 +1159,7 @@ test("closure reclaims a combined copy after an open-request correction", (t) =>
       check: undefined,
     }),
   );
-  mkdirSync(w.path("repository/node_modules/tool"), { recursive: true });
-  writeFileSync(w.path("repository/node_modules/tool/index.js"), "package");
-  symlinkSync("tool", w.path("repository/node_modules/link"));
-  writeFileSync(w.path("repository/.git/info/exclude"), "node_modules/\n");
+  installFixtureDependencies(w);
   w.submit(
     w.submission("write good first", {
       root: "A1",
@@ -1175,8 +1179,15 @@ test("closure reclaims a combined copy after an open-request correction", (t) =>
   assert.equal(w.git("rev-parse", "branch-2^"), first.head);
   assert.equal(w.git("show", "branch-2:good"), "corrected");
   assert.ok(existsSync(work));
+  writeFileSync(join(work, "repository/node_modules/cache"), "changed");
+  writeFileSync(join(work, "repository/untracked-output"), "keep");
   w.ok(["reply", "A1", "--closing", "--text", "Done"]);
-  assert.equal(existsSync(work), false);
+  assert.equal(existsSync(join(work, "repository/node_modules")), false);
+  assert.ok(existsSync(join(work, "git")));
+  assert.equal(
+    readFileSync(join(work, "repository/untracked-output"), "utf8"),
+    "keep",
+  );
   assert.ok(existsSync(join(corrected.logs, "checks.log")));
   assert.ok(existsSync(join(corrected.logs, "reviews")));
   assert.equal(w.git("rev-parse", "branch-2"), corrected.head);
@@ -1188,12 +1199,19 @@ test("closure reclaims a combined copy after an open-request correction", (t) =>
 
 test("a later dispatch reclaims an old closure and a standalone correction reopens it", (t) => {
   const w = reclamationWorld(t);
-  w.submit(w.submission("write good first"));
+  installFixtureDependencies(w);
+  w.submit(
+    w.submission("write good first", {
+      check: "test -f node_modules/tool/index.js",
+    }),
+  );
   const first = w.ok(["wait", "A1"]);
   assert.equal(first.state, "completed", first.next?.instruction);
   const store = openStore(w.path("state"));
   try {
-    // Simulate a closing reply recorded by a version without cleanup.
+    // Simulate a copy and closing reply recorded before the backfill existed.
+    rmSync(w.path("state/dependency-backfill"), { recursive: true });
+    rmSync(w.path("state/work/A1/git/provided-dependencies"));
     store.change(({ assignments: [entry] }, write) => {
       entry.closed = true;
       write.save(entry);
@@ -1203,7 +1221,11 @@ test("a later dispatch reclaims an old closure and a standalone correction reope
   } finally {
     store.close();
   }
-  assert.equal(existsSync(w.path("state/work/A1")), false);
+  assert.ok(existsSync(w.path("state/work/A1/git")));
+  assert.equal(
+    existsSync(w.path("state/work/A1/repository/node_modules")),
+    false,
+  );
   assert.ok(existsSync(join(first.logs, "checks.log")));
   w.ok(["resume", "A1", "--text", "do: write good corrected"]);
   const corrected = w.ok(["wait", "A1"]);
@@ -1223,11 +1245,26 @@ test("closure retains a cancelled private commit and a worker dependency symlink
       check: undefined,
     }),
   );
+  installFixtureDependencies(w);
+  mkdirSync(w.path("repository/tools/node_modules"), { recursive: true });
+  writeFileSync(w.path("repository/tools/fixture"), "tracked parent");
+  writeFileSync(w.path("repository/tools/node_modules/keep"), "package");
+  w.git("add", "tools/fixture");
+  w.git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "commit",
+    "-qm",
+    "tools",
+  );
   w.submit(w.submission("write good private", { root: "A1", check: "false" }));
   const failed = w.ok(["wait", "A2"]);
   assert.equal(failed.state, "needs_input");
   assert.equal(w.git("branch", "--list", "branch-2"), "");
   const privateGit = w.path("state/work/A2/git");
+  const privateTree = w.path("state/work/A2/repository");
   // Even a commit no longer at HEAD, or on any ref, has to survive.
   w.git(
     `--git-dir=${privateGit}`,
@@ -1235,20 +1272,39 @@ test("closure retains a cancelled private commit and a worker dependency symlink
     "refs/heads/branch-2",
     failed.base,
   );
+  w.git(
+    `--git-dir=${privateGit}`,
+    `--work-tree=${privateTree}`,
+    "add",
+    "-f",
+    join(privateTree, "tools/node_modules/keep"),
+  );
   w.ok(["cancel", "A2", "--reason", "Done trying"]);
 
   w.submit(w.submission("write good public", { root: "A1" }));
   const done = w.ok(["wait", "A3"]);
   assert.equal(done.state, "completed", done.next?.instruction);
   const outside = w.path("repository/node_modules");
-  mkdirSync(outside);
   writeFileSync(join(outside, "keep"), "outside");
   const link = w.path("state/work/A3/repository/node_modules");
+  rmSync(link, { recursive: true });
   symlinkSync(outside, link);
   w.ok(["reply", "A1", "--closing", "--text", "Done"]);
   assert.equal(
     w.git(`--git-dir=${privateGit}`, "show", `${failed.head}:good`),
     "private",
+  );
+  assert.equal(
+    existsSync(w.path("state/work/A2/repository/node_modules")),
+    false,
+  );
+  assert.equal(
+    readFileSync(w.path("state/work/A2/repository/good"), "utf8"),
+    "private",
+  );
+  assert.equal(
+    readFileSync(join(privateTree, "tools/node_modules/keep"), "utf8"),
+    "package",
   );
   assert.ok(existsSync(link));
   assert.equal(readFileSync(join(outside, "keep"), "utf8"), "outside");

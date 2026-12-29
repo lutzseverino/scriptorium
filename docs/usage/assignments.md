@@ -67,15 +67,13 @@ Install packages in your checkout before submitting, and use tools that work
 offline. `scriptorium` commits its change, runs the checks in a
 sandbox and creates the branch in your repository. It never merges or pushes.
 
-When a request closes, dispatch tries to reclaim its settled implementation
-copies, including combined implementation and review. Later dispatches also
-check earlier closures. A copy is eligible only when its Git objects are
-reachable in the target repository and the tree is clean, apart from copied
-`node_modules` whose contents still match the installation in the target.
-Private commits, edits, other artifacts and copies whose safety cannot be
-established stay on disk. Run logs and review evidence stay available.
-Corrections on an open request continue on the same branch. A standalone
-implementation corrected after reclamation rebuilds from its recorded result.
+When a request closes, Scriptorium tries to remove the ignored `node_modules`
+it copied into settled implementation work, including combined review and
+cancelled contributions. It keeps the rest of the workspace, its Git
+directory, and all run evidence. Tracked, uncertain and symlinked dependency
+paths stay on disk. A one-time pass can reclaim older copies when the paths
+are still identifiable from the source installation. A standalone correction
+reinstalls removed dependencies from that installation on the same branch.
 
 Dispatch defers starts when it observes less than 1 GiB free on the state,
 work or run filesystem. The assignment stays queued without using an attempt.

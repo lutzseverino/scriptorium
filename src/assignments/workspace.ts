@@ -7,13 +7,17 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { hostGitEnvironment, localGitEnvironment } from "../git.ts";
+import { settled } from "./schedule.ts";
+import { implementsChange, type Assignment, type Store } from "./store.ts";
+import { runProcesses } from "./worker.ts";
 
 export type Workspace = { tree: string; git: string };
 
@@ -21,7 +25,7 @@ export function git(cwd: string, args: string[]): string {
   return invokeGit(cwd, args).trim();
 }
 
-function invokeGit(cwd: string, args: string[], observe = false): string {
+function invokeGit(cwd: string, args: string[]): string {
   const environment = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
   );
@@ -29,19 +33,7 @@ function invokeGit(cwd: string, args: string[], observe = false): string {
     cwd,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
-    ...(observe ? { timeout: 10_000 } : {}),
-    env: {
-      ...localGitEnvironment(hostGitEnvironment(environment)),
-      ...(observe
-        ? {
-            GIT_ALLOW_PROTOCOL: "",
-            GIT_NO_LAZY_FETCH: "1",
-            GIT_CONFIG_GLOBAL: "/dev/null",
-            GIT_CONFIG_NOSYSTEM: "1",
-            GIT_GRAFT_FILE: "/dev/null",
-          }
-        : {}),
-    },
+    env: localGitEnvironment(hostGitEnvironment(environment)),
   });
   if (error) throw error;
   if (status !== 0)
@@ -50,11 +42,11 @@ function invokeGit(cwd: string, args: string[], observe = false): string {
 }
 
 const inside = (workspace: Workspace, args: string[]) =>
-  git(workspace.tree, [
+  invokeGit(workspace.tree, [
     `--git-dir=${workspace.git}`,
     `--work-tree=${workspace.tree}`,
     ...args,
-  ]);
+  ]).trim();
 
 export const resolveRevision = (repository: string, revision: string) =>
   git(repository, [
@@ -82,6 +74,7 @@ const directory = (path: string) =>
 // Only walk ordinary directory components. In particular, a worker can
 // replace an ignored dependency directory or one of its parents with a link.
 function directoryPath(root: string, path: string): boolean {
+  if (!path) return directory(root);
   for (const component of path.split("/")) {
     if (!component || component === "." || component === "..") return false;
     root = join(root, component);
@@ -90,113 +83,170 @@ function directoryPath(root: string, path: string): boolean {
   return true;
 }
 
-const observation = ["--no-optional-locks", "--no-replace-objects"];
+const installed = (workspace: Workspace) =>
+  join(workspace.git, "provided-dependencies");
+const evicted = (workspace: Workspace) =>
+  join(workspace.git, "dependencies-evicted");
 
-// Called only for a settled assignment under a closed root, while dispatch
-// holds the same transaction that allows a correction to reopen the root.
-export function reclaim(
-  workspace: Workspace,
-  repository: string,
-  live: () => boolean,
-): void {
-  const parent = dirname(workspace.tree);
-  if (!directory(dirname(parent))) return;
-  const retired = `${parent}.retired`;
-  if (directory(retired)) rmSync(retired, { recursive: true, force: true });
-  if (
-    !directory(parent) ||
-    !directory(workspace.tree) ||
-    !directory(workspace.git) ||
-    !directory(join(workspace.git, "ready")) ||
-    readdirSync(parent).length !== 2 ||
-    !directory(repository) ||
-    live()
-  )
-    return;
-  const gitLink = join(workspace.tree, ".git");
-  const expectedLink = `gitdir: ${workspace.git}\n`;
-  const link = lstatSync(gitLink, { throwIfNoEntry: false });
-  if (
-    !link?.isFile() ||
-    link.size !== Buffer.byteLength(expectedLink) ||
-    readFileSync(gitLink, "utf8") !== expectedLink
-  )
-    return;
-  const target = (args: string[]) =>
-    invokeGit(repository, [...observation, ...args], true).trimEnd();
-  if (target(["rev-parse", "--show-toplevel"]) !== repository) return;
-
-  const inspect = (args: string[]) =>
-    invokeGit(
-      workspace.tree,
-      [
-        ...observation,
-        `--git-dir=${workspace.git}`,
-        `--work-tree=${workspace.tree}`,
-        ...args,
-      ],
-      true,
-    );
-  // Submodules can contain an independent repository and worktree.
-  if (
-    inspect(["ls-files", "--stage"])
-      .split("\n")
-      .some((line) => line.startsWith("160000 "))
-  )
-    return;
-  const changes = inspect([
-    "status",
-    "--porcelain",
+function dependencyPaths(repository: string): string[] {
+  return invokeGit(repository, [
+    "ls-files",
     "-z",
-    "--untracked-files=normal",
-    "--ignored=matching",
-    "--ignore-submodules=all",
+    "--others",
+    "--ignored",
+    "--exclude-standard",
+    "--directory",
+  ])
+    .split("\0")
+    .map((path) => path.replace(/\/$/, ""))
+    .filter(
+      (path) => basename(path) === "node_modules" && !path.includes("\uFFFD"),
+    );
+}
+
+function untrackedDependencies(
+  workspace: Workspace,
+  paths: string[],
+): string[] {
+  if (!paths.length) return [];
+  const tracked = invokeGit(workspace.tree, [
+    `--git-dir=${workspace.git}`,
+    `--work-tree=${workspace.tree}`,
+    "ls-files",
+    "-z",
   ]).split("\0");
-  for (const change of changes) {
-    if (!change) continue;
-    if (!change.startsWith("!! ")) return;
-    const path = change.slice(3).replace(/\/$/, "");
-    if (
-      path.includes("\uFFFD") ||
-      basename(path) !== "node_modules" ||
-      !directoryPath(workspace.tree, path) ||
-      !directoryPath(repository, path)
-    )
-      return;
-    // No-index diff compares symlinks as links and also notices executable
-    // mode changes. Any difference or I/O error keeps the copy.
-    inspect([
-      "diff",
-      "--no-index",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--quiet",
-      "--",
-      join(repository, path),
-      join(workspace.tree, path),
-    ]);
-  }
-
-  // Include dangling objects and all private refs, not just the recorded
-  // result or HEAD. A worker can lose its run before publication is recorded.
-  const objects = inspect([
-    "cat-file",
-    "--batch-all-objects",
-    "--batch-check=%(objectname)",
-  ]).trim();
-  // Reachability through a borrowed object store would not prove the target
-  // has an independent copy of the objects.
-  if (target(["count-objects", "-v"]).includes("\nalternate: ")) return;
-  const published = new Set(
-    target(["rev-list", "--all", "--objects", "--no-object-names"]).split("\n"),
+  return paths.filter(
+    (path) =>
+      basename(path) === "node_modules" &&
+      directoryPath(
+        workspace.tree,
+        dirname(path) === "." ? "" : dirname(path),
+      ) &&
+      !tracked.some(
+        (file) =>
+          file === path ||
+          file.startsWith(path + "/") ||
+          path.startsWith(file + "/"),
+      ),
   );
-  if (!objects || !objects.split("\n").every((object) => published.has(object)))
-    return;
+}
 
-  // Detach the complete copy before deleting it. A later pass can finish an
-  // interrupted removal even if one of its two directories is already gone.
-  renameSync(parent, retired);
-  rmSync(retired, { recursive: true, force: true });
+function ready(workspace: Workspace): boolean {
+  const parent = dirname(workspace.tree);
+  return [
+    dirname(parent),
+    parent,
+    workspace.tree,
+    workspace.git,
+    join(workspace.git, "ready"),
+  ].every(directory);
+}
+
+// The one-time backfill is claimed on disk so later dispatches can skip it.
+export function reclaimClosed(store: Store, rootId?: number): void {
+  if (rootId === undefined) {
+    const backfill = join(store.home, "dependency-backfill");
+    if (existsSync(backfill)) return;
+    try {
+      mkdirSync(backfill);
+    } catch {
+      return;
+    }
+  }
+  const closed = (entry: Assignment) =>
+    entry.root === null &&
+    entry.closed &&
+    settled(entry) &&
+    (rootId === undefined || entry.id === rootId);
+  const snapshot = store.read();
+  const roots = new Set(
+    snapshot.assignments.filter(closed).map(({ id }) => id),
+  );
+  const candidates = snapshot.assignments.flatMap((entry) => {
+    if (
+      !roots.has(entry.root ?? entry.id) ||
+      !implementsChange(entry.operation) ||
+      !settled(entry)
+    )
+      return [];
+    try {
+      const workspace = store.workspace(entry.id);
+      if (
+        !ready(workspace) ||
+        entry.runs.some(({ token }) => runProcesses(token).length)
+      )
+        return [];
+      // Older copies have no inventory. Consider only paths still discoverable
+      // in the source installation and still ignored in the private copy.
+      const paths = existsSync(installed(workspace))
+        ? readFileSync(installed(workspace), "utf8").split("\0")
+        : dependencyPaths(entry.target).filter((path) =>
+            directoryPath(entry.target, path),
+          );
+      const removable = untrackedDependencies(workspace, paths).filter(
+        (path) => {
+          if (!directoryPath(workspace.tree, path)) return false;
+          try {
+            inside(workspace, ["check-ignore", "--", path]);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      );
+      return removable.length ? [{ entry, workspace, removable }] : [];
+    } catch {
+      return [];
+    }
+  });
+  if (!candidates.length) return;
+
+  // Serialize only the renames with reopening a standalone assignment. Git
+  // inspection and recursive removal both run outside the write transaction.
+  const detached: string[] = [];
+  try {
+    store.change(({ assignments }) => {
+      const current = new Map(assignments.map((entry) => [entry.id, entry]));
+      for (const { entry, workspace, removable } of candidates) {
+        const assignment = current.get(entry.id);
+        const root = current.get(entry.root ?? entry.id);
+        if (
+          !root ||
+          !closed(root) ||
+          !assignment ||
+          !settled(assignment) ||
+          assignment.runs.at(-1)?.token !== entry.runs.at(-1)?.token
+        )
+          continue;
+        try {
+          if (!ready(workspace)) continue;
+          for (const path of removable) {
+            if (!directoryPath(workspace.tree, path)) continue;
+            writeFileSync(evicted(workspace), "");
+            const staging = mkdtempSync(
+              join(workspace.git, "discard-dependencies-"),
+            );
+            detached.push(staging);
+            renameSync(
+              join(workspace.tree, path),
+              join(staging, "node_modules"),
+            );
+          }
+        } catch {
+          // A missing, inaccessible or changed directory is safe to leave.
+        }
+      }
+    });
+  } catch {
+    // Cleanup must not prevent dispatch when the state lock is busy.
+  } finally {
+    for (const path of detached)
+      try {
+        rmSync(path, { recursive: true, force: true });
+      } catch {
+        // Best effort, even if an interrupted removal leaves a detached copy.
+      }
+  }
 }
 
 export function prepare(
@@ -206,7 +256,13 @@ export function prepare(
   base: string,
   dependencies = repository,
 ): void {
-  if (existsSync(`${workspace.git}/ready`)) return;
+  if (existsSync(`${workspace.git}/ready`)) {
+    if (existsSync(evicted(workspace))) {
+      provide(workspace, dependencies);
+      rmSync(evicted(workspace));
+    }
+    return;
+  }
   // A copy interrupted while it was made holds no work yet.
   discard(workspace);
   mkdirSync(dirname(workspace.tree), { recursive: true });
@@ -231,21 +287,22 @@ export function prepare(
 // Copies the repository's installed, ignored `node_modules`, since a worker has
 // no network to install them.
 function provide(workspace: Workspace, repository: string): void {
-  const ignored = git(repository, [
-    "ls-files",
-    "-z",
-    "--others",
-    "--ignored",
-    "--exclude-standard",
-    "--directory",
-  ]).split("\0");
+  const paths = untrackedDependencies(workspace, dependencyPaths(repository));
   // Even where an ignore rule changes, installed packages are never committed.
-  mkdirSync(`${workspace.git}/info`, { recursive: true });
-  appendFileSync(`${workspace.git}/info/exclude`, "node_modules\n");
-  for (const path of ignored) {
-    if (basename(path) !== "node_modules") continue;
+  if (!existsSync(`${workspace.git}/ready`)) {
+    mkdirSync(`${workspace.git}/info`, { recursive: true });
+    appendFileSync(`${workspace.git}/info/exclude`, "node_modules\n");
+  }
+  const copied = existsSync(installed(workspace))
+    ? readFileSync(installed(workspace), "utf8").split("\0")
+    : [];
+  for (const path of paths) {
     const destination = join(workspace.tree, path);
-    if (!existsSync(dirname(destination))) continue;
+    if (
+      !directoryPath(repository, path) ||
+      lstatSync(destination, { throwIfNoEntry: false })
+    )
+      continue;
     // Shares storage where the file system can.
     execFileSync("cp", [
       "--archive",
@@ -253,7 +310,9 @@ function provide(workspace: Workspace, repository: string): void {
       join(repository, path),
       destination,
     ]);
+    copied.push(path);
   }
+  writeFileSync(installed(workspace), [...new Set(copied)].join("\0"));
 }
 
 // Commits whatever the worker left and returns the head.

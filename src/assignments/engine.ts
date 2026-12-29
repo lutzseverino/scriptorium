@@ -23,7 +23,12 @@ import {
   type Submission,
 } from "./store.ts";
 import { endRun, runProcesses } from "./worker.ts";
-import { branchExists, git, resolveRevision } from "./workspace.ts";
+import {
+  branchExists,
+  git,
+  reclaimClosed,
+  resolveRevision,
+} from "./workspace.ts";
 
 export class Refusal extends Error {}
 
@@ -284,6 +289,7 @@ function change(
   id: number,
   event: string,
   apply: (assignment: Assignment, snapshot: Snapshot) => void,
+  after?: () => void,
 ): void {
   store.change((snapshot, write) => {
     const assignment = find(snapshot, id);
@@ -292,6 +298,7 @@ function change(
     write.save(assignment);
     write.event(id, session, event);
   });
+  after?.();
   dispatch(store);
 }
 
@@ -698,6 +705,7 @@ export function reply(
         deliveredAt: null,
       });
     },
+    closing ? () => reclaimClosed(store, id) : undefined,
   );
 }
 

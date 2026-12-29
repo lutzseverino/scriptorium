@@ -7,10 +7,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readStorageFilesystem } from "../storage-filesystem.ts";
-import { eligible, settled } from "./schedule.ts";
-import { implementsChange, label, type Store } from "./store.ts";
-import { runProcesses } from "./worker.ts";
-import { reclaim } from "./workspace.ts";
+import { eligible } from "./schedule.ts";
+import { label, type Store } from "./store.ts";
+import { reclaimClosed } from "./workspace.ts";
 
 const minimumFreeBytes = 1024 ** 3;
 
@@ -33,30 +32,9 @@ export function dispatch(
   store: Store,
   filesystem = readStorageFilesystem,
 ): void {
+  reclaimClosed(store);
   const { workers } = store.settings();
   const reserved = store.change((snapshot, write) => {
-    const closed = new Set(
-      snapshot.assignments
-        .filter(
-          (entry) => entry.root === null && entry.closed && settled(entry),
-        )
-        .map(({ id }) => id),
-    );
-    for (const entry of snapshot.assignments) {
-      if (
-        !closed.has(entry.root ?? entry.id) ||
-        !implementsChange(entry.operation) ||
-        !settled(entry)
-      )
-        continue;
-      try {
-        reclaim(store.workspace(entry.id), entry.target, () =>
-          entry.runs.some(({ token }) => runProcesses(token).length > 0),
-        );
-      } catch {
-        // A later dispatch can try again. Workspace cleanup is best effort.
-      }
-    }
     const running = snapshot.assignments.filter(
       ({ state }) => state === "running",
     ).length;
