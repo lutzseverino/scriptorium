@@ -107,6 +107,111 @@ test("status reports whether an upload credential is configured without reading 
   }
 });
 
+const releaseIdentity = {
+  version: "3.2.1-rc.1+build.007",
+  commit: "a".repeat(40),
+  startedAt: "2025-01-01T04:30:00Z",
+};
+const releaseObservedAt = "2025-01-02T00:00:00.000Z";
+
+test("status projects old release facts independently of coverage and pending work", async (t) => {
+  const { path, state } = fixture(t);
+  mkdirSync(state);
+  writeFileSync(join(state, "events-state.json"), '{"version":1,"pending":{}}');
+  const statusPath = join(state, "status.json");
+  for (const commit of [releaseIdentity.commit, null]) {
+    const identity = { ...releaseIdentity, commit };
+    const stored = JSON.stringify({
+      updatedAt: releaseObservedAt,
+      release: identity,
+    });
+    writeFileSync(statusPath, stored);
+    const json = await command([path, "--json"]);
+    assert.equal(json.code, 0, json.errors.join("\n"));
+    const budget = JSON.parse(json.output[0]);
+    assert.equal(budget.version, 1);
+    assert.equal(budget.coverage.observation.state, "unavailable");
+    assert.equal(budget.capacity.observation.state, "unavailable");
+    assert.deepEqual(budget.release, {
+      observation: {
+        state: "last-observed",
+        source: "status.json",
+        at: releaseObservedAt,
+      },
+      ...identity,
+    });
+    const text = await command([path]);
+    assert.equal(text.code, 0);
+    assert.ok(
+      text.output[0]
+        .split("\n")
+        .includes(`release=${JSON.stringify(budget.release)}`),
+    );
+    assert.equal(readFileSync(statusPath, "utf8"), stored);
+  }
+});
+
+for (const [fault, contents] of [
+  ["missing", undefined],
+  ["unreadable", undefined],
+  ["malformed", "{"],
+  ["legacy", { updatedAt: releaseObservedAt }],
+  ["missing observation time", { release: releaseIdentity }],
+  [
+    "future-dated",
+    { updatedAt: "2100-01-01T00:00:00Z", release: releaseIdentity },
+  ],
+  ...Object.entries({
+    "invalid version": { version: "v3.2.1" },
+    "invalid prerelease": { version: "3.2.1-01" },
+    "missing commit": { commit: undefined },
+    "short commit": { commit: "abcdef0" },
+    "non-ISO start": { startedAt: "Jan 1, 2025" },
+    "impossible start": { startedAt: "2024-02-31T12:00:00Z" },
+    "start after observation": { startedAt: "2025-01-03T00:00:00Z" },
+  }).map(
+    ([reason, facts]) =>
+      [
+        reason,
+        {
+          updatedAt: releaseObservedAt,
+          release: { ...releaseIdentity, ...facts },
+        },
+      ] as const,
+  ),
+] as const)
+  test(`status release is unavailable with a ${fault} record`, async (t) => {
+    const { path, state } = fixture(t);
+    mkdirSync(state);
+    const statusPath = join(state, "status.json");
+    if (fault === "unreadable") mkdirSync(statusPath);
+    if (contents !== undefined)
+      writeFileSync(
+        statusPath,
+        typeof contents === "string" ? contents : JSON.stringify(contents),
+      );
+    const json = await command([path, "--json"]);
+    assert.equal(json.code, 0, json.errors.join("\n"));
+    const { release } = JSON.parse(json.output[0]);
+    assert.deepEqual(release, {
+      observation: {
+        state: "unavailable",
+        source: "status.json",
+        at: null,
+        problem: release?.observation.problem,
+      },
+      version: null,
+      commit: null,
+      startedAt: null,
+    });
+    assert.ok(release.observation.problem);
+    const text = await command([path]);
+    assert.equal(text.code, 0);
+    assert.ok(
+      text.output[0].split("\n").includes(`release=${JSON.stringify(release)}`),
+    );
+  });
+
 test("text and JSON status share the normalized catalog, guidance, effort and defaults", async (t) => {
   const { path, state } = fixture(t);
   const config = JSON.parse(readFileSync(path, "utf8"));

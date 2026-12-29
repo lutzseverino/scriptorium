@@ -2812,10 +2812,31 @@ failure times also appear as `null` in offline status. Any last good reading
 shown in `usage.reading` keeps its own time. Status leaves usage state on disk
 untouched.
 
+### Running release
+
+At startup, the factory captures its package version, its local checkout's
+full Git commit when readable, and the process start time. It keeps that
+identity for the life of the process, including through an in-place package
+update. An extracted install without its own Git metadata, or a failed local
+Git read, reports an unknown commit (`null`).
+
+The existing end-of-pass write stores these facts in `status.json` under
+`release`. Version 1 JSON exposes `release.version`, `release.commit` and
+`release.startedAt` with `release.observation`. Text carries the same record on
+one `release=<JSON>` line. The observation names `status.json` as its source and
+reports `last-observed` at the file's `updatedAt`. An unavailable observation
+has a problem, a null observation time and null identity fields.
+
+The previous process's record can remain visible after it stops and until
+the new process completes a pass. The expected version with a new start
+time identifies the observed restart. The record establishes only what the
+last completed pass observed.
+
 ### JSON contract, version 1
 
 The command's JSON document has `version: 1`, `observedAt` (when inspection
-began), `capacity`, [`coverage`](#coverage), [`health`](#health), `models`,
+began), [`release`](#running-release), `capacity`, [`coverage`](#coverage),
+[`health`](#health), `models`,
 [`modelAdvice`](#model-advice), [`narrowerModels`](#narrower-models),
 `attachmentUploadCredential` and `providers`.
 `attachmentUploadCredential` contains only `configured`, a boolean from the
@@ -3002,6 +3023,8 @@ host holds whose ending is not resolved, with the `repository`, `issue`,
 overdue runs are selected from.
 The file's `modelAdmissions` holds the entries shown under
 [`modelAdvice.admissions`](#model-advice), at the pass's `updatedAt`.
+Its `release` records the [running release](#running-release) captured at
+process startup.
 
 The [live view](#live-view) reads each repository's `readyQueue` (entries with
 `issue` and `readySince`, oldest first, or `null` if issues could not be read)

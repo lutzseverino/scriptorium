@@ -140,6 +140,7 @@ import { createRedactor } from "./redaction.ts";
 import { pauseDeadline } from "./pause.ts";
 import { followRunLog, readLogEnd } from "./run-log.ts";
 import { prompt } from "./prompt.ts";
+import type { ReleaseIdentity } from "./release-identity.ts";
 import {
   hostStatus,
   readRecorded,
@@ -180,6 +181,7 @@ import { reconcilePublicationHold } from "./hold-comments.ts";
 import { silentWaitMilliseconds, silentWaitMinutes } from "./wait.ts";
 
 export type HostPorts = {
+  release?: ReleaseIdentity;
   // Connects to the hosting platform of the repository at the remote URL,
   // throwing a `PlatformError` with reason `unsupported` for a remote no
   // platform adapter serves.
@@ -327,6 +329,7 @@ export function createHost(
   registry: Registry,
   ports: HostPorts,
 ) {
+  const { release } = ports;
   const runs: HostRun[] = [];
   const cloneUsers = new Set<HostRun>();
   // Recovered endings that still need their first platform observation.
@@ -3090,6 +3093,7 @@ export function createHost(
               effort,
             }),
           ),
+          release,
         ),
       );
     } catch (error) {

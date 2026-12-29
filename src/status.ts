@@ -23,6 +23,7 @@ import {
 import type { ProviderStatus } from "./events.ts";
 import type { Credentials } from "./credentials.ts";
 import type { ModelPolicyPath } from "./model-policy.ts";
+import type { ReleaseIdentity } from "./release-identity.ts";
 
 // What the pass read from the repository's `.scriptorium/config.json`. The
 // last valid configuration that settles existing runs is never reported here.
@@ -170,6 +171,8 @@ export function capacityCounts(
 
 export type Status = {
   updatedAt: string;
+  // Seam (deferred): producer identity in the pass record; consumers: status (1).
+  release?: ReleaseIdentity;
   repositories: RepositoryStatus[];
   providers: ProviderStatus[];
   capacity: Capacity;
@@ -248,6 +251,7 @@ export function hostStatus(
   unresolvedRuns: UnresolvedRun[] = [],
   credentials?: Credentials,
   runModels?: RunModel[],
+  release?: ReleaseIdentity,
 ): Status {
   const counts = runningCounts(runs);
   const names = new Set([
@@ -256,6 +260,7 @@ export function hostStatus(
   ]);
   return {
     updatedAt,
+    ...(release && { release }),
     providers,
     capacity: {
       observedAt: updatedAt,

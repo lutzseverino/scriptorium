@@ -7,12 +7,17 @@ import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
+  closeSync,
+  cpSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, sep } from "node:path";
@@ -149,6 +154,166 @@ function write(root: string, files: Record<string, string>) {
     writeFileSync(join(root, path), content);
   }
 }
+
+test("host publishes its process release across updates, restarts and local Git failures", (t) => {
+  const outer = directory(t);
+  const packageRoot = join(outer, "factory");
+  const state = join(outer, "state");
+  const repository = join(import.meta.dirname, "..");
+  const configuration = JSON.parse(
+    readFileSync(
+      join(import.meta.dirname, "fixtures/host-configuration/valid.json"),
+      "utf8",
+    ),
+  );
+  const configPath = join(outer, "host.json");
+  writeFileSync(
+    configPath,
+    JSON.stringify({ ...configuration, stateDirectory: state }),
+  );
+  git(outer, ["init", "--quiet"]);
+  git(outer, ["commit", "--quiet", "--allow-empty", "-m", "unrelated"]);
+  mkdirSync(packageRoot);
+  git(packageRoot, ["init", "--quiet"]);
+  git(packageRoot, ["commit", "--quiet", "--allow-empty", "-m", "running"]);
+  const original = git(packageRoot, ["rev-parse", "HEAD"]).trim();
+  git(packageRoot, ["commit", "--quiet", "--allow-empty", "-m", "updated"]);
+  const updated = git(packageRoot, ["rev-parse", "HEAD"]).trim();
+  writeFileSync(join(packageRoot, ".git", "HEAD"), `${original}\n`);
+
+  cpSync(join(repository, "src"), join(packageRoot, "src"), {
+    recursive: true,
+  });
+  for (const name of [
+    ".agents",
+    "vendor",
+    "node_modules",
+    "operations",
+    "scripts",
+  ])
+    symlinkSync(join(repository, name), join(packageRoot, name), "dir");
+  renameSync(
+    join(packageRoot, "src/host.ts"),
+    join(packageRoot, "src/host-under-test.ts"),
+  );
+  write(packageRoot, {
+    "package.json": JSON.stringify({ type: "module", version: "1.2.3" }),
+    // Keep the production entry point and Git call. Replace only the host's
+    // external operations and stop it once it has published the test passes.
+    "src/host.ts": `
+      import { readFileSync, existsSync, writeFileSync, writeSync } from "node:fs";
+      import { join } from "node:path";
+      import { createHost as realHost } from "./host-under-test.ts";
+      export function createHost(config, registry, ports) {
+        const host = realHost({ ...config, repositories: [] }, registry, {
+          ...ports,
+          readUsage: async () => null,
+          stopSandboxes() {},
+          imageStorageStatus: undefined,
+          retainImages: async () => ({ removed: [], problems: [] }),
+          pruneBuildCache: async () => null,
+          report: (line) => console.error(line),
+        });
+        const path = join(config.stateDirectory, "status.json");
+        const record = () => existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
+        const before = record();
+        return {
+          ...host,
+          async tick() {
+            await host.tick();
+            const first = record();
+            const updated = process.env.FACTORY_TEST_UPDATED_HEAD;
+            if (updated) {
+              writeFileSync(new URL("../package.json", import.meta.url), '{"type":"module","version":"2.0.0"}');
+              writeFileSync(new URL("../.git/HEAD", import.meta.url), updated + "\\n");
+              await host.tick();
+            }
+            writeSync(1, JSON.stringify({ before, first, last: record() }));
+            process.exit(0);
+          },
+        };
+      }
+    `,
+  });
+  const run = (env: NodeJS.ProcessEnv = environment) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [join(packageRoot, "src/main.ts"), configPath],
+        {
+          cwd: outer,
+          env,
+          stdio: ["ignore", "pipe", "pipe"],
+          encoding: "utf8",
+          timeout: 10_000,
+        },
+      ),
+    );
+  const ambient = {
+    ...environment,
+    GIT_DIR: join(outer, ".git"),
+    GIT_WORK_TREE: outer,
+  };
+  const firstProcess = run({ ...ambient, FACTORY_TEST_UPDATED_HEAD: updated });
+  assert.equal(firstProcess.before, null);
+  const first = firstProcess.first.release;
+  assert.deepEqual(first, {
+    version: "1.2.3",
+    commit: original,
+    startedAt: first?.startedAt,
+  });
+  assert.equal(new Date(first.startedAt).toISOString(), first.startedAt);
+  assert.ok(first.startedAt <= firstProcess.first.updatedAt);
+  assert.deepEqual(firstProcess.last.release, first);
+
+  const output = join(outer, "status-output.json");
+  const stdout = openSync(output, "w");
+  try {
+    execFileSync(
+      process.execPath,
+      [join(repository, "src/main.ts"), "status", configPath, "--json"],
+      {
+        cwd: outer,
+        env: { ...ambient, PATH: "" },
+        stdio: ["ignore", stdout, "inherit"],
+        timeout: 10_000,
+      },
+    );
+  } finally {
+    closeSync(stdout);
+  }
+  assert.deepEqual(JSON.parse(readFileSync(output, "utf8")).release, {
+    observation: {
+      state: "last-observed",
+      source: "status.json",
+      at: firstProcess.last.updatedAt,
+    },
+    ...first,
+  });
+
+  const restarted = run();
+  assert.deepEqual(restarted.before, firstProcess.last);
+  assert.deepEqual(restarted.first.release, {
+    version: "2.0.0",
+    commit: updated,
+    startedAt: restarted.first.release.startedAt,
+  });
+  assert.ok(restarted.first.release.startedAt > first.startedAt);
+
+  // A checkout with an unreadable HEAD cannot borrow the parent checkout.
+  writeFileSync(join(packageRoot, ".git", "HEAD"), "invalid HEAD\n");
+  assert.equal(run().first.release.commit, null);
+
+  // An extracted package inside that same checkout has no Git identity.
+  renameSync(join(packageRoot, ".git"), join(packageRoot, "disabled-git"));
+  const extracted = run(ambient).first.release;
+  assert.equal(extracted.version, "2.0.0");
+  assert.equal(extracted.commit, null);
+  assert.equal(
+    new Date(extracted.startedAt).toISOString(),
+    extracted.startedAt,
+  );
+});
 
 const toolchain = "FROM debian:bookworm-slim\n";
 
@@ -2945,6 +3110,7 @@ test("the status file lists each repository's state and its held issues", async 
     unresolvedRuns: _runs,
     runModels: _runModels,
     credentials: _credentials,
+    release: _release,
     modelAdmissions,
     ...repositoryStatus
   } = run.status();

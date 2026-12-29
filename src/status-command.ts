@@ -58,6 +58,11 @@ import {
 import { modelPolicyPaths, type ModelPolicyPath } from "./model-policy.ts";
 import type { UsageWindow } from "./providers/usage.ts";
 import { credentialHealths, type Credentials } from "./credentials.ts";
+import {
+  packageVersion,
+  sourceCommit,
+  type ReleaseIdentity,
+} from "./release-identity.ts";
 
 export const statusUsage =
   "node src/main.ts status <host configuration> [--json] [--live-usage]";
@@ -182,6 +187,7 @@ type ModelAdvice = {
 export type LaunchBudget = {
   version: 1;
   observedAt: string;
+  release: ReleaseObservation;
   models: ModelFacts;
   narrowerModels: NarrowerModel[];
   modelAdvice: ModelAdvice;
@@ -286,6 +292,56 @@ function readObservation(
       ),
     };
   }
+}
+
+type ReleaseObservation = { observation: Observation } & (
+  ReleaseIdentity | { version: null; commit: null; startedAt: null }
+);
+
+function isoInstant(value: unknown): value is string {
+  if (!time(value)) return false;
+  const dateTime =
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.exec(
+      value,
+    )?.[1];
+  // Date.parse also accepts dates that roll into the next month.
+  return (
+    dateTime !== undefined &&
+    new Date(`${dateTime}Z`).toISOString() === `${dateTime}.000Z`
+  );
+}
+
+function readRelease(
+  work: ReturnType<typeof readObservation>,
+  now: Date,
+): ReleaseObservation {
+  const release = object(work.data?.release);
+  const at = work.data?.updatedAt;
+  if (
+    release &&
+    packageVersion(release.version) &&
+    (release.commit === null || sourceCommit(release.commit)) &&
+    isoInstant(release.startedAt) &&
+    isoInstant(at) &&
+    Date.parse(release.startedAt) <= Date.parse(at) &&
+    Date.parse(at) <= now.getTime()
+  )
+    return {
+      observation: { ...work.observation, at },
+      version: release.version,
+      commit: release.commit,
+      startedAt: release.startedAt,
+    };
+  return {
+    observation: unavailable(
+      "status.json",
+      work.observation.problem ??
+        "missing, legacy or inconsistent release observation",
+    ),
+    version: null,
+    commit: null,
+    startedAt: null,
+  };
 }
 
 // Only complete, timestamped observations can establish counts. Old status
@@ -748,6 +804,7 @@ export async function observe(
   const budget = {
     version: 1 as const,
     observedAt,
+    release: readRelease(workFile, now),
     attachmentUploadCredential: {
       configured: configuration.attachmentUploadCredential !== undefined,
     },
@@ -1409,6 +1466,7 @@ export function formatStatus(budget: LaunchBudget): string {
         (key) => `  ${key}=${value(provider[key as keyof BudgetProvider])}`,
       ),
     ]),
+    `release=${JSON.stringify(budget.release)}`,
     `attachment-upload credential configured=${budget.attachmentUploadCredential.configured}`,
     `credentials health=${budget.credentials.health} observedAt=${value(budget.credentials.observedAt)}`,
     ...Object.entries(budget.credentials.providers).map(
