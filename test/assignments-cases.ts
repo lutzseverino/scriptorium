@@ -15,7 +15,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test, type TestContext } from "node:test";
+import {
+  test as nodeTest,
+  type TestContext,
+  type TestFn,
+  type TestOptions,
+} from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -27,6 +32,20 @@ import {
 } from "../src/assignments/schedule.ts";
 import { openStore, type Assignment } from "../src/assignments/store.ts";
 import { readReview, runProcesses } from "../src/assignments/worker.ts";
+
+const cases: [string, TestOptions, TestFn][] = [];
+
+function test(name: string, ...args: [TestFn] | [TestOptions, TestFn]) {
+  cases.push(args.length === 1 ? [name, {}, args[0]] : [name, ...args]);
+}
+
+const shares = [1, 2, 3, 4] as const;
+
+export function registerAssignmentCases(share: (typeof shares)[number]) {
+  // Synchronous CLI calls block each process, so spread cases across files.
+  for (const [index, args] of cases.entries())
+    if (shares[index % shares.length] === share) nodeTest(...args);
+}
 
 const scriptorium = fileURLToPath(
   new URL("../bin/scriptorium", import.meta.url),
