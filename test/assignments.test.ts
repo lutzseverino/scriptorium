@@ -39,7 +39,8 @@ const args = process.argv.slice(2);
 const resumed = args[1] === "resume";
 if (resumed && args.includes("--no-subagents")) process.exit(2);
 const prompt = readFileSync(0, "utf8");
-appendFileSync(process.env.HOME + "/launches", JSON.stringify({ resumed, prompt, args, env: Object.keys(process.env) }) + "\\n");
+const sandbox = args.filter((arg, i) => args[i - 1] === "-c" && !arg.startsWith("model_"));
+appendFileSync(process.env.HOME + "/launches", JSON.stringify({ resumed, prompt, args, sandbox, env: Object.keys(process.env) }) + "\\n");
 if (!resumed) console.log(JSON.stringify({ type: "thread.started", thread_id: "session-1" }));
 const schema = JSON.parse(readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"));
 if (schema.properties.verdict) {
@@ -329,6 +330,8 @@ test("a killed worker is recovered without a duplicate", async (t) => {
     w.launches().map(({ resumed }) => resumed),
     [false, true],
   );
+  for (const { sandbox } of w.launches())
+    assert.deepEqual(sandbox, ['sandbox_mode="read-only"']);
   w.ok(["resume", "A1", "--text", "do: sleep"]);
   const cancelled = w.ok(["cancel", "A1", "--reason", "enough"]);
   assert.equal(cancelled.state, "cancelled");
@@ -762,11 +765,8 @@ test(
     writeFileSync(w.path("home/review-action"), "approve");
     const retries = w.launches();
     assert.equal(retries.length, 7);
-    assert.ok(
-      retries
-        .slice(2)
-        .every(({ args }) => args.includes('sandbox_mode="read-only"')),
-    );
+    for (const { sandbox } of retries.slice(2))
+      assert.deepEqual(sandbox, ['sandbox_mode="read-only"']);
     w.ok(["resume", "A1", "--text", "Correction\ndo: write good corrected"]);
     const done = w.ok(["wait", "A1"]);
     assert.equal(done.state, "completed");
@@ -781,7 +781,12 @@ test(
     assert.equal(w.git("show", "branch-1:good"), "corrected");
     assert.equal(done.failedAttempts, 0);
     assert.equal(launches.length, 9);
-    assert.ok(launches.at(-2).args.includes('sandbox_mode="workspace-write"'));
+    for (const { sandbox } of [launches[0], launches[1], launches.at(-2)])
+      assert.deepEqual(sandbox, [
+        "features.network_proxy=true",
+        'default_permissions="worker"',
+        'permissions.worker={extends=":workspace",network={enabled=true,allow_local_binding=true}}',
+      ]);
     assert.match(launches.at(-2).prompt, /do: write good corrected/);
     assert.deepEqual(
       launches.map(({ resumed }) => resumed),
