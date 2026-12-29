@@ -1244,8 +1244,10 @@ v0.31.0 in served repositories; see the
 
 A triage run's marker is the configured
 [`triageResult.marker`](factory-configuration.md#triage-readiness), so its
-brief backs the readiness it asks for. It then applies the requested labels and
-the state together, and removes a triage run's triage label. A failed write
+brief backs the readiness it asks for. A done or stop triage result applies
+its requested labels and clears the issue's configured workflow stops other
+than the requested state. It preserves the configured wontfix exclusion. A
+done result clears stops after readiness publication succeeds. A failed write
 retries on the next pass without posting the comment again, and the run does
 not settle until both land, so the comment and the labels always agree. Model
 text is contained before it is posted. Only the host cites a filing run, in

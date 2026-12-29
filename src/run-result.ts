@@ -438,8 +438,8 @@ type RunFacts = {
 };
 
 // The comment the host posts for a result, its marker line, and the labels
-// it writes with it: the requested ones before the state, and a triage run's
-// own triage label removed, or every other stop for a carried result.
+// it writes with it: the requested ones before the state, then any stops
+// settled by the result.
 export type ResultPost = {
   comment: string;
   marker: string;
@@ -508,17 +508,15 @@ export function resultPost(
     ...(model && {
       replaceModel: { prefix: configuration.modelLabelPrefix, label: model },
     }),
-    // A carried result settles every stop it answers, such as the reporter
-    // state whose reply started it, so none asks for an answer.
     remove: !triage
       ? []
-      : labels.carried && result.state === labels.carried
-        ? stopLabels(labels).filter(
-            (label) => label !== labels.carried && label !== labels.wontfix,
-          )
-        : labels.triage
+      : result.outcome === "failed"
+        ? labels.triage
           ? [labels.triage]
-          : [],
+          : []
+        : stopLabels(labels).filter(
+            (label) => label !== result.state && label !== labels.wontfix,
+          ),
     ...(publishesContract && {
       triage: {
         run: run.id,

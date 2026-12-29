@@ -242,6 +242,9 @@ checks:
 - **A stop**: a run whose result stops in the reporter, grill, owner or
   carried state, or that ends with the issue in the triage, reporter, grill,
   owner or carried state, releases its claim and leaves the issue there.
+  A done or stop triage result clears the issue's configured workflow stops
+  other than the state it requests. It preserves the configured wontfix
+  exclusion. A done result clears stops after readiness publication succeeds.
   Returning the issue to `labels.ready` resumes the same work and PR on a
   current base, with the same guidance version 2 gives a needs-input resume. A
   review that stopped with its PR marked ready resumes as review.
@@ -250,8 +253,9 @@ checks:
   a duplicate, the ticket whose pull request closes it, or a past rejection
   it adds nothing to. A triage result asks for that configured label with
   `outcome: "stop"` and cites the carrier in its `body`; no other run kind
-  may. The result removes the issue's other stop labels, such as the reporter
-  state whose reply started triage. The run comment keeps that citation,
+  may. The general triage rule applies, so a carried result keeps the carried
+  state and clears stops such as the reporter state whose reply started triage.
+  The run comment keeps that citation,
   mentions nobody and posts no action comment. The issue is excluded as "carried by another record or
   ticket" and is never claimed. Removing the carried label starts nothing; a
   new trusted trigger is needed.

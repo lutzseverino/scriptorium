@@ -1756,8 +1756,8 @@ for (const refused of [false, true]) {
 // A direct ticket under Repo Canon's installed validator, with its first
 // notice, and a triage result accepting `revision`, by default the one that
 // notice names.
-function direct() {
-  const s = setup();
+function direct(configuration = contractConfiguration) {
+  const s = setup(configuration);
   s.fixture.controls.mode = "prepared";
   s.fixture.controls.direct = true;
   s.fixture.issue.body = directTicket;
@@ -1774,7 +1774,7 @@ function direct() {
         revision,
       },
       run,
-      contractConfiguration,
+      configuration,
     );
   return Object.assign(s, { reviewed, accept });
 }
@@ -1784,6 +1784,60 @@ const attestations = (s: ReturnType<typeof direct>) =>
   s.fixture.comments.filter((c) =>
     c.body.includes("<!-- repo-canon:review-attestation "),
   );
+
+for (const route of ["prepared", "body", "accepted revision"] as const)
+  test(`${route} v5 publication settles stops only after the readiness grant`, async () => {
+    const configuration = {
+      ...contractConfiguration,
+      labels: {
+        ...contractConfiguration.labels,
+        reporter: "state:reporter",
+        wontfix: "wontfix",
+      },
+    };
+    const acceptance =
+      route === "accepted revision" ? direct(configuration) : undefined;
+    const s = acceptance ?? setup(configuration);
+    s.fixture.controls.mode = route === "body" ? "body" : "prepared";
+    s.fixture.controls.direct = true;
+    s.fixture.issue.labels.push("state:reporter", "wontfix");
+    s.fixture.evaluate();
+    const tracker = s.connection.issueTracker;
+    const addLabels = tracker.addLabels;
+    tracker.addLabels = async (number, labels) => {
+      if (labels.includes("state:ready")) s.fixture.controls.evaluation = false;
+      await addLabels(number, labels);
+    };
+    const result = acceptance?.accept() ?? post(configuration);
+    const publish = () => s.platform().postResult(4, result, s.resume());
+
+    assert.equal(await publish(), null);
+    const application = s.fixture.changes.find(
+      ({ label }) => label === "state:ready",
+    );
+    assert.ok(application);
+    assert.ok(s.fixture.issue.labels.includes("state:triage"));
+    assert.ok(s.fixture.issue.labels.includes("state:reporter"));
+    assert.ok(!s.fixture.writes.some((write) => write.startsWith("remove ")));
+
+    s.fixture.controls.evaluation = true;
+    s.fixture.evaluate({
+      kind: "labeled",
+      actor: application.actor,
+      label: application.label,
+    });
+    assert.equal(s.fixture.result!.format, grantResultFormat);
+    assert.equal(s.fixture.result!.grant.status, "current");
+    const link = await publish();
+    assert.ok(link);
+    assert.equal(await publish(), link);
+    assert.ok(s.fixture.issue.labels.includes("wontfix"));
+    assert.ok(s.fixture.issue.labels.includes("state:ready"));
+    assert.deepEqual(
+      s.fixture.writes.filter((write) => write.startsWith("remove ")),
+      ["remove state:triage", "remove state:reporter"],
+    );
+  });
 
 test("resuming a refused direct acceptance preserves a maintainer's later application", async () => {
   const s = direct();

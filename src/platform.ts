@@ -686,7 +686,10 @@ export function repositoryPlatform(
 
   async function finishResultLabels(issue: number, post: ResultPost) {
     await postResultLabels(issueTracker, issue, post);
-    for (const label of post.remove) await remove(issue, label);
+    if (!post.remove.length) return;
+    const { labels } = await issueTracker.issue(issue);
+    for (const label of post.remove)
+      if (labels.includes(label)) await remove(issue, label);
   }
 
   // GraphQL's viewer also identifies an installation token, for which the

@@ -480,7 +480,11 @@ test("the result body leads, followed by the disclosure footer and unchanged mar
     v3,
   );
   assert.deepEqual(post.add, ["model:claude-opus-5-5", "state:ready"]);
-  assert.deepEqual(post.remove, ["state:triage"]);
+  assert.deepEqual(post.remove, [
+    "state:triage",
+    "state:reporter",
+    "state:owner",
+  ]);
   assert.equal(
     post.triage?.brief,
     post.comment.slice(0, -post.marker.length - 1),
@@ -852,6 +856,63 @@ test("only a done triage result accepts an exact revision, which its post carrie
     ],
   ] as const)
     assert.equal(invalid(value, kind), problem);
+});
+
+test("only successful triage results settle other workflow stops", () => {
+  const run = {
+    id: "run-1",
+    provider: "codex",
+    model: "gpt-6.1-sol",
+    effort: "high",
+    attempt: 1,
+  };
+  const configuration = {
+    ...v3,
+    labels: {
+      ...v3.labels,
+      grill: "state:grill",
+      carried: "state:carried",
+      wontfix: "wontfix",
+    },
+  };
+  const labels = [
+    "state:triage",
+    "state:reporter",
+    "state:grill",
+    "state:owner",
+    "state:carried",
+    "wontfix",
+  ];
+  const stop = {
+    outcome: "stop",
+    state: "state:owner",
+    body: "Which API?",
+  } as const;
+  assert.deepEqual(
+    postedLabels(
+      labels,
+      resultPost(stop, { ...run, kind: "triage" }, configuration),
+    ),
+    ["state:owner", "wontfix"],
+  );
+  const failure = {
+    outcome: "failed",
+    reason: "no access",
+    body: "No access.",
+  } as const;
+  assert.deepEqual(
+    resultPost(failure, { ...run, kind: "triage" }, configuration).remove,
+    ["state:triage"],
+  );
+  for (const kind of ["implement", "review"] as const)
+    assert.deepEqual(
+      resultPost(stop, { ...run, kind }, configuration).remove,
+      [],
+    );
+  assert.deepEqual(
+    resultPost(stop, { ...run, kind: "implement" }, v2).remove,
+    [],
+  );
 });
 
 test("posted triage labels keep exactly the chosen model in the host's view", () => {
