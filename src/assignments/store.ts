@@ -153,6 +153,20 @@ export function stateHome(environment: NodeJS.ProcessEnv): string {
   );
 }
 
+export type Change<Result> = (
+  snapshot: Snapshot,
+  write: {
+    insert(assignment: Omit<Assignment, "id">): Assignment;
+    save(assignment: Assignment): void;
+    hold(group: string, reason: string | null): void;
+    event(
+      assignment: number | null,
+      session: string | null,
+      event: string,
+    ): void;
+  },
+) => Result;
+
 export type Store = ReturnType<typeof openStore>;
 
 export function openStore(home: string) {
@@ -198,21 +212,7 @@ export function openStore(home: string) {
     read,
     // Runs `change` over one consistent snapshot and commits it whole, or
     // leaves everything unchanged when it throws.
-    change<Result>(
-      change: (
-        snapshot: Snapshot,
-        write: {
-          insert(assignment: Omit<Assignment, "id">): Assignment;
-          save(assignment: Assignment): void;
-          hold(group: string, reason: string | null): void;
-          event(
-            assignment: number | null,
-            session: string | null,
-            event: string,
-          ): void;
-        },
-      ) => Result,
-    ): Result {
+    change<Result>(change: Change<Result>): Result {
       database.exec("BEGIN IMMEDIATE");
       try {
         const result = change(read(), {

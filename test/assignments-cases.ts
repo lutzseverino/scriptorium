@@ -1255,3 +1255,54 @@ test("low disk is visible and retryable before the first attempt", (t) => {
   assert.equal(finished.state, "completed");
   assert.equal(finished.attempts.length, 1);
 });
+
+test("child and root waits sleep through an automatic check retry", async (t) => {
+  const w = reclamationWorld(t);
+  w.submit(
+    w.submission("say root", {
+      operation: "outcome",
+      branch: undefined,
+      check: undefined,
+    }),
+  );
+  // With a free slot, the retry may be accepted inside the transaction
+  // but must be running at commit, when either wait could see it.
+  const database = new DatabaseSync(w.path("state/assignments.sqlite"));
+  database.exec(`
+    CREATE TABLE allowed (state TEXT PRIMARY KEY);
+    INSERT INTO allowed VALUES ('running');
+    CREATE TABLE retry (
+      state TEXT REFERENCES allowed(state) DEFERRABLE INITIALLY DEFERRED
+    );
+    CREATE TRIGGER check_retry AFTER UPDATE ON assignments
+    WHEN json_extract(NEW.document, '$.failedAttempts') = 1
+    BEGIN
+      DELETE FROM retry;
+      INSERT INTO retry VALUES (json_extract(NEW.document, '$.state'));
+    END;
+  `);
+  database.close();
+
+  w.submit(w.submission("write good private", { root: "A1", check: "false" }));
+  const [child, root] = await Promise.all(
+    ["A2", "A1"].map((id) => w.background(["wait", id, "--json"])),
+  );
+  for (const result of [JSON.parse(child), JSON.parse(root).work[0]]) {
+    assert.equal(result.state, "needs_input", result.next?.instruction);
+    assert.equal(result.next.reason, "attempt_limit");
+    assert.equal(result.failedAttempts, 2);
+  }
+});
+
+test("wait surfaces a check retry stranded without a worker", (t) => {
+  const w = reclamationWorld(t);
+  // Withdraw capacity during the first check, before the runner dispatches.
+  w.submit(
+    w.submission("write good private", {
+      check: `echo '{"workers":0}' > "$SCRIPTORIUM_HOME/config.json"; false`,
+    }),
+  );
+  const queued = w.ok(["wait", "A1"]);
+  assert.equal(queued.next.reason, "blocked");
+  assert.equal(queued.failedAttempts, 1);
+});

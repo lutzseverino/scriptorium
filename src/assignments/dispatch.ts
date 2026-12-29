@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readStorageFilesystem } from "../storage-filesystem.ts";
 import { eligible } from "./schedule.ts";
-import { label, type Store } from "./store.ts";
+import { label, type Change, type Store } from "./store.ts";
 
 const minimumFreeBytes = 1024 ** 3;
 
@@ -30,9 +30,12 @@ function lowDisk(home: string, filesystem: typeof readStorageFilesystem) {
 export function dispatch(
   store: Store,
   filesystem = readStorageFilesystem,
+  finish?: Change<void>,
 ): void {
   const { workers } = store.settings();
   const reserved = store.change((snapshot, write) => {
+    // A wait must never see a retry queued between failure and reservation.
+    finish?.(snapshot, write);
     const running = snapshot.assignments.filter(
       ({ state }) => state === "running",
     ).length;
