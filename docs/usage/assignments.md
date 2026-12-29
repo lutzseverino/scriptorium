@@ -83,8 +83,12 @@ runner's check command can write to a disposable copy. The reviewer can run
 checks that work in its read-only snapshot.
 
 `show` and `wait` display the verdict and the exact base and head it covers.
-A different pair needs a new verdict, including after fixes or an external
-branch move. Plain `implement` and `run` report `review: null`. A missing,
+If a requested revision moves or disappears, the verdict stays in the attempt
+history and `review` becomes null while the pair is stale. This includes a
+combined assignment's base (a named revision, an assignment result or the
+default `HEAD`) and its published branch. To review a different pair, submit
+a new `review` with a new key and the desired base and head. Use commit IDs
+when the review should stay tied to those commits as branches move. Plain `implement` and `run` report `review: null`. A missing,
 invalid or interrupted review remains pending. Use `scriptorium resume <A>`
 to request a fresh review of the saved pair, with the tested change carried
 forward for `implement_and_review`.
@@ -115,8 +119,9 @@ intervening. A stalled worker still owns its work.
 
 A combined review rejection sends its findings to the implementer on the
 same private branch. The runner checks the fixes and requests fresh review
-before publishing. Check failures and combined review rejections share the
-two-failed-attempt limit. At the limit the assignment asks the owner a
+before publishing. A fix attempt that leaves the rejected commit unchanged
+uses one failed attempt without another review. It shares the
+two-failed-attempt limit with check failures and combined review rejections. At the limit the assignment asks the owner a
 question, and answering allows one more attempt. Pending reviews use none of
 that budget.
 

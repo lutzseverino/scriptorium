@@ -2,7 +2,7 @@
 // and publishes the result, records it, then starts the next eligible work.
 // It outlives the command that started it. Every record it makes requires its
 // run token, so a runner replaced by recovery or cancellation changes nothing.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dispatch } from "./dispatch.ts";
 import { find } from "./schedule.ts";
@@ -11,6 +11,7 @@ import {
   label,
   openStore,
   type Assignment,
+  type Review,
   type Run,
   type Store,
 } from "./store.ts";
@@ -101,15 +102,28 @@ async function execute(store: Store, id: number, token: string) {
       git: join(directory, "review-copy", "git"),
     };
     const diff = join(reviewDirectory, "change.diff");
-    const log = join(combined ? directory : reviewDirectory, "checks.log");
+    // A correction can start a new run while the checked pair stays the same.
+    const checkedRun = combined
+      ? assignment.runs.findLast(
+          (run) =>
+            run.revision === pair.head &&
+            existsSync(join(store.runDirectory(id, run.number), "checks.log")),
+        )
+      : null;
+    const evidence = join(
+      checkedRun ? store.runDirectory(id, checkedRun.number) : reviewDirectory,
+      "checks.log",
+    );
     let checks = assignment.checks;
     try {
+      if (combined && !checkedRun)
+        throw new Error("the tested head has no check log");
       discard(snapshot);
       mkdirSync(reviewDirectory, { recursive: true });
       if (!combined && assignment.check) {
         prepare(snapshot, source, null, pair.head);
         const checked = check(assignment.check, snapshot, store.home);
-        writeFileSync(log, checked.output);
+        writeFileSync(evidence, checked.output);
         checks = checked.passed ? "passed" : "failed";
         discard(snapshot);
       }
@@ -126,7 +140,7 @@ async function execute(store: Store, id: number, token: string) {
           ...pair,
           diff,
           checkEvidence: assignment.check
-            ? `The runner checked this exact head with \`${assignment.check}\`. Result: ${checks}. Read ${log} for the full output. A failed check blocks approval.`
+            ? `The runner checked this exact head with \`${assignment.check}\`. Result: ${checks}. Read ${evidence} for the full output. A failed check blocks approval.`
             : "No check command was supplied. Run appropriate read-only checks and describe what you verified.",
         },
       });
@@ -158,17 +172,11 @@ async function execute(store: Store, id: number, token: string) {
         current.reviewPending = false;
         current.checks = checks;
         if (combined && verdict.verdict === "rejected") {
-          const findings = verdict.findings
-            .map(
-              ({ requirement, reproduce, expected }) =>
-                `Failed requirement: ${requirement}\nReproduce: ${reproduce}\nExpected: ${expected}`,
-            )
-            .join("\n\n");
           return failed(
             current,
             run,
             "review_rejected",
-            `Independent review rejected ${pair.base}..${pair.head}. Fix these findings on the current branch.\n\n${findings}`,
+            rejectionInstruction(verdict),
             "Independent review rejected the change.",
           );
         }
@@ -267,6 +275,30 @@ async function execute(store: Store, id: number, token: string) {
       stop("no_change", output.summary);
       return;
     }
+    const rejected =
+      combined &&
+      assignment.runs.findLast(
+        ({ review }) =>
+          review?.verdict === "rejected" &&
+          review.base === assignment.baseRevision &&
+          review.head === head,
+      )?.review;
+    if (rejected) {
+      record((assignment, run) => {
+        assignment.head = head;
+        assignment.checks = "passed";
+        assignment.result = output.summary;
+        assignment.review = rejected;
+        return failed(
+          assignment,
+          run,
+          "review_unchanged",
+          `The previous attempt left the rejected commit unchanged.\n\n${rejectionInstruction(rejected)}`,
+          "The implementer left the rejected commit unchanged.",
+        );
+      });
+      return;
+    }
     const checking = combined
       ? {
           tree: join(directory, "checking", "repository"),
@@ -342,6 +374,16 @@ function baseOf(store: Store, assignment: Assignment): string {
     assignment.target,
     source ? (find(store.read(), Number(source[1])).head ?? base) : base,
   );
+}
+
+function rejectionInstruction(review: Review): string {
+  const findings = review.findings
+    .map(
+      ({ requirement, reproduce, expected }) =>
+        `Failed requirement: ${requirement}\nReproduce: ${reproduce}\nExpected: ${expected}`,
+    )
+    .join("\n\n");
+  return `Independent review rejected ${review.base}..${review.head}. Fix these findings on the current branch.\n\n${findings}`;
 }
 
 function questionId(assignment: Assignment): string {

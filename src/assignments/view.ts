@@ -12,8 +12,13 @@ import {
   scope,
   settled,
 } from "./schedule.ts";
-import { label, type Assignment, type Snapshot, type Store } from "./store.ts";
-
+import {
+  label,
+  type Assignment,
+  type Snapshot,
+  type Store,
+  type Submission,
+} from "./store.ts";
 import { resolveRevision } from "./workspace.ts";
 
 type Next = { reason: string; instruction: string };
@@ -122,11 +127,29 @@ function next(
   return null;
 }
 
-function publishedHeadMatches(assignment: Assignment): boolean {
+function requestedPairMatches(
+  snapshot: Snapshot,
+  assignment: Assignment,
+): boolean {
+  const request = JSON.parse(assignment.submission) as Submission;
   try {
+    const source =
+      assignment.operation === "implement_and_review" &&
+      /^A(\d+)$/.exec(request.base ?? "");
+    const base = source
+      ? find(snapshot, Number(source[1])).head
+      : resolveRevision(assignment.target, request.base ?? "HEAD");
+    if (base !== assignment.baseRevision) return false;
+    const head =
+      assignment.operation === "review"
+        ? request.head
+        : assignment.state === "completed"
+          ? `refs/heads/${assignment.branch}`
+          : null;
     return (
-      resolveRevision(assignment.target, `refs/heads/${assignment.branch}`) ===
-      assignment.head
+      head === null ||
+      (head !== undefined &&
+        resolveRevision(assignment.target, head) === assignment.head)
     );
   } catch {
     return false;
@@ -147,9 +170,7 @@ export function describe(
     !!review &&
     (review.base !== assignment.baseRevision ||
       review.head !== assignment.head ||
-      (assignment.operation === "implement_and_review" &&
-        assignment.state === "completed" &&
-        !publishedHeadMatches(assignment)));
+      !requestedPairMatches(snapshot, assignment));
   return {
     assignment: label(assignment.id),
     title: assignment.title,

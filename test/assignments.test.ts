@@ -50,15 +50,17 @@ if (schema.properties.verdict) {
       diff.trim() !== git("diff", "--binary", base, head, "--")) process.exit(2);
   const path = process.env.HOME + "/review-action";
   const action = existsSync(path) ? readFileSync(path, "utf8") : "approve";
+  const log = /Read (.+?checks\\.log) for the full output/.exec(prompt);
+  if (!log || readFileSync(log[1], "utf8").trim() !== "review evidence") process.exit(3);
   if (action === "missing") process.exit(0);
-  const rejected = action === "reject" || action === "incomplete";
+  const rejected = action === "reject" || action === "incomplete" || action === "no-fix";
   writeFileSync(args[args.indexOf("-o") + 1], JSON.stringify({
     base, head: action === "stale" ? base : head,
     verdict: rejected ? "rejected" : "approved",
     summary: "review summary",
     findings: rejected ? [{
       requirement: "return receipts",
-      reproduce: "do: write good fixed",
+      reproduce: action === "no-fix" ? "do: say unchanged" : "do: write good fixed",
       expected: action === "incomplete" ? "" : "a receipt",
     }] : [],
   }));
@@ -113,12 +115,7 @@ function world(t: TestContext) {
     path("home/.gitconfig"),
     "[user]\n\tname = Test\n\temail = test@example.com\n",
   );
-  try {
-    git("init", "--quiet", "--initial-branch=main");
-  } catch (error) {
-    rmSync(root, { recursive: true, force: true });
-    throw error;
-  }
+  git("init", "--quiet", "--initial-branch=main");
   writeFileSync(path("repository/base.txt"), "base\n");
   git("add", ".");
   git(
@@ -347,12 +344,24 @@ test(
     };
     w.ok(["submit", "--input", "-"], w.submission("nothing", outcome));
     w.submit(w.submission("write good 1", { root: "A1", group: "g" }));
-    w.submit(w.submission("write next 2", { root: "A1", base: "A2" }));
+    w.submit(
+      w.submission("write next 2", {
+        root: "A1",
+        base: "A2",
+        operation: "implement_and_review",
+        check: "test -f good && echo review evidence",
+      }),
+    );
     // One wait for each of the two results.
     w.ok(["wait", "A1"]);
     const settled = w.ok(["wait", "A1"]);
     assert.equal(settled.next.reason, "closing_reply_due");
     assert.equal(w.git("show", "branch-3:good"), "1");
+    assert.equal(w.ok(["show", "A3"]).review.verdict, "approved");
+    w.ok(["resume", "A2", "--text", "do: write good amended"]);
+    w.ok(["wait", "A2"]);
+    assert.equal(w.ok(["show", "A3"]).reviewStale, true);
+    assert.equal(w.ok(["show", "A3"]).review, null);
 
     w.ok(["hold", "g", "--reason", "frozen"]);
     w.submit(w.submission("write good 3", { root: "A1", group: "g" }));
@@ -478,6 +487,7 @@ test("a wake leaves a result actionable until judged, even across takeover", (t)
     w.ok(["resume", "A2", "--text", "do: say corrected"], "", "two");
     const corrected = w.ok(["wait", "A2"], "", "two");
     assert.equal(corrected.next.reason, "result_due");
+    assert.equal(corrected.review, null);
     assert.match(w.refused(handle, "", "two"), /run 2/);
     w.ok(["handled", "A2", "--if-current", "2"], "", "two");
     assert.deepEqual(w.ok(["status"]).needsAttention, []);
@@ -560,177 +570,230 @@ test("review output requires the exact pair and actionable rejection findings", 
   }
 });
 
-test("standalone review pins commits, serves the verdict and preserves the checkout", (t) => {
-  const w = world(t);
-  fakeCheck(w);
-  const base = w.git("rev-parse", "HEAD");
-  w.git("branch", "comparison", base);
-  writeFileSync(w.path("repository/base.txt"), "committed head\n");
-  w.git(
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.com",
-    "commit",
-    "-am",
-    "change",
-  );
-  const head = w.git("rev-parse", "HEAD");
-  writeFileSync(w.path("repository/base.txt"), "dirty checkout\n");
-  writeFileSync(w.path("home/review-action"), "reject");
-  w.submit(
-    w.submission("unused", {
-      operation: "review",
-      branch: undefined,
-      check: "test -f base.txt && touch check-artifact",
-      base: "comparison",
-      head: "HEAD",
-      intent: "Extra acceptance criterion",
-      references: ["receipt guide"],
-    }),
-  );
-  const done = w.ok(["wait", "A1"]);
-  assert.equal(done.state, "completed");
-  assert.equal(done.failedAttempts, 0);
-  assert.equal(done.checks, "passed");
-  assert.deepEqual(done.review, {
-    base,
-    head,
-    verdict: "rejected",
-    summary: "review summary",
-    findings: [
-      {
-        requirement: "return receipts",
-        reproduce: "do: write good fixed",
-        expected: "a receipt",
-      },
-    ],
-  });
-  assert.match(w.plain(["show", "A1"]), /Failed requirement: return receipts/);
-  assert.match(
-    w.launches()[0].prompt,
-    /Extra acceptance criterion[\s\S]*receipt guide/,
-  );
-  assert.equal(w.git("rev-parse", "HEAD"), head);
-  assert.equal(
-    readFileSync(w.path("repository/base.txt"), "utf8"),
-    "dirty checkout\n",
-  );
-});
-
-function fakeCheck(w: ReturnType<typeof world>) {
-  if (checksRun) return;
-  writeFileSync(
-    w.path("bin/bwrap"),
-    `#!/usr/bin/env node
-const args = process.argv.slice(2);
-const result = require("node:child_process").spawnSync(
-  args[args.indexOf("--") + 1], args.slice(args.indexOf("--") + 2),
-  { cwd: args[args.indexOf("--chdir") + 1], stdio: "inherit" },
+test(
+  "standalone review pins commits, serves the verdict and preserves the checkout",
+  needsSandbox,
+  (t) => {
+    const w = world(t);
+    const base = w.git("rev-parse", "HEAD");
+    w.git("branch", "comparison", base);
+    writeFileSync(w.path("repository/base.txt"), "committed head\n");
+    w.git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-am",
+      "change",
+    );
+    const head = w.git("rev-parse", "HEAD");
+    w.git("branch", "candidate", head);
+    writeFileSync(w.path("repository/base.txt"), "dirty checkout\n");
+    writeFileSync(w.path("home/review-action"), "reject");
+    w.submit(
+      w.submission("unused", {
+        operation: "review",
+        branch: undefined,
+        check:
+          "test -f base.txt && touch check-artifact && echo review evidence",
+        base: "comparison",
+        head: "candidate",
+        intent: "Extra acceptance criterion",
+        references: ["receipt guide"],
+      }),
+    );
+    const done = w.ok(["wait", "A1"]);
+    assert.equal(done.state, "completed");
+    assert.equal(done.failedAttempts, 0);
+    assert.equal(done.checks, "passed");
+    assert.deepEqual(done.review, {
+      base,
+      head,
+      verdict: "rejected",
+      summary: "review summary",
+      findings: [
+        {
+          requirement: "return receipts",
+          reproduce: "do: write good fixed",
+          expected: "a receipt",
+        },
+      ],
+    });
+    assert.match(
+      w.plain(["show", "A1"]),
+      /Failed requirement: return receipts/,
+    );
+    assert.match(
+      w.launches()[0].prompt,
+      /Extra acceptance criterion[\s\S]*receipt guide/,
+    );
+    assert.equal(w.git("rev-parse", "HEAD"), head);
+    assert.equal(
+      readFileSync(w.path("repository/base.txt"), "utf8"),
+      "dirty checkout\n",
+    );
+    for (const [ref, moved, pinned] of [
+      ["comparison", head, base],
+      ["candidate", base, head],
+    ]) {
+      w.git("branch", "-f", ref, moved);
+      const stale = w.ok(["show", "A1"]);
+      assert.equal(stale.review, null);
+      assert.equal(stale.reviewStale, true);
+      assert.deepEqual(stale.attempts.at(-1).review, done.review);
+      w.git("branch", "-D", ref);
+      assert.equal(w.ok(["show", "A1"]).reviewStale, true);
+      w.git("branch", ref, pinned);
+      assert.deepEqual(w.ok(["show", "A1"]).review, done.review);
+    }
+  },
 );
-process.exit(result.status ?? 1);
-`,
-    { mode: 0o755 },
-  );
-}
 
-test("combined review recovers only the reviewer and discards invalid and interrupted output", async (t) => {
-  const w = world(t);
-  fakeCheck(w);
-  writeFileSync(w.path("home/review-action"), "sleep");
-  w.submit(
-    w.submission("ask", {
-      operation: "implement_and_review",
-      intent: "Initial intent",
-    }),
-  );
-  const asked = w.ok(["wait", "A1"]);
-  w.ok([
-    "answer",
-    asked.question.id,
-    "--text",
-    "Clarification\ndo: write good first",
-  ]);
-  const db = openStore(w.path("state"));
-  t.after(() => db.close());
-  const run = db.read().assignments[0].runs.at(-1)!;
-  const output = w.path(
-    `state/runs/A1/${run.number}/reviews/${run.token}/output.json`,
-  );
-  for (let tries = 0; !existsSync(output) && tries < 200; tries++)
-    await delay(50);
-  assert.ok(existsSync(output));
-  for (const pid of runProcesses(run.token)) process.kill(pid, "SIGKILL");
-  for (let tries = 0; runProcesses(run.token).length && tries < 100; tries++)
-    await delay(50);
-  for (const invalid of ["missing", "stale", "incomplete", "failed-exit"]) {
-    writeFileSync(w.path("home/review-action"), invalid);
-    w.ok(["resume", "A1"]);
-    const pending = w.ok(["wait", "A1"]);
-    assert.equal(pending.next.reason, "review_pending");
-    assert.equal(pending.reviewPending, true);
-    assert.equal(pending.review, null);
-    assert.equal(pending.failedAttempts, 0);
-    assert.equal(w.git("branch", "--list", "branch-1"), "");
-  }
-  writeFileSync(w.path("home/review-action"), "approve");
-  w.ok(["resume", "A1", "--text", "Correction for the same change"]);
-  const done = w.ok(["wait", "A1"]);
-  assert.equal(done.state, "completed");
-  assert.equal(done.review.head, done.head);
-  assert.equal(done.review.base, done.base);
-  assert.equal(done.review.verdict, "approved");
-  assert.equal(w.git("rev-parse", "branch-1"), done.head);
-  const launches = w.launches();
-  assert.equal(launches.length, 8);
-  assert.deepEqual(
-    launches.map(({ resumed }) => resumed),
-    [false, true, false, false, false, false, false, false],
-  );
-  assert.match(
-    launches.at(-1).prompt,
-    /Initial intent[\s\S]*Clarification[\s\S]*Correction for the same change/,
-  );
-  assert.match(launches.at(-1).prompt, /Result: passed/);
-  w.git("branch", "-f", "branch-1", done.base);
-  const moved = w.ok(["show", "A1"]);
-  assert.equal(moved.review, null);
-  assert.equal(moved.reviewStale, true);
-  assert.equal(moved.attempts.at(-1).review.head, done.head);
-});
+test(
+  "combined review recovers only the reviewer and discards invalid and interrupted output",
+  needsSandbox,
+  async (t) => {
+    const w = world(t);
+    writeFileSync(w.path("home/review-action"), "sleep");
+    w.submit(
+      w.submission("ask", {
+        operation: "implement_and_review",
+        intent: "Initial intent",
+        check: "test -f good && echo review evidence",
+      }),
+    );
+    const asked = w.ok(["wait", "A1"]);
+    w.ok([
+      "answer",
+      asked.question.id,
+      "--text",
+      "Clarification\ndo: write good first",
+    ]);
+    const db = openStore(w.path("state"));
+    t.after(() => db.close());
+    const run = db.read().assignments[0].runs.at(-1)!;
+    const output = w.path(
+      `state/runs/A1/${run.number}/reviews/${run.token}/output.json`,
+    );
+    for (let tries = 0; !existsSync(output) && tries < 200; tries++)
+      await delay(50);
+    assert.ok(existsSync(output));
+    for (const pid of runProcesses(run.token)) process.kill(pid, "SIGKILL");
+    for (let tries = 0; runProcesses(run.token).length && tries < 100; tries++)
+      await delay(50);
+    for (const invalid of ["missing", "stale", "incomplete", "failed-exit"]) {
+      writeFileSync(w.path("home/review-action"), invalid);
+      w.ok(["resume", "A1"]);
+      const pending = w.ok(["wait", "A1"]);
+      assert.equal(pending.next.reason, "review_pending");
+      assert.equal(pending.reviewPending, true);
+      assert.equal(pending.review, null);
+      assert.equal(pending.failedAttempts, 0);
+      assert.equal(w.git("branch", "--list", "branch-1"), "");
+    }
+    writeFileSync(w.path("home/review-action"), "approve");
+    w.ok(["resume", "A1", "--text", "Correction for the same change"]);
+    const done = w.ok(["wait", "A1"]);
+    assert.equal(done.state, "completed");
+    assert.equal(done.review.head, done.head);
+    assert.equal(done.review.base, done.base);
+    assert.equal(done.review.verdict, "approved");
+    assert.equal(w.git("rev-parse", "branch-1"), done.head);
+    const launches = w.launches();
+    assert.equal(launches.length, 8);
+    assert.deepEqual(
+      launches.map(({ resumed }) => resumed),
+      [false, true, false, false, false, false, false, false],
+    );
+    assert.match(
+      launches.at(-1).prompt,
+      /Initial intent[\s\S]*Clarification[\s\S]*Correction for the same change/,
+    );
+    assert.match(launches.at(-1).prompt, /Result: passed/);
+    w.git("update-ref", "HEAD", done.head);
+    assert.equal(w.ok(["show", "A1"]).review, null);
+    assert.equal(w.ok(["show", "A1"]).reviewStale, true);
+    w.git("update-ref", "HEAD", done.base);
+    assert.equal(w.ok(["show", "A1"]).review.verdict, "approved");
+    w.git("branch", "-f", "branch-1", done.base);
+    const moved = w.ok(["show", "A1"]);
+    assert.equal(moved.review, null);
+    assert.equal(moved.reviewStale, true);
+    assert.equal(moved.attempts.at(-1).review.head, done.head);
+  },
+);
 
-test("a rejection and a failed fix check share the attempt limit", (t) => {
-  const w = world(t);
-  fakeCheck(w);
-  writeFileSync(w.path("home/review-action"), "reject");
-  w.submit(
-    w.submission("write good initial", {
-      operation: "implement_and_review",
-      check: "test -f good && test $(cat good) != fixed",
-    }),
-  );
-  const limited = w.ok(["wait", "A1"]);
-  assert.equal(limited.question.recipient, "owner");
-  assert.equal(limited.failedAttempts, 2);
-  assert.equal(limited.review, null);
-  assert.equal(limited.attempts[0].review.verdict, "rejected");
-  assert.deepEqual(
-    limited.attempts.map(({ outcome }: { outcome: string }) => outcome),
-    ["review_rejected", "checks_failed"],
-  );
-  assert.match(
-    w.launches()[2].prompt,
-    /Failed requirement: return receipts[\s\S]*Expected: a receipt/,
-  );
-  writeFileSync(w.path("home/review-action"), "approve");
-  w.ok(["answer", limited.question.id, "--text", "do: write good final"]);
-  const done = w.ok(["wait", "A1"]);
-  assert.equal(done.review.verdict, "approved");
-  assert.equal(done.review.head, w.git("rev-parse", "branch-1"));
-  assert.equal(w.git("show", "branch-1:good"), "final");
-  assert.notEqual(done.review.head, limited.attempts[0].revision);
-  assert.equal(w.launches().at(-1).resumed, false);
-});
+test(
+  "a rejection and a failed fix check share the attempt limit",
+  needsSandbox,
+  (t) => {
+    const w = world(t);
+    writeFileSync(w.path("home/review-action"), "reject");
+    w.submit(
+      w.submission("write good initial", {
+        operation: "implement_and_review",
+        check:
+          "test -f good && test $(cat good) != fixed && echo review evidence",
+      }),
+    );
+    const limited = w.ok(["wait", "A1"]);
+    assert.equal(limited.question.recipient, "owner");
+    assert.equal(limited.failedAttempts, 2);
+    assert.equal(limited.review, null);
+    assert.equal(limited.attempts[0].review.verdict, "rejected");
+    assert.deepEqual(
+      limited.attempts.map(({ outcome }: { outcome: string }) => outcome),
+      ["review_rejected", "checks_failed"],
+    );
+    assert.match(
+      w.launches()[2].prompt,
+      /Failed requirement: return receipts[\s\S]*Expected: a receipt/,
+    );
+    writeFileSync(w.path("home/review-action"), "approve");
+    w.ok(["answer", limited.question.id, "--text", "do: write good final"]);
+    const done = w.ok(["wait", "A1"]);
+    assert.equal(done.review.verdict, "approved");
+    assert.equal(done.review.head, w.git("rev-parse", "branch-1"));
+    assert.equal(w.git("show", "branch-1:good"), "final");
+    assert.notEqual(done.review.head, limited.attempts[0].revision);
+    assert.equal(w.launches().at(-1).resumed, false);
+  },
+);
+
+test(
+  "an unchanged rejected head costs a fix attempt without launching review",
+  needsSandbox,
+  (t) => {
+    const w = world(t);
+    const base = w.git("rev-parse", "HEAD");
+    w.git("branch", "comparison", base);
+    writeFileSync(w.path("home/review-action"), "no-fix");
+    w.submit(
+      w.submission("write good initial", {
+        operation: "implement_and_review",
+        base: "comparison",
+        check: "test -f good && echo review evidence",
+      }),
+    );
+    const limited = w.ok(["wait", "A1"]);
+    assert.equal(limited.question.recipient, "owner");
+    assert.equal(limited.failedAttempts, 2);
+    assert.equal(limited.attempts[1].outcome, "review_unchanged");
+    assert.equal(limited.attempts[1].revision, limited.attempts[0].revision);
+    assert.equal(limited.review.verdict, "rejected");
+    assert.equal(w.launches().length, 3);
+
+    writeFileSync(w.path("home/review-action"), "approve");
+    w.ok(["answer", limited.question.id, "--text", "do: write good final"]);
+    const done = w.ok(["wait", "A1"]);
+    assert.equal(done.review.verdict, "approved");
+    assert.equal(w.git("rev-parse", "branch-1"), done.head);
+    w.git("branch", "-f", "comparison", done.head);
+    assert.equal(w.ok(["show", "A1"]).reviewStale, true);
+    assert.equal(w.ok(["show", "A1"]).review, null);
+  },
+);
 
 test("a wait on a root returns each result once, even to concurrent waits", async (t) => {
   const w = world(t);
