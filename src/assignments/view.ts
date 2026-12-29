@@ -26,18 +26,18 @@ function next(snapshot: Snapshot, assignment: Assignment): Next | null {
         question.kind === "attempt_limit" ? "attempt_limit" : "needs_input",
       instruction:
         question.recipient === "owner"
-          ? `Read the failed attempts, then ask the owner with a recommendation. With their answer: sc answer ${question.id} --text "…" allows one more attempt; or sc cancel ${id}.`
-          : `Answer within your authority or ask the requester: sc answer ${question.id} --text "…"`,
+          ? `Read the failed attempts, then ask the owner with a recommendation. With their answer: scriptorium answer ${question.id} --text "…" allows one more attempt; or scriptorium cancel ${id}.`
+          : `Answer within your authority or ask the requester: scriptorium answer ${question.id} --text "…"`,
     };
   if (assignment.state === "stopped")
     return {
       reason: assignment.stop!.reason,
-      instruction: `${assignment.stop!.detail}\nFix the cause, then sc resume ${id}. To change direction, add --text "…".`,
+      instruction: `${assignment.stop!.detail}\nFix the cause, then scriptorium resume ${id}. To change direction, add --text "…".`,
     };
   if (interrupted(assignment))
     return {
       reason: "interrupted",
-      instruction: `Its worker is gone. sc resume ${id} keeps what it finished and continues.`,
+      instruction: `Its worker is gone. scriptorium resume ${id} keeps what it finished and continues.`,
     };
   const blocked = blockers(snapshot, assignment);
   if (assignment.state === "accepted") {
@@ -45,7 +45,7 @@ function next(snapshot: Snapshot, assignment: Assignment): Next | null {
     if (held)
       return {
         reason: "held",
-        instruction: `${held.detail}. When that no longer applies: sc release ${held.target}`,
+        instruction: `${held.detail}. When that no longer applies: scriptorium release ${held.target}`,
       };
     const lost = blocked.find(
       (blocker) => blocker.kind === "failed_dependency",
@@ -67,13 +67,13 @@ function next(snapshot: Snapshot, assignment: Assignment): Next | null {
       };
     return {
       reason: "closing_reply_due",
-      instruction: `${assignment.operation === "outcome" ? "Submit any work still missing. When the request is met, check" : "Check"} the result against the request, then sc reply ${id} --closing --text "…"`,
+      instruction: `${assignment.operation === "outcome" ? "Submit any work still missing. When the request is met, check" : "Check"} the result against the request, then scriptorium reply ${id} --closing --text "…"`,
     };
   }
   if (assignment.replies.some((entry) => entry.deliveredAt === null))
     return {
       reason: "reply_unconfirmed",
-      instruction: `Check whether the recorded message reached the requester. If so: sc delivered ${id}. Otherwise send it once, then confirm.`,
+      instruction: `Check whether the recorded message reached the requester. If so: scriptorium delivered ${id}. Otherwise send it once, then confirm.`,
     };
   return null;
 }

@@ -23,4 +23,4 @@ immediately, with no legacy-directory reading window.
 - [Read terminal run results](terminal-results.md): read-only external observation
   of published outcomes and stable identities, including edits to existing reports.
 - [Assignments](assignments.md): running bounded work in local Git repositories
-  with the `sc` command, without the factory or GitHub.
+  with the `scriptorium` command, without the factory or GitHub.

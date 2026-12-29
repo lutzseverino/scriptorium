@@ -151,7 +151,7 @@ function environment(token: string): NodeJS.ProcessEnv {
       ),
     ),
     ...offline,
-    SC_RUN: token,
+    SCRIPTORIUM_RUN: token,
   };
 }
 
@@ -226,7 +226,7 @@ export async function launch(request: WorkerRequest): Promise<string | null> {
 }
 
 // Runs the check command over the committed copy. It may write there and to a
-// private /tmp, and sees no other `sc` state.
+// private /tmp, and sees no other `scriptorium` state.
 export function check(
   command: string,
   workspace: Workspace,
@@ -307,7 +307,7 @@ export function runProcesses(token: string): number[] {
     try {
       return readFileSync(`/proc/${name}/environ`, "utf8")
         .split("\0")
-        .includes(`SC_RUN=${token}`)
+        .includes(`SCRIPTORIUM_RUN=${token}`)
         ? [Number(name)]
         : [];
     } catch {

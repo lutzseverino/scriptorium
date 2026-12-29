@@ -1,6 +1,6 @@
 # Assignments
 
-`sc` accepts bounded work in local Git repositories, runs it with a sandboxed
+`scriptorium` accepts bounded work in local Git repositories, runs it with a sandboxed
 worker and keeps the result. It needs no GitHub repository, no Repo Canon
 files and no host configuration. The [factory](host.md) keeps its own queue
 and state; the two share nothing yet.
@@ -11,8 +11,8 @@ Linux, Node.js 24 or 26, Git 2.31 or later, [bubblewrap](https://github.com/cont
 and a signed-in [Codex CLI](https://github.com/openai/codex). Put this checkout's
 `bin` directory on `PATH`.
 
-`SC_HOME` names the state directory, by default
-`~/.local/state/scriptorium/assignments`. `SC_SESSION` names the conversation
+`SCRIPTORIUM_HOME` names the state directory, by default
+`~/.local/state/scriptorium/assignments`. `SCRIPTORIUM_SESSION` names the conversation
 that is calling, and is where its results return. Commands that change work
 require it. An optional `config.json` in the state directory selects workers:
 
@@ -20,11 +20,14 @@ require it. An optional `config.json` in the state directory selects workers:
 { "model": "gpt-6.2-sol", "effort": "medium", "workers": 2 }
 ```
 
-These are the defaults. `workers` limits how many run at once.
+These are the defaults. `workers` limits how many run at once. Where a systemd
+user manager is available, each run gets its own scope, so it survives when a
+harness stops the conversation that started it. An optional `slice` names the
+systemd user slice for those scopes, for example to keep a memory limit.
 
 ## Submit work
 
-`sc submit [--local <repository>] --input - [--urgent] [--json]` reads one
+`scriptorium submit [--local <repository>] --input - [--urgent] [--json]` reads one
 assignment on stdin, accepts it and returns at once. Eligible work starts
 immediately.
 
@@ -59,24 +62,24 @@ immediately.
 private copy with no network. The copy includes your installed
 `node_modules`; other toolchains must already be installed on the host.
 Install packages in your checkout before submitting, and use tools that work
-offline. `sc` commits its change, runs the checks in a
+offline. `scriptorium` commits its change, runs the checks in a
 sandbox and creates the branch in your repository. It never merges or pushes.
 
 `implement_and_review` and `review` are not available yet and are refused.
 
 ## Follow and steer
 
-| Command                                | Effect                                                                                                                                                                                                                              |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sc status [--json]`                   | What needs attention, runs, waits and is owed. Changes nothing.                                                                                                                                                                     |
-| `sc show <A> [--json]`                 | One assignment: brief, attempts, result, question and next action                                                                                                                                                                   |
-| `sc wait <A>`                          | Block until the assignment needs you or settles, then print it. On a root, it returns as each result under it lands, once per result, so act and wait again while work remains. Run it in the background so your harness wakes you. |
-| `sc answer <Q> --text <reply>`         | Answer the question `Q`. The same worker continues with it. A second or stale answer is refused.                                                                                                                                    |
-| `sc resume <A> [--text <instruction>]` | Reconcile interrupted work and continue it, or send a correction to stopped or completed work on the same branch                                                                                                                    |
-| `sc hold <A or group> --reason <why>`  | Prevent starts, retries and continuations. Running work finishes.                                                                                                                                                                   |
-| `sc release <A or group>`              | Remove that hold                                                                                                                                                                                                                    |
-| `sc urgent <A> [--withdraw]`           | Move work ahead of ordinary work                                                                                                                                                                                                    |
-| `sc cancel <A> --reason <why>`         | Stop the worker and give up the assignment. Its branch, if any, stays.                                                                                                                                                              |
+| Command                                         | Effect                                                                                                                                                                                                                              |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scriptorium status [--json]`                   | What needs attention, runs, waits and is owed. Changes nothing.                                                                                                                                                                     |
+| `scriptorium show <A> [--json]`                 | One assignment: brief, attempts, result, question and next action                                                                                                                                                                   |
+| `scriptorium wait <A>`                          | Block until the assignment needs you or settles, then print it. On a root, it returns as each result under it lands, once per result, so act and wait again while work remains. Run it in the background so your harness wakes you. |
+| `scriptorium answer <Q> --text <reply>`         | Answer the question `Q`. The same worker continues with it. A second or stale answer is refused.                                                                                                                                    |
+| `scriptorium resume <A> [--text <instruction>]` | Reconcile interrupted work and continue it, or send a correction to stopped or completed work on the same branch                                                                                                                    |
+| `scriptorium hold <A or group> --reason <why>`  | Prevent starts, retries and continuations. Running work finishes.                                                                                                                                                                   |
+| `scriptorium release <A or group>`              | Remove that hold                                                                                                                                                                                                                    |
+| `scriptorium urgent <A> [--withdraw]`           | Move work ahead of ordinary work                                                                                                                                                                                                    |
+| `scriptorium cancel <A> --reason <why>`         | Stop the worker and give up the assignment. Its branch, if any, stays.                                                                                                                                                              |
 
 `--text -` reads stdin. Every command accepts `--json`.
 
@@ -85,29 +88,29 @@ the owner. Answering it allows one more.
 
 ## Answer the requester
 
-| Command                                      | Effect                                                                            |
-| -------------------------------------------- | --------------------------------------------------------------------------------- |
-| `sc note <root> --text <choice and reason>`  | Keep something the requester must be told in your next substantive message        |
-| `sc reply <root> --text <message>`           | Record a progress message that covers the pending notes                           |
-| `sc reply <root> --closing --text <message>` | Judge the result accepted, complete an `outcome` and record its one closing reply |
-| `sc delivered [<root>]`                      | Confirm that this conversation's recorded messages reached the requester          |
+| Command                                               | Effect                                                                            |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `scriptorium note <root> --text <choice and reason>`  | Keep something the requester must be told in your next substantive message        |
+| `scriptorium reply <root> --text <message>`           | Record a progress message that covers the pending notes                           |
+| `scriptorium reply <root> --closing --text <message>` | Judge the result accepted, complete an `outcome` and record its one closing reply |
+| `scriptorium delivered [<root>]`                      | Confirm that this conversation's recorded messages reached the requester          |
 
 A closing reply is refused while work under the root is unsettled. A recorded
-message stays unconfirmed until `sc delivered`. If you find one, check whether
+message stays unconfirmed until `scriptorium delivered`. If you find one, check whether
 it arrived before sending it again.
 
 ## Take over
 
-`sc takeover <root> --if-current <number>` moves one root, with everything
-under it, to the calling conversation. `sc show` gives the current number. The
+`scriptorium takeover <root> --if-current <number>` moves one root, with everything
+under it, to the calling conversation. `scriptorium show` gives the current number. The
 former conversation can no longer change that root. Workers keep running.
 
-`SC_SESSION` identifies conversations of one trusted user. It does not
+`SCRIPTORIUM_SESSION` identifies conversations of one trusted user. It does not
 authenticate them. Workers do not receive it and cannot write the state.
 
 ## After you leave
 
 A started worker finishes and its result is kept, along with starting the next
 eligible assignment. Nothing watches for a host restart or a killed worker, and
-nothing wakes a conversation that is not waiting. `sc status` shows interrupted
-work, and `sc resume` continues it.
+nothing wakes a conversation that is not waiting. `scriptorium status` shows interrupted
+work, and `scriptorium resume` continues it.

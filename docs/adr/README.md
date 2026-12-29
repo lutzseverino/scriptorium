@@ -68,6 +68,6 @@ This directory records consequential decisions local to the factory.
 - [Read Repo Canon’s v5 grant verdict](0018-read-repo-canons-v5-grant-verdict.md):
   the validator judges grant authority and the host checks live facts and execution gates.
 - [Run local assignments in detached runners over one durable record](0019-run-local-assignments-in-detached-runners.md):
-  `sc` keeps accepted local work in one transactional file, and each run
+  `scriptorium` keeps accepted local work in one transactional file, and each run
   finishes without the conversation that started it; nothing watches between
   commands yet.

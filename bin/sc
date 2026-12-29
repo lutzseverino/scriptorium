@@ -1,3 +1,0 @@
-#!/bin/sh
-here=$(dirname "$(readlink -f "$0")")
-exec node --disable-warning=ExperimentalWarning "$here/../src/sc.ts" "$@"

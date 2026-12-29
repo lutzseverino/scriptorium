@@ -241,7 +241,7 @@ first pass beyond one catch-up.
 _Avoid_: Webhook delivery, runner checks, event forwarding
 
 **Assignment**:
-One bounded result `sc` accepted, with its brief, runs, questions and outcome.
+One bounded result `scriptorium` accepted, with its brief, runs, questions and outcome.
 Corrections and recovery continue the same assignment.
 _Avoid_: Job, task record
 
