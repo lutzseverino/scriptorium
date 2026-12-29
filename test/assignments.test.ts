@@ -298,6 +298,8 @@ test(
     w.ok(["submit", "--input", "-"], w.submission("nothing", outcome));
     w.submit(w.submission("write good 1", { root: "A1", group: "g" }));
     w.submit(w.submission("write next 2", { root: "A1", base: "A2" }));
+    // One wait for each of the two results.
+    w.ok(["wait", "A1"]);
     const settled = w.ok(["wait", "A1"]);
     assert.equal(settled.next.reason, "closing_reply_due");
     assert.equal(w.git("show", "branch-3:good"), "1");
