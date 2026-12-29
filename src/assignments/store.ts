@@ -42,14 +42,15 @@ export type Run = {
   instruction: string | null;
   outcome: string | null;
   revision: string | null;
+  handled?: boolean;
 };
 
 export type Question = {
   id: string;
-  run: number;
+  run: number | null;
   // Who can answer: the accountable conversation, or only the owner.
   recipient: "orchestrator" | "owner";
-  kind: "worker" | "attempt_limit";
+  kind: "worker" | "attempt_limit" | "outcome";
   text: string;
   options: string[];
   recommendation: string | null;
@@ -109,6 +110,7 @@ export type Assignment = {
   session: { number: number; address: string } | null;
   notes: { id: string; text: string; delivered: boolean }[];
   replies: Reply[];
+  outside?: { text: string; until: string; file?: string };
   closed: boolean;
 };
 
@@ -119,6 +121,7 @@ export type Settings = {
   model: string;
   effort: string;
   workers: number;
+  idleSeconds?: number;
   // The systemd user slice that runners belong to.
   slice?: string;
 };

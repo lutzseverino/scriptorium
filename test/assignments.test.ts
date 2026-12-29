@@ -328,6 +328,72 @@ test(
   },
 );
 
+test("an outcome keeps its owner's question before any worker starts", (t) => {
+  const w = world(t);
+  w.submit(
+    w.submission("plan", {
+      operation: "outcome",
+      branch: undefined,
+      check: undefined,
+    }),
+  );
+  w.ok(["ask", "A1", "--text", "Which report?"]);
+  assert.match(w.refused(["ask", "A1", "--text", "Again?"]), /already/);
+  assert.match(
+    w.refused(["reply", "A1", "--closing", "--text", "done"]),
+    /unsettled/,
+  );
+  const question = w.ok(["status"]).needsAttention[0].question;
+  assert.equal(question.text, "Which report?");
+  assert.equal(question.recipient, "owner");
+  w.ok(["takeover", "A1", "--if-current", "1"], "", "two");
+  assert.match(
+    w.refused(["answer", question.id, "--text", "x"]),
+    /another conversation/,
+  );
+  const answered = w.ok(["answer", question.id, "--text", "short"], "", "two");
+  assert.equal(answered.questions[0].answer, "short");
+  assert.equal(answered.next.reason, "no_work");
+  assert.deepEqual(answered.attempts, []);
+  assert.match(
+    w.refused(["answer", question.id, "--text", "long"], "", "two"),
+    /already/,
+  );
+});
+
+test("a wake leaves a result actionable until judged, even across takeover", (t) => {
+  const w = world(t);
+  const run = {
+    operation: "run",
+    branch: undefined,
+    check: undefined,
+    root: "A1",
+  };
+  w.submit(
+    w.submission("plan", { ...run, operation: "outcome", root: undefined }),
+  );
+  w.submit(w.submission("say hello", run));
+  w.submit(w.submission("sleep", run));
+  try {
+    w.ok(["wait", "A1"]);
+    assert.equal(w.ok(["status"]).needsAttention[0].next.reason, "result_due");
+    w.ok(["takeover", "A1", "--if-current", "1"], "", "two");
+    const handle = ["handled", "A2", "--if-current", "1"];
+    assert.match(w.refused(handle), /another conversation/);
+    w.ok(handle, "", "two");
+    assert.deepEqual(w.ok(["status"]).needsAttention, []);
+    w.ok(["resume", "A2", "--text", "do: say corrected"], "", "two");
+    const corrected = w.ok(["wait", "A2"], "", "two");
+    assert.equal(corrected.next.reason, "result_due");
+    assert.match(w.refused(handle, "", "two"), /run 2/);
+    w.ok(["handled", "A2", "--if-current", "2"], "", "two");
+    assert.deepEqual(w.ok(["status"]).needsAttention, []);
+  } finally {
+    const session = w.ok(["show", "A1"]).yours ? "one" : "two";
+    w.ok(["cancel", "A3", "--reason", "done"], "", session);
+  }
+});
+
 test("takeover moves one root and shuts out its former conversation", (t) => {
   const w = world(t);
   const answer = { operation: "run", branch: undefined, check: undefined };
@@ -558,4 +624,45 @@ test("urgency and priority reach a shared prerequisite, except through a hold", 
   });
   assignments[3].hold = "later";
   assert.deepEqual(order(), [1, 2]);
+});
+
+test("an outside wait wakes on evidence or deadline and blocks closure", (t) => {
+  const w = world(t);
+  w.submit(
+    w.submission("plan", {
+      operation: "outcome",
+      branch: undefined,
+      check: undefined,
+    }),
+  );
+  const expect = ["expect", "A1", "--text", "artifact published", "--until"];
+  const file = w.path("artifact");
+  w.ok([...expect, "2099-01-01T00:00:00Z", "--file", file]);
+  assert.equal(w.ok(["status"]).waiting[0].outside.file, file);
+  assert.match(
+    w.refused(["reply", "A1", "--closing", "--text", "done"]),
+    /outside/,
+  );
+  writeFileSync(file, "ready");
+  assert.equal(w.ok(["wait", "A1"]).next.reason, "outside_met");
+  w.ok([...expect, "2000-01-01T00:00:00Z"]);
+  assert.equal(w.ok(["wait", "A1"]).next.reason, "outside_due");
+  w.ok(["expect", "A1", "--clear"]);
+  assert.equal(w.ok(["status"]).needsAttention[0].next.reason, "no_work");
+});
+
+test("quiet workers and cancelled prerequisites cannot trap wait", (t) => {
+  const w = world(t);
+  const run = { operation: "run", branch: undefined, check: undefined };
+  w.submit(w.submission("sleep", run));
+  writeFileSync(
+    w.path("state/config.json"),
+    JSON.stringify({ idleSeconds: 1 }),
+  );
+  const quiet = w.ok(["wait", "A1"]);
+  assert.equal(quiet.next.reason, "stalled");
+  assert.match(quiet.next.instruction, /since .*limit 1s/);
+  w.submit(w.submission("say child", { ...run, dependsOn: ["A1"] }));
+  w.ok(["cancel", "A1", "--reason", "done"]);
+  assert.equal(w.ok(["wait", "A2"]).next.reason, "dependency_cancelled");
 });

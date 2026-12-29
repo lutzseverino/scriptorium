@@ -1,7 +1,7 @@
 // The operations behind `scriptorium`. Each validates the caller and the current facts
 // in the transaction that applies it.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { dispatch } from "./dispatch.ts";
 import {
   closingDue,
@@ -270,6 +270,64 @@ function change(
   dispatch(store);
 }
 
+export function ask(
+  store: Store,
+  session: string,
+  id: number,
+  text: string,
+): void {
+  change(store, session, id, "asked the requester", (assignment) => {
+    root(assignment);
+    if (openQuestion(assignment))
+      throw new Refusal(`${label(id)} already has an open question`);
+    if (assignment.operation !== "outcome" || assignment.state !== "accepted")
+      throw new Refusal("ask needs an open outcome");
+    assignment.questions.push({
+      id: `${label(id)}.Q${assignment.questions.length + 1}`,
+      kind: "outcome",
+      run: null,
+      recipient: "owner",
+      text,
+      options: [],
+      recommendation: null,
+      answer: null,
+    });
+    assignment.state = "needs_input";
+  });
+}
+
+export function handled(
+  store: Store,
+  session: string,
+  id: number,
+  expected: number,
+): void {
+  change(
+    store,
+    session,
+    id,
+    `handled run ${expected}`,
+    (assignment, snapshot) => {
+      const run = assignment.runs.at(-1);
+      if (
+        assignment.root === null ||
+        assignment.state !== "completed" ||
+        !run ||
+        rootOf(snapshot, assignment).closed
+      )
+        throw new Refusal(
+          "handled needs a completed contribution to an open root",
+        );
+      if (run.number !== expected)
+        throw new Refusal(
+          `${label(id)} is at run ${run.number}. Check the current result first`,
+        );
+      run.handled = true;
+      assignment.reported = true;
+    },
+  );
+}
+
 export function answer(
   store: Store,
   session: string,
@@ -291,6 +349,7 @@ export function answer(
     }
     open.answer = text;
     assignment.state = "accepted";
+    if (open.kind === "outcome") return;
     if (open.kind === "attempt_limit") {
       assignment.attemptLimit += 1;
       assignment.instruction = `${assignment.instruction}\n\nUse this different approach: ${text}`;
@@ -461,6 +520,76 @@ const root = (assignment: Assignment) => {
     );
 };
 
+export function expect(
+  store: Store,
+  session: string,
+  id: number,
+  outside?: Assignment["outside"],
+): void {
+  change(
+    store,
+    session,
+    id,
+    outside ? "waiting outside" : "outside wait ended",
+    (assignment) => {
+      root(assignment);
+      if (outside) {
+        if (assignment.closed || assignment.state === "cancelled")
+          throw new Refusal("expect needs an open root");
+        if (!Number.isFinite(Date.parse(outside.until)))
+          throw new Refusal("--until needs a date and time");
+        if (outside.file !== undefined && !isAbsolute(outside.file))
+          throw new Refusal("--file needs an absolute path");
+      }
+      assignment.outside = outside;
+    },
+  );
+}
+
+export function outsideState(assignment: Assignment) {
+  const wait = assignment.outside;
+  if (!wait || assignment.closed || assignment.state === "cancelled")
+    return null;
+  if (wait.file && existsSync(wait.file)) return "met";
+  return Date.now() >= Date.parse(wait.until) ? "due" : "waiting";
+}
+
+// Worker events are evidence of activity, not proof of useful progress.
+// Quiet work needs inspection. Only a missing process permits recovery.
+export function stall(store: Store, assignment: Assignment) {
+  if (assignment.state !== "running") return null;
+  const run = assignment.runs.at(-1)!;
+  const directory = store.runDirectory(assignment.id, run.number);
+  const last = Math.max(
+    Date.parse(run.startedAt),
+    ...["events.jsonl", "output.json", "checks.log"].map(
+      (file) =>
+        statSync(join(directory, file), { throwIfNoEntry: false })?.mtimeMs ??
+        0,
+    ),
+  );
+  const limit = store.settings().idleSeconds ?? 900;
+  return Date.now() - last >= limit * 1000
+    ? { last: new Date(last).toISOString(), limit }
+    : null;
+}
+
+export function moving(
+  store: Store,
+  snapshot: Snapshot,
+  assignment: Assignment,
+): boolean {
+  const blocked = (entry: Assignment) =>
+    interrupted(entry) || !!stall(store, entry);
+  if (!progressing(snapshot, assignment, blocked)) return false;
+  if (assignment.state !== "accepted" || assignment.operation === "outcome")
+    return true;
+  // A queued job cannot start by itself if no healthy runner can dispatch it.
+  return snapshot.assignments.some(
+    (entry) => entry.state === "running" && !blocked(entry),
+  );
+}
+
 export function note(
   store: Store,
   session: string,
@@ -494,6 +623,8 @@ export function reply(
       if (closing) {
         if (assignment.closed)
           throw new Refusal(`${label(id)} already has its closing reply`);
+        if (outsideState(assignment))
+          throw new Refusal("clear the outside wait before closing");
         if (!closingDue(snapshot, assignment))
           throw new Refusal(
             `${label(id)} still has unsettled work: ${scope(
@@ -503,7 +634,11 @@ export function reply(
               .filter(
                 (entry) =>
                   !settled(entry) &&
-                  !(entry.id === id && entry.operation === "outcome"),
+                  !(
+                    entry.id === id &&
+                    entry.operation === "outcome" &&
+                    entry.state === "accepted"
+                  ),
               )
               .map((entry) => `${label(entry.id)} ${entry.state}`)
               .join(", ")}`,
@@ -615,18 +750,24 @@ export async function wait(
     const work = scope(snapshot, target).filter(
       (entry) => entry.operation !== "outcome",
     );
-    const moving = work.filter((entry) =>
-      progressing(snapshot, entry, interrupted),
-    );
+    const active = work.filter((entry) => moving(store, snapshot, entry));
     const stopped = work.some(
-      (entry) => !settled(entry) && !moving.includes(entry),
+      (entry) => !settled(entry) && !active.includes(entry),
     );
     const results = work.filter((entry) => settled(entry) && !entry.reported);
     // Another conversation's wait observes without consuming anything.
     const consumes = rootOf(snapshot, target).session!.address === session;
     const news =
       results.length > 0 && (!consumes || claimed(store, results) > 0);
-    if (stopped || moving.length === 0 || news) return;
+    const outside = outsideState(target);
+    if (
+      openQuestion(target) ||
+      stopped ||
+      (outside && outside !== "waiting") ||
+      (active.length === 0 && outside !== "waiting") ||
+      news
+    )
+      return;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }
