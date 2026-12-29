@@ -72,6 +72,7 @@ export async function reconcileHolds(
   compact = false,
   comments?: Comment[],
   confirm?: true,
+  unverified: readonly HoldKey[] = [],
 ): Promise<string | undefined> {
   const observed = comments ?? (await tracker.comments(issue));
   const preClaim = "pre-claim";
@@ -98,6 +99,16 @@ export async function reconcileHolds(
     if (!match || match[1] === publication) continue;
     const key = match[1];
     const hold = pending.get(key);
+    if (
+      unverified.some(
+        (reason) =>
+          key === reason ||
+          (key === preClaim && showsReadinessReason(comment.body, reason)),
+      )
+    ) {
+      pending.delete(key);
+      continue;
+    }
     const body = holdComment(key, hold?.reason, hold?.details);
     if (comment.body !== body) updates.push({ key, comment, body });
     else if (key === preClaim && hold) compactLink = comment.url;
@@ -106,12 +117,38 @@ export async function reconcileHolds(
   for (const [key, hold] of pending)
     updates.push({ key, body: holdComment(key, hold.reason, hold.details) });
   if (confirm && updates.length)
-    return reconcileHolds(tracker, issue, holds, compact);
+    return reconcileHolds(
+      tracker,
+      issue,
+      holds,
+      compact,
+      undefined,
+      undefined,
+      unverified,
+    );
   for (const { key, comment, body } of updates) {
     const saved = await upsert(tracker, issue, comment, body);
     if (key === preClaim && compact && holds.length) compactLink = saved.url;
   }
   return compactLink;
+}
+
+// Compact notices have a single marker. Their rendered reason is the only
+// durable way to tell whether editing them would remove an unverified hold.
+function showsReadinessReason(body: string, key: HoldKey): boolean {
+  const prefix =
+    key === holdKeys.readiness
+      ? "its readiness "
+      : key === holdKeys.parentReadiness
+        ? "sub-issue of "
+        : undefined;
+  if (!prefix) return false;
+  const [, lead, , splitReason] = body.split("\n", 4);
+  const reason =
+    lead === held || lead === legacyHeld
+      ? splitReason
+      : lead?.replace(`${held} `, "").replace(legacyHolding, "");
+  return Boolean(reason?.startsWith(prefix) || reason?.includes(`; ${prefix}`));
 }
 
 // A marker-keyed comment's write: the comment its marker found, edited only

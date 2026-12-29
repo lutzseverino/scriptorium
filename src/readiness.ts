@@ -59,6 +59,11 @@ export function closes(issue: Issue, policy: Policy): boolean {
 }
 
 type ReadinessMode = "pickup" | "continuation" | "triage";
+type ReadinessExclusion = ReadinessHold &
+  (
+    | { key?: HoldKey; unverifiedKey?: never }
+    | { key?: never; unverifiedKey: HoldKey }
+  );
 
 // Why a ready-labelled issue's readiness holds its pickup, given its
 // repository's open issues, or null when nothing does: its own readiness, its
@@ -69,7 +74,7 @@ export function readinessExclusion(
   policy: Policy,
   repositories?: ParentRepositories,
   mode: ReadinessMode = "pickup",
-): (ReadinessHold & { key?: HoldKey }) | null {
+): ReadinessExclusion | null {
   return (
     readinessExclusions(issue, openIssues, policy, repositories, mode)[0] ??
     null
@@ -85,13 +90,14 @@ export function readinessExclusions(
   policy: Policy,
   repositories?: ParentRepositories,
   mode: ReadinessMode = "pickup",
-): (ReadinessHold & { key?: HoldKey })[] {
+): ReadinessExclusion[] {
   // Triage establishes readiness. An independently claimed PR has no issue grant.
   if (mode === "triage" || issue.pullRequest) return [];
-  const holds: (ReadinessHold & { key?: HoldKey })[] = [];
+  const holds: ReadinessExclusion[] = [];
   const carriesReady = issue.labels.includes(policy.ready);
   if (!carriesReady && issue.contractUnreadable) {
     holds.push({
+      unverifiedKey: holdKeys.readiness,
       reason: "its readiness waits: the validator's verdict could not be read",
       waiting: true,
     });
@@ -109,7 +115,9 @@ export function readinessExclusions(
     if (refused)
       holds.push({
         ...refused,
-        ...(!refused.waiting && { key: holdKeys.readiness }),
+        ...(refused.waiting
+          ? { unverifiedKey: holdKeys.readiness }
+          : { key: holdKeys.readiness }),
         reason: `its readiness ${refused.reason}`,
       });
   }
@@ -126,7 +134,9 @@ export function readinessExclusions(
   if (held)
     holds.push({
       ...held,
-      ...(!held.waiting && !held.blocked && { key: holdKeys.parentReadiness }),
+      ...(held.waiting
+        ? { unverifiedKey: holdKeys.parentReadiness }
+        : !held.blocked && { key: holdKeys.parentReadiness }),
       reason: `sub-issue of ${reference(issue.nativeParent!)}, ${held.reason}`,
     });
   return holds;

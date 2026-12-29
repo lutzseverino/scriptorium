@@ -431,7 +431,12 @@ export type Decision = { repository: string; issue: number } & (
 );
 
 export function decideFactory(snapshot: Snapshot, models: Models): Decision[] {
+  return planFactory(snapshot, models).decisions;
+}
+
+export function planFactory(snapshot: Snapshot, models: Models) {
   const decisions: Decision[] = [];
+  const unverifiedHolds = new Map<string, HoldKey[]>();
   const parents = parentRepositories(snapshot);
   const running = runningCounts(snapshot.runs);
   const retries = new Map<string, Retry>();
@@ -552,6 +557,11 @@ export function decideFactory(snapshot: Snapshot, models: Models): Decision[] {
   // A blocked issue may also have a model error; neither clears the other.
   for (const next of continuations) {
     const { repository, issue, previous, own, reconcile, label } = next;
+    const waiting = next.readiness.flatMap(({ unverifiedKey }) =>
+      unverifiedKey ? [unverifiedKey] : [],
+    );
+    if (waiting.length)
+      unverifiedHolds.set(key(repository.name, issue.number), waiting);
     const { labels } = repository.configuration;
     const at = { repository: repository.name, issue: issue.number };
     const holds: { hold: HoldKey; reason: string }[] = [];
@@ -614,7 +624,7 @@ export function decideFactory(snapshot: Snapshot, models: Models): Decision[] {
           ...hold,
         });
   }
-  return decisions;
+  return { decisions, unverifiedHolds };
 }
 
 // The identity of an open PR the factory continues, without the rest of its

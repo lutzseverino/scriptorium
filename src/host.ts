@@ -73,7 +73,7 @@ import {
   implementationLimitFailure,
 } from "./implementation-attempts.ts";
 import {
-  decideFactory,
+  planFactory,
   parentRepositories,
   releasedWorkHold,
   pullRequestIdentity,
@@ -2890,13 +2890,13 @@ export function createHost(
       }
       repository.retainedCloneBranches = branches;
     }
-    let decisions = decideFactory(snapshot, registry);
+    let plan = planFactory(snapshot, registry);
     // Inspect only the implement launches the other gates admit. A refusal
     // returns its slot to the queue, where the next candidate gets checked.
     const checked = new Set<string>();
     for (;;) {
       let refused = false;
-      for (const decision of decisions) {
+      for (const decision of plan.decisions) {
         if (
           decision.kind !== "launch" ||
           decision.continuation.runKind !== undefined
@@ -2915,8 +2915,9 @@ export function createHost(
         refused = true;
       }
       if (!refused) break;
-      decisions = decideFactory(snapshot, registry);
+      plan = planFactory(snapshot, registry);
     }
+    const { decisions, unverifiedHolds } = plan;
     const queues = readyQueue(snapshot, decisions, registry);
     // Hold comments retry independently; their availability never prevents
     // a time-limit stop or settlement of existing work.
@@ -2957,6 +2958,7 @@ export function createHost(
               (run) =>
                 run.repository === pass.name && run.issue === issue.number,
             ),
+            unverifiedHolds.get(`${pass.name}#${issue.number}`),
           );
         } catch (error) {
           report(
