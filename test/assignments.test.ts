@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { dispatch } from "../src/assignments/dispatch.ts";
 import {
   effective,
   eligible,
@@ -1101,4 +1103,131 @@ test("quiet workers and cancelled prerequisites cannot trap wait", (t) => {
   w.submit(w.submission("say child", { ...run, dependsOn: ["A1"] }));
   w.ok(["cancel", "A1", "--reason", "done"]);
   assert.equal(w.ok(["wait", "A2"]).next.reason, "dependency_cancelled");
+});
+
+// These tests exercise the detached runner with fixture commands on a
+// temporary checkout. The real bubblewrap contract has its own coverage.
+function reclamationWorld(t: TestContext) {
+  const w = world(t);
+  writeFileSync(
+    w.path("bin/bwrap"),
+    `#!/bin/sh
+while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+  if [ "$1" = "--chdir" ]; then shift; cd "$1" || exit; fi
+  shift
+done
+shift
+exec "$@"
+`,
+    { mode: 0o755 },
+  );
+  mkdirSync(w.path("repository/node_modules"));
+  writeFileSync(w.path("repository/node_modules/tool"), "package");
+  writeFileSync(w.path("repository/.git/info/exclude"), "node_modules/\n");
+  return w;
+}
+
+test("closing a request reclaims combined and cancelled dependencies after correction", (t) => {
+  const w = reclamationWorld(t);
+  w.submit(
+    w.submission("say root", {
+      operation: "outcome",
+      branch: undefined,
+      check: undefined,
+    }),
+  );
+  w.submit(
+    w.submission("write good first", {
+      root: "A1",
+      operation: "implement_and_review",
+      check: "test -f node_modules/tool && echo review evidence",
+    }),
+  );
+  const first = w.ok(["wait", "A2"]);
+  const tree = w.path("state/work/A2/repository");
+  assert.equal(first.review.verdict, "approved");
+  writeFileSync(join(tree, "node_modules/cache"), "keep until closure");
+  w.ok(["resume", "A2", "--text", "do: write good corrected"]);
+  const corrected = w.ok(["wait", "A2"]);
+  assert.equal(corrected.state, "completed");
+  assert.equal(w.git("rev-parse", "branch-2^"), first.head);
+  assert.ok(existsSync(join(tree, "node_modules/cache")));
+  assert.equal(existsSync(join(tree, "node_modules/node_modules")), false);
+
+  w.submit(w.submission("write good private", { root: "A1", check: "false" }));
+  const failed = w.ok(["wait", "A3"]);
+  assert.equal(failed.state, "needs_input");
+  w.ok(["cancel", "A3", "--reason", "Done trying"]);
+  const privateTree = w.path("state/work/A3/repository");
+  assert.ok(existsSync(join(privateTree, "node_modules/tool")));
+  writeFileSync(join(privateTree, "good"), "uncommitted");
+  w.ok(["reply", "A1", "--closing", "--text", "Done"]);
+  for (const copy of [tree, privateTree])
+    assert.equal(existsSync(join(copy, "node_modules")), false);
+  assert.equal(
+    w.git("-C", privateTree, "show", `${failed.head}:good`),
+    "private",
+  );
+  assert.equal(readFileSync(join(privateTree, "good"), "utf8"), "uncommitted");
+  assert.ok(existsSync(join(failed.logs, "checks.log")));
+  assert.ok(existsSync(join(corrected.logs, "reviews")));
+});
+
+test("a standalone correction restores packages on the same branch and skips symlink parents", (t) => {
+  const w = reclamationWorld(t);
+  w.submit(
+    w.submission("write good first", { check: "test -f node_modules/tool" }),
+  );
+  const first = w.ok(["wait", "A1"]);
+  const tree = w.path("state/work/A1/repository");
+  const outside = w.path("outside");
+  mkdirSync(outside);
+  symlinkSync(outside, join(tree, "tools"));
+  symlinkSync(
+    w.path("repository/node_modules"),
+    join(tree, "node_modules/link"),
+  );
+  w.ok(["reply", "A1", "--closing", "--text", "Done"]);
+  assert.equal(existsSync(join(tree, "node_modules")), false);
+  assert.ok(existsSync(w.path("repository/node_modules/tool")));
+
+  mkdirSync(w.path("repository/tools/node_modules"), { recursive: true });
+  writeFileSync(w.path("repository/tools/node_modules/tool"), "nested");
+  w.ok(["resume", "A1", "--text", "do: write good corrected"]);
+  const corrected = w.ok(["wait", "A1"]);
+  assert.equal(corrected.state, "completed");
+  assert.equal(w.git("rev-parse", "branch-1^"), first.head);
+  assert.ok(existsSync(join(tree, "node_modules/tool")));
+  assert.equal(existsSync(join(outside, "node_modules")), false);
+});
+
+test("low disk is visible and retryable before the first attempt", (t) => {
+  const w = world(t);
+  const store = openStore(w.path("state"));
+  try {
+    writeFileSync(w.path("state/config.json"), '{"workers":0}');
+    w.submit(
+      w.submission("say result", {
+        operation: "run",
+        branch: undefined,
+        check: undefined,
+      }),
+    );
+    writeFileSync(w.path("state/config.json"), '{"workers":1}');
+    dispatch(store, () => ({ filesystem: "test", availableBytes: 512 }));
+    dispatch(store, () => ({ filesystem: "test", availableBytes: 512 }));
+    const queued = w.ok(["wait", "A1"]);
+    assert.equal(queued.state, "accepted");
+    assert.equal(queued.next.reason, "low_disk");
+    assert.match(w.plain(["status"]), /Free space.*scriptorium resume A1/);
+    assert.equal(queued.attempts.length, 0);
+    assert.equal(queued.failedAttempts, 0);
+    assert.equal(existsSync(w.path("state/runs/A1")), false);
+  } finally {
+    store.close();
+  }
+  w.ok(["resume", "A1"]);
+  const finished = w.ok(["wait", "A1"]);
+  assert.equal(finished.state, "completed");
+  assert.equal(finished.attempts.length, 1);
 });
