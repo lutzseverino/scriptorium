@@ -67,13 +67,11 @@ Install packages in your checkout before submitting, and use tools that work
 offline. `scriptorium` commits its change, runs the checks in a
 sandbox and creates the branch in your repository. It never merges or pushes.
 
-When a request closes, Scriptorium tries to remove the ignored `node_modules`
-it copied into settled implementation work, including combined review and
-cancelled contributions. It keeps the rest of the workspace, its Git
-directory, and all run evidence. Tracked, uncertain and symlinked dependency
-paths stay on disk. A one-time pass can reclaim older copies when the paths
-are still identifiable from the source installation. A standalone correction
-reinstalls removed dependencies from that installation on the same branch.
+A closing reply triggers best-effort removal of ignored `node_modules`
+directories in that request’s implementation copies, including combined review
+and cancelled work. Git history, edits and run evidence stay available.
+Reopening a standalone implementation restores missing dependencies from
+your checkout on the same branch.
 
 Dispatch defers starts when it observes less than 1 GiB free on the state,
 work or run filesystem. The assignment stays queued without using an attempt.

@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import { readStorageFilesystem } from "../storage-filesystem.ts";
 import { eligible } from "./schedule.ts";
 import { label, type Store } from "./store.ts";
-import { reclaimClosed } from "./workspace.ts";
 
 const minimumFreeBytes = 1024 ** 3;
 
@@ -32,7 +31,6 @@ export function dispatch(
   store: Store,
   filesystem = readStorageFilesystem,
 ): void {
-  reclaimClosed(store);
   const { workers } = store.settings();
   const reserved = store.change((snapshot, write) => {
     const running = snapshot.assignments.filter(

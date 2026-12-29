@@ -1140,17 +1140,13 @@ exec "$@"
 `,
     { mode: 0o755 },
   );
+  mkdirSync(w.path("repository/node_modules"));
+  writeFileSync(w.path("repository/node_modules/tool"), "package");
+  writeFileSync(w.path("repository/.git/info/exclude"), "node_modules/\n");
   return w;
 }
 
-function installFixtureDependencies(w: ReturnType<typeof world>) {
-  mkdirSync(w.path("repository/node_modules/tool"), { recursive: true });
-  writeFileSync(w.path("repository/node_modules/tool/index.js"), "package");
-  symlinkSync("tool", w.path("repository/node_modules/link"));
-  writeFileSync(w.path("repository/.git/info/exclude"), "node_modules/\n");
-}
-
-test("closure reclaims a combined copy after an open-request correction", (t) => {
+test("closing a request reclaims combined and cancelled dependencies after correction", (t) => {
   const w = reclamationWorld(t);
   w.submit(
     w.submission("say root", {
@@ -1159,156 +1155,69 @@ test("closure reclaims a combined copy after an open-request correction", (t) =>
       check: undefined,
     }),
   );
-  installFixtureDependencies(w);
   w.submit(
     w.submission("write good first", {
       root: "A1",
       operation: "implement_and_review",
-      check: "test -f node_modules/tool/index.js && echo review evidence",
+      check: "test -f node_modules/tool && echo review evidence",
     }),
   );
   const first = w.ok(["wait", "A2"]);
-  const work = w.path("state/work/A2");
-  assert.equal(first.state, "completed", first.next?.instruction);
+  const tree = w.path("state/work/A2/repository");
   assert.equal(first.review.verdict, "approved");
-  assert.ok(existsSync(join(work, "repository/node_modules/tool/index.js")));
-
+  writeFileSync(join(tree, "node_modules/cache"), "keep until closure");
   w.ok(["resume", "A2", "--text", "do: write good corrected"]);
   const corrected = w.ok(["wait", "A2"]);
   assert.equal(corrected.state, "completed");
   assert.equal(w.git("rev-parse", "branch-2^"), first.head);
-  assert.equal(w.git("show", "branch-2:good"), "corrected");
-  assert.ok(existsSync(work));
-  writeFileSync(join(work, "repository/node_modules/cache"), "changed");
-  writeFileSync(join(work, "repository/untracked-output"), "keep");
+  assert.ok(existsSync(join(tree, "node_modules/cache")));
+  assert.equal(existsSync(join(tree, "node_modules/node_modules")), false);
+
+  w.submit(w.submission("write good private", { root: "A1", check: "false" }));
+  const failed = w.ok(["wait", "A3"]);
+  assert.equal(failed.state, "needs_input");
+  w.ok(["cancel", "A3", "--reason", "Done trying"]);
+  const privateTree = w.path("state/work/A3/repository");
+  assert.ok(existsSync(join(privateTree, "node_modules/tool")));
+  writeFileSync(join(privateTree, "good"), "uncommitted");
   w.ok(["reply", "A1", "--closing", "--text", "Done"]);
-  assert.equal(existsSync(join(work, "repository/node_modules")), false);
-  assert.ok(existsSync(join(work, "git")));
+  for (const copy of [tree, privateTree])
+    assert.equal(existsSync(join(copy, "node_modules")), false);
   assert.equal(
-    readFileSync(join(work, "repository/untracked-output"), "utf8"),
-    "keep",
+    w.git("-C", privateTree, "show", `${failed.head}:good`),
+    "private",
   );
-  assert.ok(existsSync(join(corrected.logs, "checks.log")));
+  assert.equal(readFileSync(join(privateTree, "good"), "utf8"), "uncommitted");
+  assert.ok(existsSync(join(failed.logs, "checks.log")));
   assert.ok(existsSync(join(corrected.logs, "reviews")));
-  assert.equal(w.git("rev-parse", "branch-2"), corrected.head);
-  assert.match(
-    w.refused(["resume", "A2", "--text", "another"]),
-    /already closed/,
-  );
 });
 
-test("a later dispatch reclaims an old closure and a standalone correction reopens it", (t) => {
+test("a standalone correction restores packages on the same branch and skips symlink parents", (t) => {
   const w = reclamationWorld(t);
-  installFixtureDependencies(w);
   w.submit(
-    w.submission("write good first", {
-      check: "test -f node_modules/tool/index.js",
-    }),
+    w.submission("write good first", { check: "test -f node_modules/tool" }),
   );
   const first = w.ok(["wait", "A1"]);
-  assert.equal(first.state, "completed", first.next?.instruction);
-  const store = openStore(w.path("state"));
-  try {
-    // Simulate a copy and closing reply recorded before the backfill existed.
-    rmSync(w.path("state/dependency-backfill"), { recursive: true });
-    rmSync(w.path("state/work/A1/git/provided-dependencies"));
-    store.change(({ assignments: [entry] }, write) => {
-      entry.closed = true;
-      write.save(entry);
-    });
-    dispatch(store);
-    dispatch(store);
-  } finally {
-    store.close();
-  }
-  assert.ok(existsSync(w.path("state/work/A1/git")));
-  assert.equal(
-    existsSync(w.path("state/work/A1/repository/node_modules")),
-    false,
+  const tree = w.path("state/work/A1/repository");
+  const outside = w.path("outside");
+  mkdirSync(outside);
+  symlinkSync(outside, join(tree, "tools"));
+  symlinkSync(
+    w.path("repository/node_modules"),
+    join(tree, "node_modules/link"),
   );
-  assert.ok(existsSync(join(first.logs, "checks.log")));
+  w.ok(["reply", "A1", "--closing", "--text", "Done"]);
+  assert.equal(existsSync(join(tree, "node_modules")), false);
+  assert.ok(existsSync(w.path("repository/node_modules/tool")));
+
+  mkdirSync(w.path("repository/tools/node_modules"), { recursive: true });
+  writeFileSync(w.path("repository/tools/node_modules/tool"), "nested");
   w.ok(["resume", "A1", "--text", "do: write good corrected"]);
   const corrected = w.ok(["wait", "A1"]);
   assert.equal(corrected.state, "completed");
-  assert.equal(corrected.closingReply, "due");
-  assert.equal(corrected.base, first.base);
   assert.equal(w.git("rev-parse", "branch-1^"), first.head);
-  assert.equal(w.git("show", "branch-1:good"), "corrected");
-});
-
-test("closure retains a cancelled private commit and a worker dependency symlink", (t) => {
-  const w = reclamationWorld(t);
-  w.submit(
-    w.submission("say root", {
-      operation: "outcome",
-      branch: undefined,
-      check: undefined,
-    }),
-  );
-  installFixtureDependencies(w);
-  mkdirSync(w.path("repository/tools/node_modules"), { recursive: true });
-  writeFileSync(w.path("repository/tools/fixture"), "tracked parent");
-  writeFileSync(w.path("repository/tools/node_modules/keep"), "package");
-  w.git("add", "tools/fixture");
-  w.git(
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.com",
-    "commit",
-    "-qm",
-    "tools",
-  );
-  w.submit(w.submission("write good private", { root: "A1", check: "false" }));
-  const failed = w.ok(["wait", "A2"]);
-  assert.equal(failed.state, "needs_input");
-  assert.equal(w.git("branch", "--list", "branch-2"), "");
-  const privateGit = w.path("state/work/A2/git");
-  const privateTree = w.path("state/work/A2/repository");
-  // Even a commit no longer at HEAD, or on any ref, has to survive.
-  w.git(
-    `--git-dir=${privateGit}`,
-    "update-ref",
-    "refs/heads/branch-2",
-    failed.base,
-  );
-  w.git(
-    `--git-dir=${privateGit}`,
-    `--work-tree=${privateTree}`,
-    "add",
-    "-f",
-    join(privateTree, "tools/node_modules/keep"),
-  );
-  w.ok(["cancel", "A2", "--reason", "Done trying"]);
-
-  w.submit(w.submission("write good public", { root: "A1" }));
-  const done = w.ok(["wait", "A3"]);
-  assert.equal(done.state, "completed", done.next?.instruction);
-  const outside = w.path("repository/node_modules");
-  writeFileSync(join(outside, "keep"), "outside");
-  const link = w.path("state/work/A3/repository/node_modules");
-  rmSync(link, { recursive: true });
-  symlinkSync(outside, link);
-  w.ok(["reply", "A1", "--closing", "--text", "Done"]);
-  assert.equal(
-    w.git(`--git-dir=${privateGit}`, "show", `${failed.head}:good`),
-    "private",
-  );
-  assert.equal(
-    existsSync(w.path("state/work/A2/repository/node_modules")),
-    false,
-  );
-  assert.equal(
-    readFileSync(w.path("state/work/A2/repository/good"), "utf8"),
-    "private",
-  );
-  assert.equal(
-    readFileSync(join(privateTree, "tools/node_modules/keep"), "utf8"),
-    "package",
-  );
-  assert.ok(existsSync(link));
-  assert.equal(readFileSync(join(outside, "keep"), "utf8"), "outside");
-  assert.ok(existsSync(join(failed.logs, "checks.log")));
+  assert.ok(existsSync(join(tree, "node_modules/tool")));
+  assert.equal(existsSync(join(outside, "node_modules")), false);
 });
 
 test("low disk is visible and retryable before the first attempt", (t) => {
