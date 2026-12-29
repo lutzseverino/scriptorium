@@ -10,6 +10,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Assignment, Settings } from "./store.ts";
 import type { Workspace } from "./workspace.ts";
@@ -138,6 +139,10 @@ const workerVariables = [
   "XDG_RUNTIME_DIR",
 ];
 
+// Without a network, pnpm must use the packages the copy was given instead of
+// reinstalling them.
+const offline = { pnpm_config_verify_deps_before_run: "false" };
+
 function environment(token: string): NodeJS.ProcessEnv {
   return {
     ...Object.fromEntries(
@@ -145,6 +150,7 @@ function environment(token: string): NodeJS.ProcessEnv {
         process.env[name] === undefined ? [] : [[name, process.env[name]]],
       ),
     ),
+    ...offline,
     SC_RUN: token,
   };
 }
@@ -262,6 +268,16 @@ export function check(
       "--setenv",
       "PATH",
       process.env.PATH ?? "/usr/bin:/bin",
+      // The host's installed package managers, which it cannot download.
+      "--setenv",
+      "COREPACK_HOME",
+      process.env.COREPACK_HOME ??
+        join(
+          process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"),
+          "node",
+          "corepack",
+        ),
+      ...Object.entries(offline).flatMap((entry) => ["--setenv", ...entry]),
       "--chdir",
       tree,
       "--",
