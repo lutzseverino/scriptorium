@@ -10,7 +10,12 @@ import { execFile } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { connect, detectPlatform } from "@lutzseverino/postern";
-import { hostGitEnvironment, localGitEnvironment } from "./git.ts";
+import {
+  hostGitEnvironment,
+  localGitEnvironment,
+  runCloneGit,
+  type GitCommand,
+} from "./git.ts";
 import { tokenCommand } from "./github-token.ts";
 import { createHost } from "./host.ts";
 import { readHostConfiguration } from "./host-configuration.ts";
@@ -202,25 +207,35 @@ const host = createHost(configuration, registry, {
   release: release ?? undefined,
   connect,
   async git(token, cwd, args, options) {
-    const { stdout } = await run(
-      "git",
-      [
-        "-c",
-        "credential.https://github.com.helper=",
-        "-c",
-        `credential.https://github.com.helper=${credentialHelper}`,
-        ...args,
-      ],
-      {
-        cwd,
-        env: {
-          ...(options?.local ? localGitEnvironment(process.env) : process.env),
-          FACTORY_GITHUB_TOKEN: token,
+    const execute: GitCommand = async (cwd, args, environment, input) => {
+      const child = run(
+        "git",
+        [
+          "-c",
+          "credential.https://github.com.helper=",
+          "-c",
+          `credential.https://github.com.helper=${credentialHelper}`,
+          ...args,
+        ],
+        {
+          cwd,
+          env: {
+            ...(options?.local
+              ? localGitEnvironment(process.env)
+              : process.env),
+            ...environment,
+            FACTORY_GITHUB_TOKEN: token,
+          },
+          maxBuffer,
         },
-        maxBuffer,
-      },
-    );
-    return stdout;
+      );
+      child.child.stdin?.on("error", () => {});
+      child.child.stdin?.end(input);
+      return (await child).stdout;
+    };
+    return options?.runClone
+      ? runCloneGit(execute, cwd, args)
+      : execute(cwd, args);
   },
   // The token command of the repository's platform.
   async token(repository, permissions) {
