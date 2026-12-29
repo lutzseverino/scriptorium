@@ -56,14 +56,14 @@ if (schema.properties.verdict) {
   if (log ? readFileSync(log[1], "utf8").trim() !== "review evidence" :
       !prompt.includes("No check command was supplied.")) process.exit(3);
   if (action === "missing") process.exit(0);
-  const rejected = action === "reject" || action === "incomplete" || action === "no-fix";
+  const rejected = action === "reject" || action === "incomplete";
   writeFileSync(args[args.indexOf("-o") + 1], JSON.stringify({
     base, head: action === "stale" ? base : head,
     verdict: rejected ? "rejected" : "approved",
     summary: action === "approve-with-remark" ? "One optional cleanup" : "review summary",
     findings: rejected ? [{
       requirement: "return receipts",
-      reproduce: action === "no-fix" ? "do: say unchanged" : "do: write good fixed",
+      reproduce: "do: write good fixed",
       expected: action === "incomplete" ? "" : "a receipt",
     }] : [],
   }));
@@ -809,39 +809,54 @@ test(
 );
 
 test(
-  "a rejection and a failed fix check share the attempt limit",
+  "combined rejection publishes the tested branch and correction preserves its verdict in history",
   needsSandbox,
   (t) => {
     const w = world(t);
+    const base = w.git("rev-parse", "HEAD");
     writeFileSync(w.path("home/review-action"), "reject");
     w.submit(
       w.submission("write good initial", {
         operation: "implement_and_review",
-        check:
-          "test -f good && test $(cat good) != fixed && echo review evidence",
+        check: "test -f good && echo review evidence",
       }),
     );
-    const limited = w.ok(["wait", "A1"]);
-    assert.equal(limited.question.recipient, "owner");
-    assert.equal(limited.failedAttempts, 2);
-    assert.equal(limited.review, null);
-    assert.equal(limited.attempts[0].review.verdict, "rejected");
-    assert.deepEqual(
-      limited.attempts.map(({ outcome }: { outcome: string }) => outcome),
-      ["review_rejected", "checks_failed"],
-    );
-    assert.match(
-      w.launches()[2].prompt,
-      /Failed requirement: return receipts[\s\S]*Expected: a receipt/,
-    );
+    const rejected = w.ok(["wait", "A1"]);
+    assert.equal(rejected.state, "completed");
+    assert.equal(rejected.checks, "passed");
+    assert.equal(rejected.failedAttempts, 0);
+    assert.equal(rejected.attempts.length, 1);
+    assert.equal(rejected.attempts[0].outcome, "completed");
+    assert.equal(w.launches().length, 2);
+    assert.equal(w.git("rev-parse", "branch-1"), rejected.head);
+    assert.equal(w.git("show", "branch-1:good"), "initial");
+    assert.deepEqual(rejected.review, {
+      base,
+      head: rejected.head,
+      verdict: "rejected",
+      summary: "review summary",
+      findings: [
+        {
+          requirement: "return receipts",
+          reproduce: "do: write good fixed",
+          expected: "a receipt",
+        },
+      ],
+    });
+    assert.deepEqual(w.ok(["show", "A1"]).review, rejected.review);
     writeFileSync(w.path("home/review-action"), "approve");
-    w.ok(["answer", limited.question.id, "--text", "do: write good final"]);
+    w.ok(["resume", "A1", "--text", "do: write good final"]);
     const done = w.ok(["wait", "A1"]);
     assert.equal(done.review.verdict, "approved");
     assert.equal(done.review.head, w.git("rev-parse", "branch-1"));
     assert.equal(w.git("show", "branch-1:good"), "final");
-    assert.notEqual(done.review.head, limited.attempts[0].revision);
+    assert.equal(w.git("rev-parse", "branch-1^"), rejected.head);
+    assert.equal(done.review.base, base);
+    assert.equal(done.failedAttempts, 0);
+    assert.deepEqual(done.attempts[0].review, rejected.review);
     const launches = w.launches();
+    assert.equal(launches.length, 4);
+    assert.equal(launches[2].resumed, true);
     assert.match(launches[1].prompt, /material defect in realistic use/);
     assert.doesNotMatch(launches[1].prompt, /Previous blocking findings/);
     const followUp = launches.at(-1);
@@ -859,40 +874,6 @@ test(
       followUp.prompt,
       /Result: passed.*A failed check blocks approval/,
     );
-  },
-);
-
-test(
-  "an unchanged rejected head costs a fix attempt without launching review",
-  needsSandbox,
-  (t) => {
-    const w = world(t);
-    const base = w.git("rev-parse", "HEAD");
-    w.git("branch", "comparison", base);
-    writeFileSync(w.path("home/review-action"), "no-fix");
-    w.submit(
-      w.submission("write good initial", {
-        operation: "implement_and_review",
-        base: "comparison",
-        check: "test -f good && echo review evidence",
-      }),
-    );
-    const limited = w.ok(["wait", "A1"]);
-    assert.equal(limited.question.recipient, "owner");
-    assert.equal(limited.failedAttempts, 2);
-    assert.equal(limited.attempts[1].outcome, "review_unchanged");
-    assert.equal(limited.attempts[1].revision, limited.attempts[0].revision);
-    assert.equal(limited.review, null);
-    assert.equal(limited.attempts[0].review.verdict, "rejected");
-    assert.equal(w.launches().length, 3);
-
-    writeFileSync(w.path("home/review-action"), "approve");
-    w.ok(["answer", limited.question.id, "--text", "do: write good final"]);
-    const done = w.ok(["wait", "A1"]);
-    assert.equal(done.review.verdict, "approved");
-    assert.equal(w.git("rev-parse", "branch-1"), done.head);
-    w.git("branch", "-f", "comparison", done.head);
-    assert.deepEqual(w.ok(["show", "A1"]).review, done.review);
   },
 );
 

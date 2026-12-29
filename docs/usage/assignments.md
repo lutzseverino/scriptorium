@@ -87,8 +87,10 @@ The review uses a clean snapshot even if your checkout has local edits. It
 returns an approval or a rejection without updating your branch. Rejections
 list the failed requirements, how to reproduce them and the expected behavior.
 
-Use `implement_and_review` with the same fields as `implement` to return a
-tested, approved branch. Each review starts one fresh, read-only worker that
+Use `implement_and_review` with the same fields as `implement`. The assignment
+completes on either verdict and publishes the tested branch in your local
+repository for inspection. It returns the verdict, findings and reviewed
+commit pair. Each review starts one fresh, read-only worker that
 assesses correctness and maintainability together. It receives the exact diff,
 check evidence, brief, requester intent and references. When supplied, the
 runner's check command can write to a disposable copy. The reviewer can run
@@ -99,15 +101,18 @@ The verdict stays with those two commits when refs move or disappear, including
 after a merge or a correction to an assignment used as the base. Before
 merging, compare the actual base and head with the reviewed commit IDs. To
 review a different pair, submit a new `review` with a new key and the desired
-base and head. Earlier verdicts remain in the attempt history when a correction
+base and head. If a finding is wrong or immaterial, submit a standalone
+`review` with a new key, the same commit IDs and your clarification in
+`intent`. Earlier verdicts remain in the attempt history when a correction
 or a new attempt clears the current verdict. Plain `implement` and `run` report
 `review: null`.
 
 A missing, invalid or interrupted review remains pending. Run
 `scriptorium resume <A>` to retry only the review on the saved pair without
-using another failed attempt. On a stopped `implement_and_review`,
+using another failed attempt. On a stopped or completed `implement_and_review`,
 `scriptorium resume <A> --text <correction>` sends the correction to the original
-writer, checks the resulting commit and starts a fresh review. For standalone
+writer on the same branch. The runner checks the resulting commit and starts
+a fresh review. For standalone
 `review`, a correction goes to a fresh read-only reviewer on the original pair.
 
 ## Follow and steer
@@ -134,13 +139,10 @@ with `idleSeconds`) needs inspection. Both `status` and `wait` report the last
 activity and limit. Quiet checks can be healthy. Inspect the logs before
 intervening. A stalled worker still owns its work.
 
-A combined review rejection sends its findings to the implementer on the
-same private branch. The runner checks the fixes and requests fresh review
-before publishing. A fix attempt that leaves the rejected commit unchanged
-uses one failed attempt without another review. It shares the
-two-failed-attempt limit with check failures and combined review rejections. At the limit the assignment asks the owner a
-question, and answering allows one more attempt. Pending reviews use none of
-that budget.
+Failed implementation checks retry automatically up to the two-failed-attempt
+limit. At the limit the assignment asks the owner a question, and answering
+allows one more attempt. Review rejections never retry automatically. Neither
+rejections nor pending reviews use the failed-attempt budget.
 
 ## Answer the requester
 

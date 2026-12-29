@@ -11,7 +11,6 @@ import {
   label,
   openStore,
   type Assignment,
-  type Review,
   type Run,
   type Store,
 } from "./store.ts";
@@ -149,7 +148,7 @@ async function execute(store: Store, id: number, token: string) {
           !current.reviewPending
         )
           throw new Error("the pair awaiting review changed");
-        if (combined && verdict.verdict === "approved")
+        if (combined)
           publish(
             store.workspace(id),
             current.target,
@@ -160,15 +159,6 @@ async function execute(store: Store, id: number, token: string) {
         current.review = verdict;
         current.reviewPending = false;
         current.checks = checks;
-        if (combined && verdict.verdict === "rejected") {
-          return failed(
-            current,
-            run,
-            "review_rejected",
-            rejectionInstruction(verdict),
-            "Independent review rejected the change.",
-          );
-        }
         if (!combined) current.result = verdict.summary;
         current.state = "completed";
         run.revision = pair.head;
@@ -264,29 +254,6 @@ async function execute(store: Store, id: number, token: string) {
       stop("no_change", output.summary);
       return;
     }
-    const rejected =
-      combined &&
-      assignment.runs.findLast(
-        ({ review }) =>
-          review?.verdict === "rejected" &&
-          review.base === assignment.baseRevision &&
-          review.head === head,
-      )?.review;
-    if (rejected) {
-      record((assignment, run) => {
-        assignment.head = head;
-        assignment.checks = "passed";
-        assignment.result = output.summary;
-        return failed(
-          assignment,
-          run,
-          "review_unchanged",
-          `The previous attempt left the rejected commit unchanged.\n\n${rejectionInstruction(rejected)}`,
-          "The implementer left the rejected commit unchanged.",
-        );
-      });
-      return;
-    }
     const checking = combined
       ? {
           tree: join(directory, "checking", "repository"),
@@ -362,16 +329,6 @@ function baseOf(store: Store, assignment: Assignment): string {
     assignment.target,
     source ? (find(store.read(), Number(source[1])).head ?? base) : base,
   );
-}
-
-function rejectionInstruction(review: Review): string {
-  const findings = review.findings
-    .map(
-      ({ requirement, reproduce, expected }) =>
-        `Failed requirement: ${requirement}\nReproduce: ${reproduce}\nExpected: ${expected}`,
-    )
-    .join("\n\n");
-  return `Independent review rejected ${review.base}..${review.head}. Fix these findings on the current branch.\n\n${findings}`;
 }
 
 function questionId(assignment: Assignment): string {
