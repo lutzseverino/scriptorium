@@ -115,7 +115,13 @@ export type Assignment = {
 export type Hold = { group: string; reason: string };
 export type Snapshot = { assignments: Assignment[]; holds: Hold[] };
 
-export type Settings = { model: string; effort: string; workers: number };
+export type Settings = {
+  model: string;
+  effort: string;
+  workers: number;
+  // The systemd user slice that runners belong to.
+  slice?: string;
+};
 
 export const label = (id: number) => `A${id}`;
 

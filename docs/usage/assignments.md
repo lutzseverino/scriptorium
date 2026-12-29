@@ -20,7 +20,10 @@ require it. An optional `config.json` in the state directory selects workers:
 { "model": "gpt-6.2-sol", "effort": "medium", "workers": 2 }
 ```
 
-These are the defaults. `workers` limits how many run at once.
+These are the defaults. `workers` limits how many run at once. Where a systemd
+user manager is available, each run gets its own scope, so it survives when a
+harness stops the conversation that started it. An optional `slice` names the
+systemd user slice for those scopes, for example to keep a memory limit.
 
 ## Submit work
 

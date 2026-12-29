@@ -62,6 +62,12 @@ const needsSandbox = checksRun
   ? {}
   : { skip: "bubblewrap cannot create a sandbox here" };
 
+const needsScopes =
+  spawnSync("systemd-run", ["--user", "--scope", "--quiet", "true"]).status ===
+  0
+    ? {}
+    : { skip: "no systemd user manager here" };
+
 function world(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "sc-test-"));
   const path = (name: string) => join(root, name);
@@ -135,6 +141,7 @@ function world(t: TestContext) {
   });
   return {
     path,
+    environment,
     git,
     ok,
     refused,
@@ -393,6 +400,42 @@ test("a wait on a root returns each result once, even to concurrent waits", asyn
   );
   assert.deepEqual(seen.sort(), ["cancelled", "running"]);
 });
+
+test(
+  "a run survives the scope of the conversation that started it",
+  needsScopes,
+  async (t) => {
+    const w = world(t);
+    const unit = `sc-test-${process.pid}.scope`;
+    const submitted = spawnSync(
+      "systemd-run",
+      [
+        "--user",
+        "--scope",
+        "--quiet",
+        `--unit=${unit}`,
+        "sh",
+        "-c",
+        '"$0" submit --input - && sleep 1 && systemctl --user stop "$1"; sleep 20',
+        sc,
+        unit,
+      ],
+      {
+        input: w.submission("sleep", {
+          operation: "run",
+          branch: undefined,
+          check: undefined,
+        }),
+        env: { ...process.env, ...w.environment("one") },
+        timeout: 30_000,
+      },
+    );
+    assert.equal(submitted.signal, "SIGTERM");
+    // A run without a process only shows as interrupted after its start-up time.
+    await delay(5500);
+    assert.equal(w.ok(["show", "A1"]).state, "running");
+  },
+);
 
 test("requests that would need each other are refused", (t) => {
   const w = world(t);

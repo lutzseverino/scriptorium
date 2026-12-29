@@ -1,7 +1,7 @@
 // Reserves worker slots for eligible work and starts a detached runner for
 // each reservation. Reserving and marking the run happen in one transaction,
 // so concurrent callers never start the same assignment twice.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { eligible } from "./schedule.ts";
@@ -54,20 +54,39 @@ export function dispatch(store: Store): void {
 function startRunner(store: Store, id: number, token: string): void {
   // The caller's identity stays out of everything the runner starts.
   const { SC_SESSION: _, ...environment } = process.env;
-  spawn(
+  const [command, ...args] = [
+    ...ownScope(store.settings().slice),
     process.execPath,
-    [
-      "--disable-warning=ExperimentalWarning",
-      fileURLToPath(new URL("runner.ts", import.meta.url)),
-      store.home,
-      String(id),
-      token,
-    ],
-    {
-      cwd: store.home,
-      detached: true,
-      stdio: "ignore",
-      env: { ...environment, SC_RUN: token },
-    },
-  ).unref();
+    "--disable-warning=ExperimentalWarning",
+    fileURLToPath(new URL("runner.ts", import.meta.url)),
+    store.home,
+    String(id),
+    token,
+  ];
+  spawn(command, args, {
+    cwd: store.home,
+    detached: true,
+    stdio: "ignore",
+    env: { ...environment, SC_RUN: token },
+  }).unref();
+}
+
+// A detached process stays in the systemd scope of whatever started it, and
+// ends when a harness stops that scope with its conversation. Where a user
+// manager is available, each runner gets a scope of its own.
+function ownScope(slice?: string): string[] {
+  const scope = [
+    "systemd-run",
+    "--user",
+    "--scope",
+    "--quiet",
+    "--collect",
+    ...(slice ? [`--slice=${slice}`] : []),
+    "--",
+  ];
+  const probe = spawnSync(scope[0], [...scope.slice(1), "true"], {
+    stdio: "ignore",
+    timeout: 5000,
+  });
+  return probe.status === 0 ? scope : [];
 }
