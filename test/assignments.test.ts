@@ -357,11 +357,11 @@ test(
     const settled = w.ok(["wait", "A1"]);
     assert.equal(settled.next.reason, "closing_reply_due");
     assert.equal(w.git("show", "branch-3:good"), "1");
-    assert.equal(w.ok(["show", "A3"]).review.verdict, "approved");
+    const reviewed = w.ok(["show", "A3"]).review;
+    assert.equal(reviewed.verdict, "approved");
     w.ok(["resume", "A2", "--text", "do: write good amended"]);
     w.ok(["wait", "A2"]);
-    assert.equal(w.ok(["show", "A3"]).reviewStale, true);
-    assert.equal(w.ok(["show", "A3"]).review, null);
+    assert.deepEqual(w.ok(["show", "A3"]).review, reviewed);
 
     w.ok(["hold", "g", "--reason", "frozen"]);
     w.submit(w.submission("write good 3", { root: "A1", group: "g" }));
@@ -638,14 +638,10 @@ test(
       ["candidate", base, head],
     ]) {
       w.git("branch", "-f", ref, moved);
-      const stale = w.ok(["show", "A1"]);
-      assert.equal(stale.review, null);
-      assert.equal(stale.reviewStale, true);
-      assert.deepEqual(stale.attempts.at(-1).review, done.review);
-      w.git("branch", "-D", ref);
-      assert.equal(w.ok(["show", "A1"]).reviewStale, true);
-      w.git("branch", ref, pinned);
       assert.deepEqual(w.ok(["show", "A1"]).review, done.review);
+      w.git("branch", "-D", ref);
+      assert.deepEqual(w.ok(["show", "A1"]).review, done.review);
+      w.git("branch", ref, pinned);
     }
   },
 );
@@ -679,6 +675,8 @@ test(
     for (let tries = 0; !existsSync(output) && tries < 200; tries++)
       await delay(50);
     assert.ok(existsSync(output));
+    const testedHead = db.read().assignments[0].head;
+    assert.ok(testedHead);
     for (const pid of runProcesses(run.token)) process.kill(pid, "SIGKILL");
     for (let tries = 0; runProcesses(run.token).length && tries < 100; tries++)
       await delay(50);
@@ -690,10 +688,19 @@ test(
       assert.equal(pending.reviewPending, true);
       assert.equal(pending.review, null);
       assert.equal(pending.failedAttempts, 0);
+      assert.equal(pending.head, testedHead);
+      assert.equal(pending.attempts.length, run.number);
       assert.equal(w.git("branch", "--list", "branch-1"), "");
     }
     writeFileSync(w.path("home/review-action"), "approve");
-    w.ok(["resume", "A1", "--text", "Correction for the same change"]);
+    const retries = w.launches();
+    assert.equal(retries.length, 7);
+    assert.ok(
+      retries
+        .slice(2)
+        .every(({ args }) => args.includes('sandbox_mode="read-only"')),
+    );
+    w.ok(["resume", "A1", "--text", "Correction\ndo: write good corrected"]);
     const done = w.ok(["wait", "A1"]);
     assert.equal(done.state, "completed");
     assert.equal(done.review.head, done.head);
@@ -701,26 +708,36 @@ test(
     assert.equal(done.review.verdict, "approved");
     assert.equal(w.git("rev-parse", "branch-1"), done.head);
     const launches = w.launches();
-    assert.equal(launches.length, 8);
+    assert.notEqual(done.head, testedHead);
+    assert.equal(w.git("rev-parse", "branch-1^"), testedHead);
+    assert.equal(w.git("show", "branch-1^:good"), "first");
+    assert.equal(w.git("show", "branch-1:good"), "corrected");
+    assert.equal(done.failedAttempts, 0);
+    assert.equal(launches.length, 9);
+    assert.ok(launches.at(-2).args.includes('sandbox_mode="workspace-write"'));
+    assert.match(launches.at(-2).prompt, /do: write good corrected/);
     assert.deepEqual(
       launches.map(({ resumed }) => resumed),
-      [false, true, false, false, false, false, false, false],
+      [false, true, false, false, false, false, false, true, false],
     );
     assert.match(
       launches.at(-1).prompt,
-      /Initial intent[\s\S]*Clarification[\s\S]*Correction for the same change/,
+      /Initial intent[\s\S]*Clarification[\s\S]*do: write good corrected/,
     );
     assert.match(launches.at(-1).prompt, /Result: passed/);
-    w.git("update-ref", "HEAD", done.head);
-    assert.equal(w.ok(["show", "A1"]).review, null);
-    assert.equal(w.ok(["show", "A1"]).reviewStale, true);
-    w.git("update-ref", "HEAD", done.base);
-    assert.equal(w.ok(["show", "A1"]).review.verdict, "approved");
+    w.git("merge", "--ff-only", "branch-1");
+    assert.deepEqual(w.ok(["show", "A1"]).review, done.review);
     w.git("branch", "-f", "branch-1", done.base);
-    const moved = w.ok(["show", "A1"]);
-    assert.equal(moved.review, null);
-    assert.equal(moved.reviewStale, true);
-    assert.equal(moved.attempts.at(-1).review.head, done.head);
+    assert.deepEqual(w.ok(["show", "A1"]).review, done.review);
+    w.git("branch", "-D", "branch-1");
+    assert.deepEqual(w.ok(["show", "A1"]).review, done.review);
+
+    writeFileSync(w.path("home/review-action"), "missing");
+    w.ok(["resume", "A1", "--text", "do: write good newer"]);
+    const pending = w.ok(["wait", "A1"]);
+    assert.notEqual(pending.head, done.head);
+    assert.equal(pending.review, null);
+    assert.deepEqual(pending.attempts.at(-2).review, done.review);
   },
 );
 
@@ -781,7 +798,8 @@ test(
     assert.equal(limited.failedAttempts, 2);
     assert.equal(limited.attempts[1].outcome, "review_unchanged");
     assert.equal(limited.attempts[1].revision, limited.attempts[0].revision);
-    assert.equal(limited.review.verdict, "rejected");
+    assert.equal(limited.review, null);
+    assert.equal(limited.attempts[0].review.verdict, "rejected");
     assert.equal(w.launches().length, 3);
 
     writeFileSync(w.path("home/review-action"), "approve");
@@ -790,8 +808,7 @@ test(
     assert.equal(done.review.verdict, "approved");
     assert.equal(w.git("rev-parse", "branch-1"), done.head);
     w.git("branch", "-f", "comparison", done.head);
-    assert.equal(w.ok(["show", "A1"]).reviewStale, true);
-    assert.equal(w.ok(["show", "A1"]).review, null);
+    assert.deepEqual(w.ok(["show", "A1"]).review, done.review);
   },
 );
 

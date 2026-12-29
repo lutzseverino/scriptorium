@@ -432,7 +432,7 @@ export async function resume(
         `Requester correction (overrides earlier instructions where they differ): ${text}`,
       );
       assignment.review = null;
-      if (assignment.operation === "review") assignment.reviewPending = true;
+      assignment.reviewPending = assignment.operation === "review";
       // A corrected root owes a new closing reply.
       assignment.closed = false;
     });

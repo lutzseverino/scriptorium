@@ -12,14 +12,7 @@ import {
   scope,
   settled,
 } from "./schedule.ts";
-import {
-  label,
-  type Assignment,
-  type Snapshot,
-  type Store,
-  type Submission,
-} from "./store.ts";
-import { resolveRevision } from "./workspace.ts";
+import { label, type Assignment, type Snapshot, type Store } from "./store.ts";
 
 type Next = { reason: string; instruction: string };
 
@@ -127,35 +120,6 @@ function next(
   return null;
 }
 
-function requestedPairMatches(
-  snapshot: Snapshot,
-  assignment: Assignment,
-): boolean {
-  const request = JSON.parse(assignment.submission) as Submission;
-  try {
-    const source =
-      assignment.operation === "implement_and_review" &&
-      /^A(\d+)$/.exec(request.base ?? "");
-    const base = source
-      ? find(snapshot, Number(source[1])).head
-      : resolveRevision(assignment.target, request.base ?? "HEAD");
-    if (base !== assignment.baseRevision) return false;
-    const head =
-      assignment.operation === "review"
-        ? request.head
-        : assignment.state === "completed"
-          ? `refs/heads/${assignment.branch}`
-          : null;
-    return (
-      head === null ||
-      (head !== undefined &&
-        resolveRevision(assignment.target, head) === assignment.head)
-    );
-  } catch {
-    return false;
-  }
-}
-
 export function describe(
   store: Store,
   snapshot: Snapshot,
@@ -166,11 +130,6 @@ export function describe(
   const run = assignment.runs.at(-1);
   const rank = effective(snapshot, assignment);
   const review = assignment.review;
-  const reviewStale =
-    !!review &&
-    (review.base !== assignment.baseRevision ||
-      review.head !== assignment.head ||
-      !requestedPairMatches(snapshot, assignment));
   return {
     assignment: label(assignment.id),
     title: assignment.title,
@@ -184,8 +143,14 @@ export function describe(
     base: assignment.baseRevision ?? assignment.base,
     head: assignment.head,
     checks: assignment.checks,
-    review: !reviewStale && !assignment.reviewPending ? (review ?? null) : null,
-    reviewStale,
+    review:
+      run?.review &&
+      review &&
+      !assignment.reviewPending &&
+      review.base === assignment.baseRevision &&
+      review.head === assignment.head
+        ? review
+        : null,
     reviewPending:
       assignment.state !== "cancelled" && (assignment.reviewPending ?? false),
     group: assignment.group,
@@ -310,11 +275,9 @@ function line(entry: Described): string {
       : null,
     entry.reviewPending
       ? "review pending"
-      : entry.reviewStale
-        ? "review stale"
-        : entry.review
-          ? `review ${entry.review.verdict}`
-          : null,
+      : entry.review
+        ? `review ${entry.review.verdict}`
+        : null,
     entry.outside
       ? `outside: ${entry.outside.text}, check by ${entry.outside.until}`
       : null,

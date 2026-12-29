@@ -83,15 +83,20 @@ runner's check command can write to a disposable copy. The reviewer can run
 checks that work in its read-only snapshot.
 
 `show` and `wait` display the verdict and the exact base and head it covers.
-If a requested revision moves or disappears, the verdict stays in the attempt
-history and `review` becomes null while the pair is stale. This includes a
-combined assignment's base (a named revision, an assignment result or the
-default `HEAD`) and its published branch. To review a different pair, submit
-a new `review` with a new key and the desired base and head. Use commit IDs
-when the review should stay tied to those commits as branches move. Plain `implement` and `run` report `review: null`. A missing,
-invalid or interrupted review remains pending. Use `scriptorium resume <A>`
-to request a fresh review of the saved pair, with the tested change carried
-forward for `implement_and_review`.
+The verdict stays with those two commits when refs move or disappear, including
+after a merge or a correction to an assignment used as the base. Before
+merging, compare the actual base and head with the reviewed commit IDs. To
+review a different pair, submit a new `review` with a new key and the desired
+base and head. Earlier verdicts remain in the attempt history when a correction
+or a new attempt clears the current verdict. Plain `implement` and `run` report
+`review: null`.
+
+A missing, invalid or interrupted review remains pending. Run
+`scriptorium resume <A>` to retry only the review on the saved pair without
+using another failed attempt. On a stopped `implement_and_review`,
+`scriptorium resume <A> --text <correction>` sends the correction to the original
+writer, checks the resulting commit and starts a fresh review. For standalone
+`review`, a correction goes to a fresh read-only reviewer on the original pair.
 
 ## Follow and steer
 

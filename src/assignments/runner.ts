@@ -102,21 +102,10 @@ async function execute(store: Store, id: number, token: string) {
       git: join(directory, "review-copy", "git"),
     };
     const diff = join(reviewDirectory, "change.diff");
-    // A correction can start a new run while the checked pair stays the same.
-    const checkedRun = combined
-      ? assignment.runs.findLast(
-          (run) =>
-            run.revision === pair.head &&
-            existsSync(join(store.runDirectory(id, run.number), "checks.log")),
-        )
-      : null;
-    const evidence = join(
-      checkedRun ? store.runDirectory(id, checkedRun.number) : reviewDirectory,
-      "checks.log",
-    );
+    const evidence = join(combined ? directory : reviewDirectory, "checks.log");
     let checks = assignment.checks;
     try {
-      if (combined && !checkedRun)
+      if (combined && !existsSync(evidence))
         throw new Error("the tested head has no check log");
       discard(snapshot);
       mkdirSync(reviewDirectory, { recursive: true });
@@ -288,7 +277,6 @@ async function execute(store: Store, id: number, token: string) {
         assignment.head = head;
         assignment.checks = "passed";
         assignment.result = output.summary;
-        assignment.review = rejected;
         return failed(
           assignment,
           run,
