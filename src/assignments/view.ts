@@ -67,7 +67,7 @@ function next(snapshot: Snapshot, assignment: Assignment): Next | null {
       };
     return {
       reason: "closing_reply_due",
-      instruction: `Check the result against the request, then sc reply ${id} --closing --text "…"`,
+      instruction: `${assignment.operation === "outcome" ? "Submit any work still missing. When the request is met, check" : "Check"} the result against the request, then sc reply ${id} --closing --text "…"`,
     };
   }
   if (assignment.replies.some((entry) => entry.deliveredAt === null))

@@ -585,8 +585,13 @@ export const interrupted = (assignment: Assignment) => {
   );
 };
 
-// Blocks until the assignment, or work under a root, needs somebody.
-export async function wait(store: Store, id: number): Promise<void> {
+// Blocks until the assignment, or work under a root, needs somebody or has a
+// result that no earlier wait returned to the accountable conversation.
+export async function wait(
+  store: Store,
+  id: number,
+  session: string | null,
+): Promise<void> {
   for (;;) {
     const snapshot = store.read();
     const target = find(snapshot, id);
@@ -599,7 +604,20 @@ export async function wait(store: Store, id: number): Promise<void> {
     const stopped = work.some(
       (entry) => !settled(entry) && !moving.includes(entry),
     );
-    if (stopped || moving.length === 0) return;
+    const results = work.filter((entry) => settled(entry) && !entry.reported);
+    if (stopped || moving.length === 0 || results.length > 0) {
+      // Another conversation's wait observes without consuming anything.
+      if (rootOf(snapshot, target).session!.address === session)
+        store.change((current, write) => {
+          for (const { id, runs } of results) {
+            const entry = find(current, id);
+            if (!settled(entry) || entry.runs.length !== runs.length) continue;
+            entry.reported = true;
+            write.save(entry);
+          }
+        });
+      return;
+    }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }

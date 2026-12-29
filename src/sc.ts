@@ -100,7 +100,7 @@ async function main(): Promise<void> {
         return;
       }
       case "wait":
-        await engine.wait(store, id());
+        await engine.wait(store, id(), caller);
         print(id());
         return;
       case "answer":
