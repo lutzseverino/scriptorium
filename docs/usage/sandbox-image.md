@@ -86,7 +86,11 @@ Git's default `/share/git-core/templates` path to the shipped templates under
 `/opt/factory/git/share/git-core/templates`. This lets `git init` and `git clone`
 use the shipped templates even with all `GIT_*` variables cleared. An explicit
 `--template`, `GIT_TEMPLATE_DIR` or `init.templateDir` still takes precedence.
-The image build fails if the link would replace an existing path.
+
+Local clones look up `git-upload-pack` on `PATH` when `GIT_EXEC_PATH` is
+unset. The layer links the bundled executable into `/opt/factory/git/bin`
+so local clones work on base images without system Git. The image build
+fails if either link would replace an existing path.
 
 Claude Code's auto-updater is disabled so its version stays with the factory
 release.

@@ -110,7 +110,12 @@ RUN set -eu; \
     templates=${git_bin%/bin/git}/share/git-core/templates; \
     test -d "$templates"; \
     mkdir -p /share/git-core; \
-    ln -sT "$templates" /share/git-core/templates
+    ln -sT "$templates" /share/git-core/templates; \
+    git_bin_dir=${git_bin%/*}; \
+    upload_pack=../libexec/git-core/git-upload-pack; \
+    test -f "$git_bin_dir/$upload_pack"; \
+    test -x "$git_bin_dir/$upload_pack"; \
+    ln -sT "$upload_pack" "$git_bin_dir/git-upload-pack"
 
 USER agent
 WORKDIR /home/agent
