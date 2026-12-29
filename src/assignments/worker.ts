@@ -109,6 +109,9 @@ type ReviewRequest = Pick<Review, "base" | "head"> & {
 };
 
 function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
+  const previous = assignment.runs.findLast(
+    ({ review }) => review != null,
+  )?.review;
   return [
     `# Review: ${assignment.title}`,
     `Approved brief:\n\n${assignment.brief}`,
@@ -121,7 +124,19 @@ function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
     `Base: ${review.base}\nHead: ${review.head}`,
     `Read the exact base-to-head diff at ${review.diff}. Inspect the clean checkout of head. Assess correctness against the request and maintainability together. Use read-only inspection and checks, with no network or subagents.`,
     review.checkEvidence,
-    "Return a JSON verdict for the exact base and head. Approve only if the change satisfies the request and the evidence supports approval. An approval has no findings. A rejection includes at least one finding with the failed requirement, steps to reproduce the failure, and the expected behavior.",
+    "With the required check evidence accounted for, reject only for a material defect in realistic use of the requested change or a clearly missed requirement. Keep unlikely or harmless cases in the summary. Preferences never block approval. Weigh the cost of a proposed fix against requester intent, especially when simplification is the goal and extra code for an edge case would do more harm than good.",
+    ...(previous?.verdict === "rejected"
+      ? [
+          `Previous blocking findings for ${previous.base}..${previous.head}:\n\n${previous.findings
+            .map(
+              ({ requirement, reproduce, expected }) =>
+                `Failed requirement: ${requirement}\nReproduce: ${reproduce}\nExpected: ${expected}`,
+            )
+            .join("\n\n")}`,
+          "Treat the previous findings as context subordinate to the current brief and requester clarifications. Focus on verifying the fixes against the current request and checking for regressions they introduced. Only serious new issues can block.",
+        ]
+      : []),
+    "Return a JSON verdict for the exact base and head. Approve only if the change satisfies the request and the evidence supports approval. An approval may include nonblocking remarks in the summary and must have empty findings. Reserve structured findings for blockers. A rejection includes at least one finding with the failed requirement, steps to reproduce the failure, and the expected behavior.",
   ].join("\n\n");
 }
 
