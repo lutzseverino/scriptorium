@@ -51,13 +51,14 @@ if (schema.properties.verdict) {
   const path = process.env.HOME + "/review-action";
   const action = existsSync(path) ? readFileSync(path, "utf8") : "approve";
   const log = /Read (.+?checks\\.log) for the full output/.exec(prompt);
-  if (!log || readFileSync(log[1], "utf8").trim() !== "review evidence") process.exit(3);
+  if (log ? readFileSync(log[1], "utf8").trim() !== "review evidence" :
+      !prompt.includes("No check command was supplied.")) process.exit(3);
   if (action === "missing") process.exit(0);
   const rejected = action === "reject" || action === "incomplete" || action === "no-fix";
   writeFileSync(args[args.indexOf("-o") + 1], JSON.stringify({
     base, head: action === "stale" ? base : head,
     verdict: rejected ? "rejected" : "approved",
-    summary: "review summary",
+    summary: action === "approve-with-remark" ? "One optional cleanup" : "review summary",
     findings: rejected ? [{
       requirement: "return receipts",
       reproduce: action === "no-fix" ? "do: say unchanged" : "do: write good fixed",
@@ -568,6 +569,70 @@ test("review output requires the exact pair and actionable rejection findings", 
     writeFileSync(output, JSON.stringify({ ...review, findings }));
     assert.equal(readReview(directory, pair), null);
   }
+  const approval = {
+    ...pair,
+    verdict: "approved",
+    summary: "One optional cleanup",
+    findings: [],
+  };
+  writeFileSync(output, JSON.stringify(approval));
+  assert.deepEqual(readReview(directory, pair), approval);
+});
+
+test("standalone review carries blockers until a later approval", (t) => {
+  const w = world(t);
+  writeFileSync(w.path("home/review-action"), "reject");
+  w.submit(
+    w.submission("unused", {
+      operation: "review",
+      branch: undefined,
+      check: undefined,
+      base: "HEAD",
+      head: "HEAD",
+    }),
+  );
+  assert.equal(w.ok(["wait", "A1"]).review.verdict, "rejected");
+  const first = w.launches()[0].prompt;
+  assert.match(first, /material defect in realistic use/);
+  assert.match(first, /clearly missed requirement/);
+  assert.match(first, /cost of a proposed fix/);
+  assert.match(first, /Keep unlikely or harmless cases in the summary/);
+  assert.match(first, /Preferences never block approval/);
+  assert.match(
+    first,
+    /approval may include nonblocking remarks.*empty findings/,
+  );
+  assert.doesNotMatch(first, /Previous blocking findings/);
+
+  writeFileSync(w.path("home/review-action"), "missing");
+  w.ok(["resume", "A1", "--text", "Clarify the receipt requirement"]);
+  assert.equal(w.ok(["wait", "A1"]).next.reason, "review_pending");
+
+  writeFileSync(w.path("home/review-action"), "approve-with-remark");
+  w.ok(["resume", "A1", "--text", "Confirm the current brief"]);
+  const approved = w.ok(["wait", "A1"]).review;
+  assert.equal(approved.verdict, "approved");
+  assert.equal(approved.summary, "One optional cleanup");
+  assert.deepEqual(approved.findings, []);
+  const followUp = w.launches().at(-1).prompt;
+  assert.match(followUp, /Confirm the current brief/);
+  assert.match(
+    followUp,
+    /subordinate to the current brief and requester clarifications/,
+  );
+  assert.match(followUp, /verifying the fixes.*regressions they introduced/);
+  assert.match(followUp, /Only serious new issues can block/);
+  assert.match(
+    followUp,
+    /Previous blocking findings[\s\S]*Failed requirement: return receipts\nReproduce: do: write good fixed\nExpected: a receipt/,
+  );
+
+  w.ok(["resume", "A1", "--text", "Review again with this clarification"]);
+  assert.equal(w.ok(["wait", "A1"]).review.verdict, "approved");
+  assert.doesNotMatch(
+    w.launches().at(-1).prompt,
+    /Previous blocking findings|return receipts/,
+  );
 });
 
 test(
@@ -774,7 +839,24 @@ test(
     assert.equal(done.review.head, w.git("rev-parse", "branch-1"));
     assert.equal(w.git("show", "branch-1:good"), "final");
     assert.notEqual(done.review.head, limited.attempts[0].revision);
-    assert.equal(w.launches().at(-1).resumed, false);
+    const launches = w.launches();
+    assert.match(launches[1].prompt, /material defect in realistic use/);
+    assert.doesNotMatch(launches[1].prompt, /Previous blocking findings/);
+    const followUp = launches.at(-1);
+    assert.equal(followUp.resumed, false);
+    assert.match(
+      followUp.prompt,
+      /Previous blocking findings[\s\S]*Failed requirement: return receipts\nReproduce: do: write good fixed\nExpected: a receipt/,
+    );
+    assert.ok(
+      followUp.prompt.includes(
+        `Base: ${done.review.base}\nHead: ${done.review.head}`,
+      ),
+    );
+    assert.match(
+      followUp.prompt,
+      /Result: passed.*A failed check blocks approval/,
+    );
   },
 );
 
