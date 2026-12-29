@@ -80,17 +80,18 @@ checks use the base image's `sha256sum` and fetch no extra files or tools.
 | Claude Code | 2.1.287                                         | [Claude Code native release manifest](https://downloads.claude.ai/claude-code-releases/2.1.287/manifest.json) |
 | Codex       | 0.172.0, with `codex-code-mode-host`            | [Codex release](https://github.com/openai/codex/releases/tag/rust-v0.172.0)                                   |
 
-Git's relocatable release keeps its helper executables under
-`/opt/factory/git/libexec/git-core`, selected by `GIT_EXEC_PATH`. The layer links
-Git's default `/share/git-core/templates` path to the shipped templates under
-`/opt/factory/git/share/git-core/templates`. This lets `git init` and `git clone`
-use the shipped templates even with all `GIT_*` variables cleared. An explicit
-`--template`, `GIT_TEMPLATE_DIR` or `init.templateDir` still takes precedence.
+The bundled Git uses helpers from `/opt/factory/git/libexec/git-core`. The
+image sets `GIT_EXEC_PATH` to that directory, and the layer links Git's
+compiled default `/libexec/git-core` to it. Git can find `git-remote-https`
+and `git-upload-pack` even with all `GIT_*` variables cleared. Callers can
+override the helper directory with `GIT_EXEC_PATH` or `--exec-path`.
 
-Local clones look up `git-upload-pack` on `PATH` when `GIT_EXEC_PATH` is
-unset. The layer links the bundled executable into `/opt/factory/git/bin`
-so local clones work on base images without system Git. The image build
-fails if either link would replace an existing path.
+The layer also links Git's default `/share/git-core/templates` path to the
+shipped templates under `/opt/factory/git/share/git-core/templates`. This
+lets `git init` and `git clone` use the shipped templates even with all
+`GIT_*` variables cleared. An explicit `--template`, `GIT_TEMPLATE_DIR` or
+`init.templateDir` still takes precedence. The image build fails if either
+link would replace an existing path.
 
 Claude Code's auto-updater is disabled so its version stays with the factory
 release.

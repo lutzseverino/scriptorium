@@ -104,18 +104,15 @@ ENV HOME=/home/agent \
     GIT_EXEC_PATH=/opt/factory/git/libexec/git-core \
     DISABLE_AUTOUPDATER=1
 
-# Dugite's compiled prefix is /, so its default template lookup starts there.
+# Dugite's compiled prefix is /, so its default helper and template paths start there.
 RUN set -eu; \
     git_bin=$(command -v git); \
     templates=${git_bin%/bin/git}/share/git-core/templates; \
+    test -d "$GIT_EXEC_PATH"; \
     test -d "$templates"; \
-    mkdir -p /share/git-core; \
-    ln -sT "$templates" /share/git-core/templates; \
-    git_bin_dir=${git_bin%/*}; \
-    upload_pack=../libexec/git-core/git-upload-pack; \
-    test -f "$git_bin_dir/$upload_pack"; \
-    test -x "$git_bin_dir/$upload_pack"; \
-    ln -sT "$upload_pack" "$git_bin_dir/git-upload-pack"
+    mkdir -p /libexec /share/git-core; \
+    ln -sT "$GIT_EXEC_PATH" /libexec/git-core; \
+    ln -sT "$templates" /share/git-core/templates
 
 USER agent
 WORKDIR /home/agent
