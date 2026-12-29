@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import {
   pruneSandboxCache,
   retainSandboxImages,
@@ -147,6 +147,63 @@ function assertProviderPolicy(image: string): void {
     asAgent("cat /etc/claude-code/managed-settings.json"),
   );
   assert.equal(settings.disableClaudeAiConnectors, true);
+}
+
+async function assertGitTemplates(
+  t: TestContext,
+  image: string,
+): Promise<void> {
+  const cleanGit = 'env -i HOME="$HOME" PATH="$PATH" git';
+  const cases = [
+    [
+      "git init uses shipped templates with the image environment",
+      "git init repo",
+    ],
+    ["git init uses shipped templates without GIT_*", `${cleanGit} init repo`],
+    [
+      "local git clone uses shipped templates without GIT_*",
+      `${cleanGit} init --bare source.git && ${cleanGit} clone ./source.git repo`,
+    ],
+  ] as const;
+  const run = (script: string) => {
+    const output = execFileSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--entrypoint",
+        "sh",
+        image,
+        "-ec",
+        `test "$(id -un)" = agent
+         test "$(command -v git)" = /opt/factory/git/bin/git
+         cd "$(mktemp -d)"
+         exec 2>&1
+         ${script}`,
+      ],
+      { encoding: "utf8", timeout: 60_000 },
+    );
+    assert.doesNotMatch(output, /templates not found/);
+  };
+  for (const [name, command] of cases) {
+    await t.test(name, () =>
+      run(`
+      ${command}
+      for file in hooks/post-update.sample description info/exclude; do
+        cmp "/opt/factory/git/share/git-core/templates/$file" "repo/.git/$file"
+      done
+    `),
+    );
+  }
+  await t.test("git init honors the caller's GIT_TEMPLATE_DIR", () =>
+    run(`
+    mkdir custom
+    echo caller > custom/marker
+    GIT_TEMPLATE_DIR="$PWD/custom" git init repo
+    cmp custom/marker repo/.git/marker
+    test ! -e repo/.git/hooks/post-update.sample
+  `),
+  );
 }
 
 function assertProcessCensus(image: string): void {
@@ -356,6 +413,7 @@ test(
     assert.match(output, /gh version 2\.102\.0/);
     assert.match(output, /2\.1\.287 \(Claude Code\)/);
     assert.match(output, /codex-cli 0\.172\.0/);
+    await assertGitTemplates(t, image);
     assertProcessCensus(image);
     await t.test(
       "production startup reaps repeated orphans on minimal Debian",
@@ -548,6 +606,7 @@ for (const major of [24, 26]) {
       assert.match(output, /2\.1\.287 \(Claude Code\)/);
       assert.match(output, /codex-cli 0\.172\.0/);
       assert.match(output, new RegExp(`^v${major}\\.`, "m"));
+      await assertGitTemplates(t, image);
       assertProcessCensus(image);
       await t.test(
         `production startup reaps repeated orphans on Node ${major}`,

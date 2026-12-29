@@ -103,6 +103,15 @@ ENV HOME=/home/agent \
     PATH="/opt/factory/git/bin:/usr/local/bin:${PATH}" \
     GIT_EXEC_PATH=/opt/factory/git/libexec/git-core \
     DISABLE_AUTOUPDATER=1
+
+# Dugite's compiled prefix is /, so its default template lookup starts there.
+RUN set -eu; \
+    git_bin=$(command -v git); \
+    templates=${git_bin%/bin/git}/share/git-core/templates; \
+    test -d "$templates"; \
+    mkdir -p /share/git-core; \
+    ln -sT "$templates" /share/git-core/templates
+
 USER agent
 WORKDIR /home/agent
 # Reap adopted orphans while keeping the container available for agent commands.

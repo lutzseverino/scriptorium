@@ -81,8 +81,15 @@ checks use the base image's `sha256sum` and fetch no extra files or tools.
 | Codex       | 0.172.0, with `codex-code-mode-host`            | [Codex release](https://github.com/openai/codex/releases/tag/rust-v0.172.0)                                   |
 
 Git's relocatable release keeps its helper executables under
-`/opt/factory/git/libexec/git-core`, selected by `GIT_EXEC_PATH`. Claude Code's
-auto-updater is disabled so its version stays with the factory release.
+`/opt/factory/git/libexec/git-core`, selected by `GIT_EXEC_PATH`. The layer links
+Git's default `/share/git-core/templates` path to the shipped templates under
+`/opt/factory/git/share/git-core/templates`. This lets `git init` and `git clone`
+use the shipped templates even with all `GIT_*` variables cleared. An explicit
+`--template`, `GIT_TEMPLATE_DIR` or `init.templateDir` still takes precedence.
+The image build fails if the link would replace an existing path.
+
+Claude Code's auto-updater is disabled so its version stays with the factory
+release.
 
 Codex runs tools through its code-mode host, `codex-code-mode-host`, which it
 starts from the directory of its own executable. The models the factory runs on
