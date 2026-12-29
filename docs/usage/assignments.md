@@ -67,6 +67,22 @@ Install packages in your checkout before submitting, and use tools that work
 offline. `scriptorium` commits its change, runs the checks in a
 sandbox and creates the branch in your repository. It never merges or pushes.
 
+When a request closes, dispatch tries to reclaim its settled implementation
+copies, including combined implementation and review. Later dispatches also
+check earlier closures. A copy is eligible only when its Git objects are
+reachable in the target repository and the tree is clean, apart from copied
+`node_modules` whose contents still match the installation in the target.
+Private commits, edits, other artifacts and copies whose safety cannot be
+established stay on disk. Run logs and review evidence stay available.
+Corrections on an open request continue on the same branch. A standalone
+implementation corrected after reclamation rebuilds from its recorded result.
+
+Dispatch defers starts when it observes less than 1 GiB free on the state,
+work or run filesystem. The assignment stays queued without using an attempt.
+`show` and `status` identify where to free space and how to retry with
+`scriptorium resume`. If a filesystem reading is unavailable, dispatch
+continues. Large copies and simultaneous work can still exhaust space later.
+
 ### Review a change
 
 Submit `review` with `--local`, the approved `brief`, and explicit `base` and

@@ -160,7 +160,8 @@ export function progressing(
         entry.root === assignment.id &&
         progressing(snapshot, entry, interrupted),
     );
-  if (assignment.state !== "accepted") return false;
+  if (assignment.state !== "accepted" || assignment.stop?.reason === "low_disk")
+    return false;
   return blockers(snapshot, assignment).every(
     (blocker) =>
       blocker.kind === "dependency" &&

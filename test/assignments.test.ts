@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { dispatch } from "../src/assignments/dispatch.ts";
 import {
   effective,
   eligible,
@@ -1120,4 +1122,166 @@ test("quiet workers and cancelled prerequisites cannot trap wait", (t) => {
   w.submit(w.submission("say child", { ...run, dependsOn: ["A1"] }));
   w.ok(["cancel", "A1", "--reason", "done"]);
   assert.equal(w.ok(["wait", "A2"]).next.reason, "dependency_cancelled");
+});
+
+// These tests exercise the detached runner with fixture commands on a
+// temporary checkout. The real bubblewrap contract has its own coverage.
+function reclamationWorld(t: TestContext) {
+  const w = world(t);
+  writeFileSync(
+    w.path("bin/bwrap"),
+    `#!/bin/sh
+while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+  if [ "$1" = "--chdir" ]; then shift; cd "$1" || exit; fi
+  shift
+done
+shift
+exec "$@"
+`,
+    { mode: 0o755 },
+  );
+  return w;
+}
+
+test("closure reclaims a combined copy after an open-request correction", (t) => {
+  const w = reclamationWorld(t);
+  w.submit(
+    w.submission("say root", {
+      operation: "outcome",
+      branch: undefined,
+      check: undefined,
+    }),
+  );
+  mkdirSync(w.path("repository/node_modules/tool"), { recursive: true });
+  writeFileSync(w.path("repository/node_modules/tool/index.js"), "package");
+  symlinkSync("tool", w.path("repository/node_modules/link"));
+  writeFileSync(w.path("repository/.git/info/exclude"), "node_modules/\n");
+  w.submit(
+    w.submission("write good first", {
+      root: "A1",
+      operation: "implement_and_review",
+      check: "test -f node_modules/tool/index.js && echo review evidence",
+    }),
+  );
+  const first = w.ok(["wait", "A2"]);
+  const work = w.path("state/work/A2");
+  assert.equal(first.state, "completed", first.next?.instruction);
+  assert.equal(first.review.verdict, "approved");
+  assert.ok(existsSync(join(work, "repository/node_modules/tool/index.js")));
+
+  w.ok(["resume", "A2", "--text", "do: write good corrected"]);
+  const corrected = w.ok(["wait", "A2"]);
+  assert.equal(corrected.state, "completed");
+  assert.equal(w.git("rev-parse", "branch-2^"), first.head);
+  assert.equal(w.git("show", "branch-2:good"), "corrected");
+  assert.ok(existsSync(work));
+  w.ok(["reply", "A1", "--closing", "--text", "Done"]);
+  assert.equal(existsSync(work), false);
+  assert.ok(existsSync(join(corrected.logs, "checks.log")));
+  assert.ok(existsSync(join(corrected.logs, "reviews")));
+  assert.equal(w.git("rev-parse", "branch-2"), corrected.head);
+  assert.match(
+    w.refused(["resume", "A2", "--text", "another"]),
+    /already closed/,
+  );
+});
+
+test("a later dispatch reclaims an old closure and a standalone correction reopens it", (t) => {
+  const w = reclamationWorld(t);
+  w.submit(w.submission("write good first"));
+  const first = w.ok(["wait", "A1"]);
+  assert.equal(first.state, "completed", first.next?.instruction);
+  const store = openStore(w.path("state"));
+  try {
+    // Simulate a closing reply recorded by a version without cleanup.
+    store.change(({ assignments: [entry] }, write) => {
+      entry.closed = true;
+      write.save(entry);
+    });
+    dispatch(store);
+    dispatch(store);
+  } finally {
+    store.close();
+  }
+  assert.equal(existsSync(w.path("state/work/A1")), false);
+  assert.ok(existsSync(join(first.logs, "checks.log")));
+  w.ok(["resume", "A1", "--text", "do: write good corrected"]);
+  const corrected = w.ok(["wait", "A1"]);
+  assert.equal(corrected.state, "completed");
+  assert.equal(corrected.closingReply, "due");
+  assert.equal(corrected.base, first.base);
+  assert.equal(w.git("rev-parse", "branch-1^"), first.head);
+  assert.equal(w.git("show", "branch-1:good"), "corrected");
+});
+
+test("closure retains a cancelled private commit and a worker dependency symlink", (t) => {
+  const w = reclamationWorld(t);
+  w.submit(
+    w.submission("say root", {
+      operation: "outcome",
+      branch: undefined,
+      check: undefined,
+    }),
+  );
+  w.submit(w.submission("write good private", { root: "A1", check: "false" }));
+  const failed = w.ok(["wait", "A2"]);
+  assert.equal(failed.state, "needs_input");
+  assert.equal(w.git("branch", "--list", "branch-2"), "");
+  const privateGit = w.path("state/work/A2/git");
+  // Even a commit no longer at HEAD, or on any ref, has to survive.
+  w.git(
+    `--git-dir=${privateGit}`,
+    "update-ref",
+    "refs/heads/branch-2",
+    failed.base,
+  );
+  w.ok(["cancel", "A2", "--reason", "Done trying"]);
+
+  w.submit(w.submission("write good public", { root: "A1" }));
+  const done = w.ok(["wait", "A3"]);
+  assert.equal(done.state, "completed", done.next?.instruction);
+  const outside = w.path("repository/node_modules");
+  mkdirSync(outside);
+  writeFileSync(join(outside, "keep"), "outside");
+  const link = w.path("state/work/A3/repository/node_modules");
+  symlinkSync(outside, link);
+  w.ok(["reply", "A1", "--closing", "--text", "Done"]);
+  assert.equal(
+    w.git(`--git-dir=${privateGit}`, "show", `${failed.head}:good`),
+    "private",
+  );
+  assert.ok(existsSync(link));
+  assert.equal(readFileSync(join(outside, "keep"), "utf8"), "outside");
+  assert.ok(existsSync(join(failed.logs, "checks.log")));
+});
+
+test("low disk is visible and retryable before the first attempt", (t) => {
+  const w = world(t);
+  const store = openStore(w.path("state"));
+  try {
+    writeFileSync(w.path("state/config.json"), '{"workers":0}');
+    w.submit(
+      w.submission("say result", {
+        operation: "run",
+        branch: undefined,
+        check: undefined,
+      }),
+    );
+    writeFileSync(w.path("state/config.json"), '{"workers":1}');
+    dispatch(store, () => ({ filesystem: "test", availableBytes: 512 }));
+    dispatch(store, () => ({ filesystem: "test", availableBytes: 512 }));
+    const queued = w.ok(["wait", "A1"]);
+    assert.equal(queued.state, "accepted");
+    assert.equal(queued.next.reason, "low_disk");
+    assert.match(w.plain(["status"]), /Free space.*scriptorium resume A1/);
+    assert.equal(queued.attempts.length, 0);
+    assert.equal(queued.failedAttempts, 0);
+    assert.equal(existsSync(w.path("state/runs/A1")), false);
+  } finally {
+    store.close();
+  }
+  w.ok(["resume", "A1"]);
+  const finished = w.ok(["wait", "A1"]);
+  assert.equal(finished.state, "completed");
+  assert.equal(finished.attempts.length, 1);
 });

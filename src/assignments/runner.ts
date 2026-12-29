@@ -198,7 +198,14 @@ async function execute(store: Store, id: number, token: string) {
     let cwd = assignment.target || directory;
     if (writes) {
       const base = assignment.baseRevision ?? baseOf(store, assignment);
-      prepare(workspace, assignment.target, assignment.branch!, base);
+      // A standalone correction can reopen after its old copy was reclaimed.
+      // Keep the original base for checks and review, and edit from its result.
+      prepare(
+        workspace,
+        assignment.target,
+        assignment.branch!,
+        assignment.head ?? base,
+      );
       cwd = workspace.tree;
       assignment = record((assignment) => {
         assignment.baseRevision = base;

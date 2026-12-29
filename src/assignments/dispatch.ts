@@ -3,16 +3,77 @@
 // so concurrent callers never start the same assignment twice.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { eligible } from "./schedule.ts";
-import type { Store } from "./store.ts";
+import { readStorageFilesystem } from "../storage-filesystem.ts";
+import { eligible, settled } from "./schedule.ts";
+import { implementsChange, label, type Store } from "./store.ts";
+import { runProcesses } from "./worker.ts";
+import { reclaim } from "./workspace.ts";
 
-export function dispatch(store: Store): void {
+const minimumFreeBytes = 1024 ** 3;
+
+function lowDisk(home: string, filesystem: typeof readStorageFilesystem) {
+  for (const path of [home, join(home, "work"), join(home, "runs")]) {
+    try {
+      if (
+        existsSync(path) &&
+        filesystem(path).availableBytes < minimumFreeBytes
+      )
+        return path;
+    } catch {
+      // Only a successful observation of low space defers admission.
+    }
+  }
+  return null;
+}
+
+export function dispatch(
+  store: Store,
+  filesystem = readStorageFilesystem,
+): void {
   const { workers } = store.settings();
   const reserved = store.change((snapshot, write) => {
+    const closed = new Set(
+      snapshot.assignments
+        .filter(
+          (entry) => entry.root === null && entry.closed && settled(entry),
+        )
+        .map(({ id }) => id),
+    );
+    for (const entry of snapshot.assignments) {
+      if (
+        !closed.has(entry.root ?? entry.id) ||
+        !implementsChange(entry.operation) ||
+        !settled(entry)
+      )
+        continue;
+      try {
+        reclaim(store.workspace(entry.id), entry.target, () =>
+          entry.runs.some(({ token }) => runProcesses(token).length > 0),
+        );
+      } catch {
+        // A later dispatch can try again. Workspace cleanup is best effort.
+      }
+    }
     const running = snapshot.assignments.filter(
       ({ state }) => state === "running",
     ).length;
+    const low = workers > running ? lowDisk(store.home, filesystem) : null;
+    if (low) {
+      for (const assignment of eligible(snapshot)) {
+        const detail = `Less than 1 GiB is available on the filesystem for ${low}. Free space there, then run scriptorium resume ${label(assignment.id)}.`;
+        if (
+          assignment.stop?.reason === "low_disk" &&
+          assignment.stop.detail === detail
+        )
+          continue;
+        assignment.stop = { reason: "low_disk", detail };
+        write.save(assignment);
+      }
+      return [];
+    }
     return eligible(snapshot)
       .slice(0, Math.max(0, workers - running))
       .map((assignment) => {
