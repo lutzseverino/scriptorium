@@ -149,10 +149,7 @@ function assertProviderPolicy(image: string): void {
   assert.equal(settings.disableClaudeAiConnectors, true);
 }
 
-async function assertGitTemplates(
-  t: TestContext,
-  image: string,
-): Promise<void> {
+async function assertBundledGit(t: TestContext, image: string): Promise<void> {
   const cleanGit = 'env -i HOME="$HOME" PATH="$PATH" git';
   const cases = [
     [
@@ -166,7 +163,7 @@ async function assertGitTemplates(
     ],
   ] as const;
   const run = (script: string) => {
-    const output = execFileSync(
+    return execFileSync(
       "docker",
       [
         "run",
@@ -183,27 +180,70 @@ async function assertGitTemplates(
       ],
       { encoding: "utf8", timeout: 60_000 },
     );
-    assert.doesNotMatch(output, /templates not found/);
   };
   for (const [name, command] of cases) {
     await t.test(name, () =>
-      run(`
+      assert.doesNotMatch(
+        run(`
       ${command}
       for file in hooks/post-update.sample description info/exclude; do
         cmp "/opt/factory/git/share/git-core/templates/$file" "repo/.git/$file"
       done
     `),
+        /templates not found/,
+      ),
     );
   }
   await t.test("git init honors the caller's GIT_TEMPLATE_DIR", () =>
-    run(`
+    assert.doesNotMatch(
+      run(`
     mkdir custom
     echo caller > custom/marker
     GIT_TEMPLATE_DIR="$PWD/custom" git init repo
     cmp custom/marker repo/.git/marker
     test ! -e repo/.git/hooks/post-update.sample
   `),
+      /templates not found/,
+    ),
   );
+
+  const bundledHelpers = (git: string) => `
+    helpers=$(${git} --exec-path)
+    test "$(readlink -f "$helpers")" = /opt/factory/git/libexec/git-core
+    test -x "$helpers/git-remote-https"
+  `;
+  await t.test("git --exec-path finds bundled helpers without GIT_*", () => {
+    run(bundledHelpers(cleanGit));
+  });
+  for (const [environment, git] of [
+    ["without GIT_*", cleanGit],
+    ["with the image environment", "git"],
+  ] as const) {
+    await t.test(
+      `git ls-remote uses bundled HTTPS helpers ${environment}`,
+      () => {
+        assert.match(
+          run(`
+          ${bundledHelpers(git)}
+          ${git} ls-remote https://github.com/lutzseverino/scriptorium.git HEAD
+        `),
+          /^[a-f0-9]{40}\tHEAD$/m,
+        );
+      },
+    );
+  }
+  await t.test("git --exec-path honors the caller's GIT_EXEC_PATH", () => {
+    run(`
+      mkdir caller
+      test "$(GIT_EXEC_PATH="$PWD/caller" git --exec-path)" = "$PWD/caller"
+    `);
+  });
+  await t.test("git --exec-path honors the caller's --exec-path option", () => {
+    run(`
+      mkdir caller option
+      test "$(GIT_EXEC_PATH="$PWD/caller" git --exec-path="$PWD/option" --exec-path)" = "$PWD/option"
+    `);
+  });
 }
 
 function assertProcessCensus(image: string): void {
@@ -413,7 +453,7 @@ test(
     assert.match(output, /gh version 2\.102\.0/);
     assert.match(output, /2\.1\.287 \(Claude Code\)/);
     assert.match(output, /codex-cli 0\.172\.0/);
-    await assertGitTemplates(t, image);
+    await assertBundledGit(t, image);
     assertProcessCensus(image);
     await t.test(
       "production startup reaps repeated orphans on minimal Debian",
@@ -432,24 +472,6 @@ test(
     );
     assertProviderPolicy(image);
     assertCodeModeHost(image);
-    // The relocatable Git release must find its HTTPS helper, not just print a version.
-    assert.match(
-      execFileSync(
-        "docker",
-        [
-          "run",
-          "--rm",
-          "--entrypoint",
-          "git",
-          image,
-          "ls-remote",
-          "https://github.com/desktop/dugite-native.git",
-          "HEAD",
-        ],
-        { encoding: "utf8", timeout: 60_000 },
-      ),
-      /^[a-f0-9]{40}\s+HEAD/m,
-    );
     const config = JSON.parse(
       execFileSync("docker", ["image", "inspect", image], {
         encoding: "utf8",
@@ -606,7 +628,7 @@ for (const major of [24, 26]) {
       assert.match(output, /2\.1\.287 \(Claude Code\)/);
       assert.match(output, /codex-cli 0\.172\.0/);
       assert.match(output, new RegExp(`^v${major}\\.`, "m"));
-      await assertGitTemplates(t, image);
+      await assertBundledGit(t, image);
       assertProcessCensus(image);
       await t.test(
         `production startup reaps repeated orphans on Node ${major}`,
