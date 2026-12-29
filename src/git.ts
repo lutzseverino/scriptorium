@@ -1,5 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Host Git treats every Git directory as untrusted: a sandbox can write its
@@ -84,6 +84,80 @@ async function originRefs(git: RepositoryCommand) {
   return direct;
 }
 
+// Git emits scope/NUL/key-and-value/NUL records. Replay the resolved
+// system and global entries at their original precedence, with includes
+// already expanded in the run clone's context.
+async function hostConfig(git: RepositoryCommand, scratch: string) {
+  // Git 2.31 predates the environment selectors for replacing the system
+  // and global files. Use its home config with the same entry order.
+  const legacy = /^git version 2\.31(?:\.|\s|$)/.test(await git(["version"]));
+  const entries = (
+    await git(["config", "--list", "--includes", "--show-scope", "--null"])
+  ).split("\0");
+  const system: string[] = [];
+  const global: string[] = [];
+  for (let i = 0; i + 1 < entries.length; i += 2) {
+    const scope = entries[i];
+    if (scope !== "system" && scope !== "global") continue;
+    const entry = entries[i + 1];
+    const newline = entry.indexOf("\n");
+    const key = newline < 0 ? entry : entry.slice(0, newline);
+    const sectionEnd = key.indexOf(".");
+    const nameStart = key.lastIndexOf(".");
+    const section = key.slice(0, sectionEnd);
+    if (section === "include" || section === "includeif") continue;
+    const subsection = key.slice(sectionEnd + 1, nameStart);
+    const header =
+      sectionEnd !== nameStart
+        ? `[${section} "${subsection.replace(/[\\"]/g, "\\$&")}"]`
+        : `[${section}]`;
+    const name = key.slice(nameStart + 1);
+    let value = entry.slice(newline + 1);
+    // Keep Git's home-relative HTTP paths tied to the host on Git 2.31.
+    if (
+      legacy &&
+      value.startsWith("~/") &&
+      section === "http" &&
+      /^(sslcert|sslkey|sslcainfo|sslcapath|proxysslcert|proxysslkey|proxysslcainfo|pinnedpubkey|cookiefile)$/.test(
+        name,
+      )
+    )
+      value = `${homedir()}/${value.slice(2)}`;
+    // Keep an implicit boolean distinct from an explicitly empty string.
+    const assignment =
+      newline < 0
+        ? ""
+        : ` = "${value
+            .replaceAll("\\", "\\\\")
+            .replaceAll('"', '\\"')
+            .replaceAll("\n", "\\n")
+            .replaceAll("\t", "\\t")
+            .replaceAll("\b", "\\b")}"`;
+    (scope === "system" ? system : global).push(
+      `${header}\n\t${name}${assignment}\n`,
+    );
+  }
+
+  const globalPath = join(scratch, ".gitconfig");
+  if (legacy) {
+    await writeFile(globalPath, system.join("") + global.join(""));
+    return {
+      GIT_CONFIG_NOSYSTEM: "1",
+      XDG_CONFIG_HOME: join(scratch, "unused"),
+      HOME: scratch,
+    };
+  }
+  const systemPath = join(scratch, "system.gitconfig");
+  await writeFile(systemPath, system.join(""));
+  await writeFile(globalPath, global.join(""));
+
+  return {
+    GIT_CONFIG_NOSYSTEM: undefined,
+    GIT_CONFIG_SYSTEM: systemPath,
+    GIT_CONFIG_GLOBAL: globalPath,
+  };
+}
+
 // URL-specific HTTP settings can outrank broader command-scope overrides.
 // Run the network operation with a fresh Git directory so no repository or
 // worktree config (including its includes) reaches Git's HTTP transport.
@@ -130,6 +204,7 @@ export async function runCloneGit(
       ).trimEnd();
     const environment = {
       ...bare,
+      ...(await hostConfig(local, scratch)),
       GIT_OBJECT_DIRECTORY: await path("objects"),
       GIT_SHALLOW_FILE: await path("shallow"),
       GIT_NO_LAZY_FETCH: "1",

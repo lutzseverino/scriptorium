@@ -194,6 +194,13 @@ async function hostCalls(git: Git, upstreamGit: Git, clone: string) {
   };
 }
 
+async function supportedGitConfig(
+  git: (cwd: string, args: string[]) => Promise<string>,
+  cwd: string,
+) {
+  return new Set((await git(cwd, ["help", "--config"])).trim().split("\n"));
+}
+
 const planted = [
   ...hooks,
   "core.fsmonitor",
@@ -218,9 +225,14 @@ function ran(marker: string): Set<string> {
 
 test("the fixture's planted hooks and command-valued configuration run in Git without the host's settings", async (t) => {
   const { clone, marker } = await plantedClone(t);
-  await hostCalls(gitWith(base), gitWith(base), clone);
+  const git = gitWith(base);
+  await hostCalls(git, git, clone);
   const observed = ran(marker);
-  for (const name of planted) assert.ok(observed.has(name), name);
+  const supported = await supportedGitConfig(git, clone);
+  for (const name of planted) {
+    if (name === "gc.recentObjectsHook" && !supported.has(name)) continue;
+    assert.ok(observed.has(name), name);
+  }
 });
 
 test("a run clone's planted hooks and command-valued configuration never run in host Git", async (t) => {
@@ -477,6 +489,9 @@ async function httpClone(t: TestContext) {
   const url = `https://localhost:${port}/owner/repo.git`;
   const env = hostGitEnvironment({
     ...base,
+    HOME: join(root, "untrusted-home"),
+    XDG_CONFIG_HOME: join(root, "xdg"),
+    NETRC: join(root, "netrc"),
     HTTPS_PROXY: "",
     https_proxy: "",
     ALL_PROXY: "",
@@ -493,11 +508,16 @@ async function httpClone(t: TestContext) {
   const config = (key: string, value: string) =>
     raw(clone, ["config", key, value]);
   await config("remote.origin.url", url);
-  const global = join(root, "global.gitconfig");
-  const trust = fixtureCommand({ ...env, GIT_CONFIG_GLOBAL: global });
+  const trust = fixtureCommand({
+    ...env,
+    HOME: root,
+    GIT_CONFIG_GLOBAL: undefined,
+  });
   const globalConfig = (key: string, value: string) =>
     trust(root, ["config", "--global", key, value]);
-  await globalConfig("http.sslCAInfo", cert);
+  const conditional = join(root, "conditional.gitconfig");
+  await globalConfig(`includeIf.gitdir:${clone}/.git.path`, conditional);
+  await trust(root, ["config", "--file", conditional, "http.sslCAInfo", cert]);
   const git: Git = (cwd, args) => runCloneGit(trust, cwd, args);
   return {
     root,
@@ -512,7 +532,6 @@ async function httpClone(t: TestContext) {
     raw,
     trust,
     config,
-    globalConfig,
     git,
   };
 }
@@ -522,8 +541,7 @@ const listOrigin = ["ls-remote", "--heads", "origin"];
 test("run clone refresh and comparison ignore direct, URL and included proxies", async (t) => {
   const fixture = await httpClone(t);
   if (!fixture) return;
-  const { root, clone, marker, url, env, trust, config, globalConfig, git } =
-    fixture;
+  const { root, clone, marker, url, env, trust, config, git } = fixture;
   let connections = 0;
   const proxy = httpServer();
   proxy.on("connect", (_req, socket) => {
@@ -572,10 +590,91 @@ test("run clone refresh and comparison ignore direct, URL and included proxies",
     /502/,
   );
   assert.ok(connections > before);
+  const conditional = join(root, "host-proxy.gitconfig");
+  await trust(root, [
+    "config",
+    "--file",
+    conditional,
+    `http.${url}.proxy`,
+    address,
+  ]);
+  const include = `includeIf.gitdir:${clone}/.git.path`;
+  await trust(root, ["config", "--global", "--add", include, conditional]);
   const beforeGlobal = connections;
-  await globalConfig("http.proxy", address);
-  await assert.rejects(git(clone, listOrigin), /502/);
-  assert.ok(connections > beforeGlobal);
+  await assert.rejects(trust(clone, listOrigin), /502/);
+  await assert.rejects(
+    git(clone, ["fetch", "--quiet", "--prune", "origin"]),
+    /502/,
+  );
+  await assert.rejects(
+    git(clone, ["remote", "set-head", "origin", "--auto"]),
+    /502/,
+  );
+  await assert.rejects(
+    unpushedChanges(git, clone, "factory/issue-4", ["b.txt"]),
+    /502/,
+  );
+  assert.ok(connections >= beforeGlobal + 4);
+});
+
+test("run clone transport retains a host gitdir include with local configuration excluded", async (t) => {
+  const { root, clone, upstream } = await plantedClone(t);
+  const local = fixtureCommand(
+    localGitEnvironment(
+      hostGitEnvironment({
+        ...base,
+        HOME: root,
+        XDG_CONFIG_HOME: join(root, "xdg"),
+        GIT_CONFIG_GLOBAL: undefined,
+      }),
+    ),
+  );
+  const url = "https://fixture.invalid/repository.git";
+  const hostInclude = join(root, "host.gitconfig");
+  const include = `includeIf.gitdir:${clone}/.git.path`;
+  await local(root, ["config", "--global", include, hostInclude]);
+  await local(root, [
+    "config",
+    "--file",
+    hostInclude,
+    `url.${upstream.slice(0, -4)}.insteadOf`,
+    "https://fixture.invalid/repository",
+  ]);
+  await local(clone, ["config", "remote.origin.url", url]);
+  assert.match(await local(clone, listOrigin), /refs\/heads\/main/);
+  // This longer, clone-supplied rewrite would win if the transport loaded it.
+  await local(clone, [
+    "config",
+    `url.${join(root, "missing.git")}.insteadOf`,
+    url,
+  ]);
+  await assert.rejects(local(clone, listOrigin), /missing\.git/);
+  assert.match(
+    await runCloneGit(local, clone, listOrigin),
+    /refs\/heads\/main/,
+  );
+  if (!/^git version 2\.31(?:\.|\s|$)/.test(await local(root, ["version"]))) {
+    // An isolated system config exercises the same scope without touching
+    // the machine's system config.
+    await local(root, ["config", "--global", "--unset", include]);
+    const system = join(root, "system.gitconfig");
+    await local(root, ["config", "--file", system, include, hostInclude]);
+    const systemGit: GitCommand = (cwd, args, overrides, input) =>
+      local(
+        cwd,
+        args,
+        {
+          GIT_CONFIG_NOSYSTEM: undefined,
+          GIT_CONFIG_SYSTEM: system,
+          ...overrides,
+        },
+        input,
+      );
+    assert.match(
+      await runCloneGit(systemGit, clone, listOrigin),
+      /refs\/heads\/main/,
+    );
+  }
 });
 
 test("run clone TLS settings cannot trust the loopback server", async (t) => {
@@ -610,25 +709,30 @@ test("run clone HTTP settings cannot change resolution, send credentials early o
   const { root, clone, port, url, requests, trust, config, git } = fixture;
   const cookie = join(root, "cookies.txt");
   const original = "localhost\tFALSE\t/\tTRUE\t0\tplanted\tfixture\n";
-  const resolveKey = `http.${url}.curloptResolve`;
-  await config(resolveKey, `localhost:${port}:127.0.0.2`);
-  await assert.rejects(trust(clone, listOrigin), /connect/i);
-  assert.match(await git(clone, listOrigin), /refs\/heads\/main/);
-  await trust(clone, ["config", "--unset", resolveKey]);
+  const supported = await supportedGitConfig(trust, clone);
+  if (supported.has("http.curloptResolve")) {
+    const resolveKey = `http.${url}.curloptResolve`;
+    await config(resolveKey, `localhost:${port}:127.0.0.2`);
+    await assert.rejects(trust(clone, listOrigin), /connect/i);
+    assert.match(await git(clone, listOrigin), /refs\/heads\/main/);
+    await trust(clone, ["config", "--unset", resolveKey]);
+  }
 
   writeFileSync(cookie, original);
-  await config(`http.${url}.proactiveAuth`, "basic");
+  if (supported.has("http.proactiveAuth"))
+    await config(`http.${url}.proactiveAuth`, "basic");
   await config(`http.${url}.cookieFile`, cookie);
   await config("http.saveCookies", "true");
   requests.length = 0;
   assert.match(await trust(clone, listOrigin), /refs\/heads\/main/);
-  assert.ok(
-    requests.some(
-      (request) =>
-        request.authorization ===
-        `Basic ${Buffer.from("fixture:dummy").toString("base64")}`,
-    ),
-  );
+  if (supported.has("http.proactiveAuth"))
+    assert.ok(
+      requests.some(
+        (request) =>
+          request.authorization ===
+          `Basic ${Buffer.from("fixture:dummy").toString("base64")}`,
+      ),
+    );
   assert.ok(
     requests.some((request) => request.cookie?.includes("planted=fixture")),
   );
