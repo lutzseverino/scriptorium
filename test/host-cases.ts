@@ -3,7 +3,8 @@ import { contractObservation, digest } from "../src/contract-protocol.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import {
   appendFileSync,
   chmodSync,
@@ -11,6 +12,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -20,8 +22,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { test, type TestContext } from "node:test";
+import { after, describe, test as nodeTest, type TestContext } from "node:test";
+import { promisify } from "node:util";
 import type { RunOptions, RunResult } from "@ai-hero/sandcastle";
 import type { DockerOptions } from "@ai-hero/sandcastle/sandboxes/docker";
 import {
@@ -58,6 +62,7 @@ import type { ModelAdmission } from "../src/status.ts";
 import { createRegistry } from "../src/providers.ts";
 import { UsageReadError, type UsageWindow } from "../src/providers/usage.ts";
 import { directory } from "./fakes.ts";
+import { fixtureGit } from "./fixtures/host-git.ts";
 import { contractResult } from "./contract-result-fixture.ts";
 import {
   contractFixture,
@@ -72,6 +77,36 @@ import v5 from "./fixtures/issue-contract-v5.json" with { type: "json" };
 // The host runner, run against a stateful fake of each repository's Postern
 // connection, real Git clones of local bare remotes, the provider registry
 // over a fake Sandcastle, and a temporary state directory.
+
+type HostCase = (t: TestContext) => void | Promise<void>;
+const parallelCases: { name: string; run: HostCase }[] = [];
+
+function test(name: string, run: HostCase) {
+  parallelCases.push({ name, run });
+}
+
+// Cases replacing process-wide state run serially outside the parallel suite.
+const serialCases: typeof parallelCases = [];
+
+function it(name: string, run: HostCase) {
+  serialCases.push({ name, run });
+}
+
+const shares = [1, 2, 3, 4] as const;
+
+export function registerHostCases(share: (typeof shares)[number]) {
+  // Round-robin registration also spreads consecutive parameterized cases.
+  const belongs = (_: unknown, index: number) =>
+    shares[index % shares.length] === share;
+  // Cap each share at three cases and divide smaller runners' cores among shares.
+  const coresPerShare = Math.floor(availableParallelism() / shares.length);
+  const concurrency = Math.max(1, Math.min(3, coresPerShare));
+  describe("host cases", { concurrency }, () => {
+    for (const { name, run } of parallelCases.filter(belongs))
+      nodeTest(name, { concurrency: false }, run);
+  });
+  for (const { name, run } of serialCases.filter(belongs)) nodeTest(name, run);
+}
 
 // One event of an issue's timeline, the one shape every timeline fixture
 // takes. `edited` is a body edit and `renamed` a title edit. An actor whose
@@ -133,11 +168,18 @@ const environment = {
   ...process.env,
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: "/dev/null",
+  // Match the host's Git environment and avoid a maintenance subprocess
+  // on every fetch of these short-lived repositories.
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "maintenance.auto",
+  GIT_CONFIG_VALUE_0: "false",
   GIT_AUTHOR_NAME: "Fixture",
   GIT_AUTHOR_EMAIL: "fixture@example.test",
   GIT_COMMITTER_NAME: "Fixture",
   GIT_COMMITTER_EMAIL: "fixture@example.test",
 };
+const hostGit = fixtureGit(environment);
+after(hostGit.close);
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, {
@@ -317,18 +359,32 @@ test("host publishes its process release across updates, restarts and local Git 
 
 const toolchain = "FROM debian:bookworm-slim\n";
 
-// A bare remote whose default branch holds `files`.
+const remoteSeeds = new Map<string, string>();
+let remoteSeedRoot: string | undefined;
+after(() => {
+  if (remoteSeedRoot) rmSync(remoteSeedRoot, { recursive: true, force: true });
+});
+
+// Make a private copy of both repositories, including their Git objects.
 function remote(t: TestContext, files: Record<string, string>): string {
   const root = directory(t);
-  const bare = join(root, "remote.git");
-  const work = join(root, "work");
-  git(root, ["init", "--quiet", "--bare", "--initial-branch=main", bare]);
-  git(root, ["init", "--quiet", "--initial-branch=main", work]);
-  write(work, files);
-  git(work, ["add", "."]);
-  git(work, ["commit", "--quiet", "-m", "base"]);
-  git(work, ["push", "--quiet", bare, "main"]);
-  return bare;
+  const key = JSON.stringify(files);
+  let seed = remoteSeeds.get(key);
+  if (seed === undefined) {
+    remoteSeedRoot ??= mkdtempSync(join(tmpdir(), "factory-host-seeds-"));
+    seed = mkdtempSync(join(remoteSeedRoot, "repository-"));
+    const bare = join(seed, "remote.git");
+    const work = join(seed, "work");
+    git(seed, ["init", "--quiet", "--bare", "--initial-branch=main", bare]);
+    git(seed, ["init", "--quiet", "--initial-branch=main", work]);
+    write(work, files);
+    git(work, ["add", "."]);
+    git(work, ["commit", "--quiet", "-m", "base"]);
+    git(work, ["push", "--quiet", bare, "main"]);
+    remoteSeeds.set(key, seed);
+  }
+  cpSync(seed, root, { recursive: true });
+  return join(root, "remote.git");
 }
 
 // The hosting platform behind each repository's Postern connection, which
@@ -1401,6 +1457,7 @@ const phaseOf = (comment: string, phase: string) =>
 // or a value, or null for none.
 function fakeSandcastle() {
   let closing = false;
+  const launches = new EventEmitter();
   // While set, an aborted agent keeps running until it finishes.
   const control = { ignoreAborts: false };
   const launched: {
@@ -1418,6 +1475,13 @@ function fakeSandcastle() {
   return {
     launched,
     control,
+    async waitForLaunchCount(count: number) {
+      if (launched.length === count) return;
+      const signal = AbortSignal.timeout(15_000);
+      while (launched.length < count)
+        await once(launches, "launch", { signal });
+      assert.equal(launched.length, count);
+    },
     finish() {
       closing = true;
       for (const launch of launched) launch.finish();
@@ -1476,6 +1540,7 @@ function fakeSandcastle() {
             if (!control.ignoreAborts) reject(options.signal!.reason);
           });
           if (closing) complete();
+          launches.emit("launch");
         });
       },
     },
@@ -1486,8 +1551,6 @@ function fakeSandcastle() {
 // itself is verified through whole launches below.
 const invocation = (text: string | undefined) =>
   text?.split("\n\nUnattended execution:\n")[0];
-
-const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 // Waits, on real time, for what file I/O finishes, such as a run's cleanup.
 async function until(condition: () => boolean) {
@@ -1626,6 +1689,7 @@ function host(
   // Each image retention's current and running images, and each cache prune.
   const retentions: { current: string[]; running: string[] }[] = [];
   let prunes = 0;
+  const inFlight = new Set<Promise<string>>();
   const gitCalls: { cwd: string; args: string[] }[] = [];
   // Each entry point run, with the input file it read.
   const entryPointRuns: (EntryPointRequest & { input: any })[] = [];
@@ -1644,7 +1708,13 @@ function host(
     },
     git: async (_token, cwd, args) => {
       gitCalls.push({ cwd, args });
-      return git(cwd, args);
+      const call = hostGit.run(cwd, args);
+      inFlight.add(call);
+      try {
+        return await call;
+      } finally {
+        inFlight.delete(call);
+      }
     },
     // A sandbox's token is the repository's narrowed to its permission set,
     // named by whether the set writes.
@@ -1738,12 +1808,12 @@ function host(
           for (const start of pending) {
             const next = launched.length + 1;
             start();
-            await until(() => launched.length === next);
+            await fake.waitForLaunchCount(next);
           }
         } else {
           for (const start of pending) start();
         }
-        await until(() => launched.length === count);
+        await fake.waitForLaunchCount(count);
         return decisions;
       },
     };
@@ -1754,6 +1824,16 @@ function host(
     ...instance,
     // A new process on the same host, state directory and GitHub.
     restart: process,
+    // Exit handling can chain several Git calls before the next tick can
+    // observe the exit. Wait for a quiet turn on this fixture's shared ports.
+    async settled() {
+      for (;;) {
+        await Promise.allSettled(inFlight);
+        const started = gitCalls.length;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (inFlight.size === 0 && gitCalls.length === started) return;
+      }
+    },
     sandcastle: fake.control,
     events,
     gitCalls,
@@ -2875,7 +2955,7 @@ test("every printed token and delivered credential is redacted from the run log,
   assert.equal(readFileSync(published, "utf8"), "gh auth token: <REDACTED>\n");
   appendFileSync(raw, "now ghs_second with claude-secret\nlast ghs_second");
   launch.finish(new Error("push failed for ghs_acme_widgets"));
-  await settled();
+  await run.settled();
   run.tokens["acme/widgets"] = new Error("ghs_second was revoked");
   run.clock.now = new Date("2026-10-09T13:00:00Z");
   await run.tick();
@@ -3021,7 +3101,7 @@ test("each pass records credential health from the held logins and the host's ob
     problems: [],
   });
 
-  const printed = [hostCommand(run, "status"), statusCommand(run)];
+  const printed = [await hostCommand(run, "status"), await statusCommand(run)];
   assert.deepEqual(JSON.parse(printed[1]).credentials, credentials);
   assert.match(printed[0], /credentials health=unhealthy/);
   const written = [
@@ -3372,7 +3452,7 @@ test("usage release, owner release and each accepted reserve request have distin
     usage: { "claude-code": { used: 92, reset } },
   });
   // A queued request must not hide a hold set earlier in the same pass.
-  resumeCommand(run, "claude-code", "--drain-threshold", "94");
+  await resumeCommand(run, "claude-code", "--drain-threshold", "94");
   await run.tick();
   assert.deepEqual(
     replay(run).map(({ type, reason }) => [type, reason]),
@@ -3386,7 +3466,7 @@ test("usage release, owner release and each accepted reserve request have distin
       ["resumed", "owner-request"],
     ],
   );
-  resumeCommand(run, "claude-code", "--drain-threshold", "94");
+  await resumeCommand(run, "claude-code", "--drain-threshold", "94");
   await run.tick();
   assert.deepEqual(
     replay(run)
@@ -3411,7 +3491,7 @@ test("usage release, owner release and each accepted reserve request have distin
   const before = replay(run);
   await restarted.tick();
   assert.deepEqual(replay(run), before);
-  resumeCommand(run, "claude-code");
+  await resumeCommand(run, "claude-code");
   await restarted.tick();
   assert.deepEqual(
     replay(run)
@@ -3497,7 +3577,7 @@ for (const boundary of [
   "policy write",
   "final checkpoint",
 ] as const) {
-  test(`a failed ${boundary} preserves transition identity and recovers before another pass`, async (t) => {
+  it(`a failed ${boundary} preserves transition identity and recovers before another pass`, async (t) => {
     const run = host(t, {
       repositories: {},
       remotes: {},
@@ -3595,7 +3675,7 @@ for (const boundary of [
   });
 }
 
-test("a resume whose policy write fails replays its original events and consumes its request once", async (t) => {
+it("a resume whose policy write fails replays its original events and consumes its request once", async (t) => {
   const run = host(t, {
     repositories: { "acme/widgets": [] },
     remotes: { "acme/widgets": remote(t, factoryFiles) },
@@ -3603,7 +3683,7 @@ test("a resume whose policy write fails replays its original events and consumes
     usage: { "claude-code": { used: 92, reset } },
   });
   await run.tick();
-  resumeCommand(run, "claude-code", "--drain-threshold", "94");
+  await resumeCommand(run, "claude-code", "--drain-threshold", "94");
   const rename = fs.renameSync;
   const mocked = t.mock.method(
     fs,
@@ -3724,6 +3804,7 @@ test("image retention waits for every repository's current image and keeps the r
   ]);
   // An exited run's image is no longer running; its retry's is.
   run.launched[0].finish();
+  await run.settled();
   await run.tick();
   assert.equal(run.launched[2].options.name, "acme/gadgets#3");
   assert.deepEqual(run.retentions.at(-1), {
@@ -3807,7 +3888,7 @@ test("a failed first run retries with its failure and log tail after the provide
   const log = rawLog(run.launched[0].options);
   writeFileSync(log, "first line\nlast line\n");
   run.launched[0].finish(new Error("agent crashed"));
-  await settled();
+  await run.settled();
   await run.tick();
   assert.equal(run.launched.length, 2);
   assert.equal(run.launched[1].options.agent.name, "codex");
@@ -3820,7 +3901,7 @@ test("a failed first run retries with its failure and log tail after the provide
     ].join("\n\n"),
   );
   run.launched[1].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   // The retry continues the pass's run comment, which the failure ends.
   const issue = run.github.find("acme/widgets", 4);
@@ -4201,7 +4282,7 @@ for (const timedOut of [false, true])
     run.github.find("acme/widgets", 4).pullRequests.push("OPEN");
     if (timedOut) run.clock.now = new Date("2026-10-09T16:00:00Z");
     run.launched[0].finish();
-    await settled();
+    await run.settled();
     const decisions = await run.tick();
     assert.partialDeepStrictEqual(
       decisions.filter((decision) => decision.kind !== "skip"),
@@ -4539,7 +4620,7 @@ for (const scenario of [
     });
     const preserved = scenario === "recovery workflow only" ? recovery() : null;
     run.launched[0].finish();
-    await settled();
+    await run.settled();
     const decisions = await run.tick();
     const failing = [
       "absent",
@@ -4724,7 +4805,7 @@ test("the configured skill, arguments and state labels drive first attempts, ret
   const log = (run.launched[0].options.logging as { path: string }).path;
   writeFileSync(log, "failure details\n");
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   assert.equal(
     invocation(run.launched[1].options.prompt),
@@ -4735,7 +4816,7 @@ test("the configured skill, arguments and state labels drive first attempts, ret
     ].join("\n\n"),
   );
   run.launched[1].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   assert.deepEqual(run.github.find("acme/widgets", 4).labels, [
     "queued",
@@ -4786,7 +4867,7 @@ for (const fault of [
       run.launched.find(({ options }) => options.name === name)!;
     run.github.find("acme/widgets", 2).state = "CLOSED";
     launchOf("acme/widgets#2").finish();
-    await settled();
+    await run.settled();
     const work = join(dirname(bare), "work");
     if (fault === "invalid configuration")
       write(work, { ".scriptorium/config.json": "{}" });
@@ -4857,7 +4938,7 @@ for (const fault of [
     git(work, ["push", "--quiet", bare, "main"]);
     run.github.find("acme/gadgets", 4).state = "CLOSED";
     launchOf("acme/gadgets#4").finish();
-    await settled();
+    await run.settled();
     await run.tick();
     assert.equal(run.status().repositories[0].state, "running");
     assert.equal(run.launched[2].options.name, "acme/widgets#3");
@@ -4912,7 +4993,7 @@ test("skill edits on the default branch apply on the next pass, ignoring run bra
   git(work, ["commit", "--quiet", "-am", "invalid run branch config"]);
   git(work, ["push", "--quiet", bare, "factory/issue-4"]);
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   assert.equal(
     invocation(run.launched[1].options.prompt),
@@ -4940,7 +5021,7 @@ test("configuration follows a changed remote default branch on the next pass", a
   git(work, ["push", "--quiet", bare, "next"]);
   git(bare, ["symbolic-ref", "HEAD", "refs/heads/next"]);
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   assert.equal(
     invocation(run.launched[1].options.prompt),
@@ -5027,7 +5108,7 @@ test("a stop signal records the running runs as interrupted and removes their sa
   ]);
   assert.equal(run.launched.length, 1);
   launch.finish();
-  await settled();
+  await run.settled();
   assert.deepEqual(pick(recordOf(run.state, 4, 1)), interrupted);
 });
 
@@ -5043,7 +5124,7 @@ test("after a restart an interrupted run relaunches as the same attempt on its b
     "repositories/acme/widgets/logs/issue-4-attempt-1.log",
   );
   run.launched[0].finish(new Error("agent crashed"));
-  await settled();
+  await run.settled();
   await run.tick();
   const retried = run.launched[1];
   run.interrupt();
@@ -5099,7 +5180,7 @@ test("after a restart an interrupted run relaunches as the same attempt on its b
 
   // The relaunch ends as the second attempt, so it fails without a retry.
   relaunched.finish();
-  await settled();
+  await run.settled();
   await restarted.tick();
   assert.match(
     run.github.find("acme/widgets", 4).comments[0],
@@ -5355,7 +5436,7 @@ test("pickup, retries and parent readiness follow the validator's current result
   // The first attempt fails; the factory's running label write at its pickup
   // came after the result.
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   assert.deepEqual(run.launched.map(({ options }) => options.name).sort(), [
     "acme/widgets#1",
@@ -5398,7 +5479,7 @@ test("a retry that meets a stale result waits, and launches once the validator p
   const issue = run.github.find("acme/widgets", 4);
   issue.timeline.push({ event: "edited", at: "2026-10-09T11:00:00Z" });
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   assert.equal(run.launched.length, 1);
   assert.deepEqual(issue.labels, [ready, "factory:running"]);
@@ -5826,7 +5907,7 @@ test("a cross-repository parent holds pickup with a comment and status reason un
   );
 });
 
-test("host passes use the Postern fetch hook across token refresh and interruption", async (t) => {
+it("host passes use the Postern fetch hook across token refresh and interruption", async (t) => {
   const repository = "acme/widgets";
   const firstToken = "synthetic-first-host-token";
   const nextToken = "synthetic-refreshed-host-token";
@@ -6197,7 +6278,7 @@ test("a timed-out run fails at once when its branch has unpushable commits", asy
   git(work, ["commit", "--quiet", "-m", "workflow change"]);
   run.clock.now = new Date("2026-10-09T16:00:00Z");
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   const [decision] = await run.tick();
   assert.equal(decision.kind, "fail");
   const issue = run.github.find("acme/widgets", 4);
@@ -6219,12 +6300,12 @@ test("a second attempt awaiting merge cannot retry after its pull request closes
   });
   await run.tick();
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   const issue = run.github.find("acme/widgets", 4);
   issue.pullRequests.push("OPEN");
   run.launched[1].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   issue.pullRequests = ["CLOSED"];
   const restarted = run.restart();
@@ -6255,7 +6336,7 @@ for (const ended of ["timed out", "orphaned"] as const)
     git(work, ["commit", "--quiet", "-am", "existing work"]);
     const head = git(work, ["rev-parse", "HEAD"]).trim();
     run.launched[0].finish();
-    await settled();
+    await run.settled();
     await run.tick();
     const issue = run.github.find("acme/widgets", 4);
     issue.labels.push("factory:needs-input");
@@ -6263,7 +6344,7 @@ for (const ended of ["timed out", "orphaned"] as const)
     if (ended === "timed out") {
       run.clock.now = new Date("2026-10-09T16:00:00Z");
       run.launched[1].finish();
-      await settled();
+      await run.settled();
     } else active = run.restart();
     const [decision] = await active.tick();
     assert.deepEqual(decision, {
@@ -6293,7 +6374,7 @@ test("an orphaned second attempt with no interrupted record fails after startup 
   });
   await run.tick();
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   const restarted = run.restart();
   const [decision] = await restarted.tick();
@@ -6564,7 +6645,7 @@ test("a run exit holds every exhausted repository, stops its reads across restar
     () =>
       recordOf(run.state, 4, 1).ended?.paused?.cause === "GitHub rate limit",
   );
-  await settled();
+  await run.settled();
   assert.deepEqual(
     run.github.calls
       .filter((call) => call[1] === "quota")
@@ -6977,7 +7058,7 @@ for (const cause of ["usage limit", "pause threshold"] as const)
       run.usage["claude-code"] = { used: 96, reset };
       await run.tick();
     }
-    await settled();
+    await run.settled();
     await until(() => recordOf(run.state, 4, 1).exited);
     await run.tick();
     const expected =
@@ -7026,7 +7107,7 @@ for (const ended of [
       run.clock.now = new Date("2026-10-09T16:01:00Z");
       assert.equal((await run.tick())[0].kind, "stop");
     } else first.finish(new Error("claude-code exited with code 1"));
-    await settled();
+    await run.settled();
     await until(() => recordOf(run.state, 4, 1).exited);
 
     assert.deepEqual(
@@ -7107,7 +7188,7 @@ for (const ended of [
     // Hitting the limit again is a new pause, told again on the same comment.
     endOnLimit(resumed);
     resumed.finish(new Error("claude-code exited with code 1"));
-    await settled();
+    await run.settled();
     await until(() => recordOf(run.state, 4, 1).exited);
     await run.tick();
     assertPaused(issue);
@@ -7124,7 +7205,7 @@ test("a paused run stays paused across a restart, untold again, and resumes unde
   run.usage["claude-code"] = 100;
   endOnLimit(run.launched[0]);
   run.launched[0].finish(new Error("claude-code exited with code 1"));
-  await settled();
+  await run.settled();
   await until(() => recordOf(run.state, 4, 1).exited);
   await run.tick();
   const issue = run.github.find("acme/widgets", 4);
@@ -7177,7 +7258,7 @@ test("a pause told nothing before a restart is told once after it", async (t) =>
   await run.tick();
   endOnLimit(run.launched[0]);
   run.launched[0].finish(new Error("claude-code exited with code 1"));
-  await settled();
+  await run.settled();
   await until(() => recordOf(run.state, 4, 1).exited);
   run.github.refused.add("acme/widgets#4");
   await run.tick();
@@ -7199,7 +7280,7 @@ test("a paused run whose label swap fails does not launch that pass", async (t) 
   await run.tick();
   endOnLimit(run.launched[0]);
   run.launched[0].finish(new Error("claude-code exited with code 1"));
-  await settled();
+  await run.settled();
   await until(() => recordOf(run.state, 4, 1).exited);
   await run.tick();
   run.usage["claude-code"] = 10;
@@ -7230,7 +7311,7 @@ for (const change of ["needs input", "closed"] as const)
     await run.tick();
     endOnLimit(run.launched[0]);
     run.launched[0].finish(new Error("claude-code exited with code 1"));
-    await settled();
+    await run.settled();
     await until(() => recordOf(run.state, 4, 1).exited);
     await run.tick();
     const issue = run.github.find("acme/widgets", 4);
@@ -7275,7 +7356,7 @@ test("a run that ends without a recognized limit error settles through the outco
     ].join("\n"),
   );
   run.launched[0].finish(new Error("claude-code exited with code 1"));
-  await settled();
+  await run.settled();
   const [decision] = await run.tick();
   assert.equal(decision.kind, "launch");
   assert.equal(decision.kind === "launch" && decision.continuation.attempt, 2);
@@ -7418,14 +7499,14 @@ test("an overdue legacy paused record relaunches after a restart with usage stil
   await run.tick();
   writeFileSync(rawLog(run.launched[0].options), "first attempt\n");
   run.launched[0].finish(new Error("agent crashed"));
-  await settled();
+  await run.settled();
   await run.tick();
   const retried = run.launched[1];
   // The incident's pause: 15:03:29 UTC, resetting at 5:50pm (UTC).
   run.clock.now = new Date("2026-10-14T15:03:29Z");
   endOnCodexLimit(retried, "5:50pm (UTC)");
   retried.finish(new Error("codex exited with code 1"));
-  await settled();
+  await run.settled();
   await until(() => recordOf(run.state, 4, 2).exited);
   await run.tick();
   const issue = run.github.find("acme/widgets", 4);
@@ -7490,7 +7571,7 @@ test("an overdue legacy paused record relaunches after a restart with usage stil
   run.clock.now = new Date("2026-10-15T16:10:00Z");
   endOnCodexLimit(resumed, "5:50pm (UTC)");
   resumed.finish(new Error("codex exited with code 1"));
-  await settled();
+  await run.settled();
   await until(() => recordOf(run.state, 4, 2).exited);
   await restarted.tick();
   assert.deepEqual(recordOf(run.state, 4, 2).ended, {
@@ -7519,7 +7600,7 @@ for (const keepExit of [true, false])
     run.clock.now = new Date("2026-10-09T13:00:00Z");
     endOnLimit(run.launched[0]);
     run.launched[0].finish(new Error("claude-code exited with code 1"));
-    await settled();
+    await run.settled();
     await until(() => recordOf(run.state, 4, 1).exited);
     await run.tick();
     legacy(run.state, 4, 1, keepExit);
@@ -7599,7 +7680,7 @@ test("at the pause threshold a provider's running sandboxes stop in every reposi
   assert.equal(widgets4.options.signal!.aborted, true);
   assert.equal(gadgets6.options.signal!.aborted, true);
   assert.equal(gadgets7.options.signal!.aborted, false);
-  await settled();
+  await run.settled();
   await until(() => recordOf(run.state, 4, 1).exited);
   assert.deepEqual(recordOf(run.state, 4, 1).ended, { paused: pause });
 
@@ -7733,7 +7814,7 @@ for (const ending of [
           ? new Error("claude-code exited with code 1")
           : undefined,
       );
-      await settled();
+      await run.settled();
       await until(() => recordOf(run.state, 4, 1).exited);
     } else if (ending.includes("stop signal")) {
       run.interrupt();
@@ -7767,7 +7848,7 @@ test("a run that exits before the pause threshold's stop settles as it ended", a
   await run.tick();
   run.github.find("acme/widgets", 4).pullRequests.push("OPEN");
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   await until(() => recordOf(run.state, 4, 1).exited);
   run.usage["claude-code"] = 99;
   assert.deepEqual(nonSkips(await run.tick()), [
@@ -7813,18 +7894,21 @@ test("a usage hold stops new claims through unknown usage and a restart until it
 
 // A CLI command, run as its own process against the host configuration the
 // fixture's host runs with.
-function hostCommand(
+const execFileAsync = promisify(execFile);
+async function hostCommand(
   run: ReturnType<typeof host>,
   command: string,
   ...args: string[]
 ) {
   const path = join(dirname(run.state), "host.json");
   writeFileSync(path, JSON.stringify(run.configuration));
-  return execFileSync(
-    process.execPath,
-    [join(import.meta.dirname, "../src/main.ts"), command, path, ...args],
-    { encoding: "utf8" },
-  );
+  return (
+    await execFileAsync(
+      process.execPath,
+      [join(import.meta.dirname, "../src/main.ts"), command, path, ...args],
+      { encoding: "utf8" },
+    )
+  ).stdout;
 }
 
 // The owner's `resume` command.
@@ -7862,7 +7946,7 @@ test("an owner hold keeps a drained provider's new claims through low usage and 
   await restarted.tick();
   assert.equal(held(run, 4), hold);
 
-  const output = resumeCommand(run, "claude-code");
+  const output = await resumeCommand(run, "claude-code");
   const id =
     /^Queued resume request (\S+) to lift claude-code's owner hold\./.exec(
       output,
@@ -7889,7 +7973,7 @@ test("a paused run relaunches below the drain threshold despite its provider's o
   assert.equal(run.launched.length, 1);
   run.usage["claude-code"] = { used: 96, reset };
   assert.equal((await run.tick())[0].kind, "stop");
-  await settled();
+  await run.settled();
   await until(() => recordOf(run.state, 4, 1).exited);
   await run.tick();
   run.usage["claude-code"] = 92;
@@ -7923,15 +8007,15 @@ test("the owner's resume command with a drain threshold opens claims up to the r
     usage: { "claude-code": { used: 92, reset } },
   });
   await run.tick();
-  assert.throws(
+  await assert.rejects(
     () => resumeCommand(run, "claude-code", "--drain-threshold", "96"),
-    (error: { status: number; stderr: string }) =>
-      error.status === 1 &&
+    (error: { code: number; stderr: string }) =>
+      error.code === 1 &&
       error.stderr ===
         "The resume request was not queued: the drain threshold can be raised only above its configured 90%, up to the 95% pause threshold\n",
   );
   assert.match(
-    resumeCommand(run, "claude-code", "--drain-threshold", "94"),
+    await resumeCommand(run, "claude-code", "--drain-threshold", "94"),
     /to lift claude-code's owner hold and raise its drain threshold once to 94%\. The running factory applies it on its next pass, within 300 seconds of its current one/,
   );
   run.clock.now = new Date("2026-10-09T12:05:00Z");
@@ -7942,7 +8026,7 @@ test("the owner's resume command with a drain threshold opens claims up to the r
   // Its run awaits merge, which takes no cap slot.
   run.github.find("acme/widgets", 4).pullRequests.push("OPEN");
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   await until(() => recordOf(run.state, 4, 1).exited);
   // A restart keeps the raise, and reaching it holds claims again, with a
   // new owner hold.
@@ -7956,7 +8040,7 @@ test("the owner's resume command with a drain threshold opens claims up to the r
   );
   // A plain release meets the raised drain threshold, and once usage reads
   // below the configured one the raise ends and claims reopen.
-  resumeCommand(run, "claude-code");
+  await resumeCommand(run, "claude-code");
   await restarted.tick();
   assert.equal(
     held(run, 5),
@@ -8110,7 +8194,7 @@ for (const state of ["live", "ended", "awaiting merge", "paused", "restarted"])
       if (state !== "live") {
         if (state === "paused") endOnLimit(run.launched[0]);
         run.launched[0].finish();
-        await settled();
+        await run.settled();
         if (state !== "ended") await run.tick();
       }
       issue.labels.push("factory:needs-input");
@@ -8128,7 +8212,7 @@ for (const state of ["live", "ended", "awaiting merge", "paused", "restarted"])
       } else assert.deepEqual(issue.comments, comments);
       if (state === "live") {
         run.launched[0].finish();
-        await settled();
+        await run.settled();
         await active.tick();
       }
       assert.equal(recordOf(run.state, 4, 1).settled, true);
@@ -8195,7 +8279,7 @@ test("storage holds admit no new tickets, preserve retries and provider state, a
   // Closing the already-running ticket lets it settle during the hold.
   run.github.find("acme/widgets", 4).state = "CLOSED";
   run.launched[0].finish();
-  await settled();
+  await run.settled();
   await run.tick();
   assert.equal(run.launched.length, 1);
   assert.equal(
@@ -8229,7 +8313,7 @@ test("a storage-held retry remains attempt two when storage recovers", async (t)
   });
   await run.tick();
   run.launched[0].finish(new Error("agent crashed"));
-  await settled();
+  await run.settled();
   await run.tick();
   await run.tick();
   assert.equal(run.launched.length, 1);
@@ -8945,7 +9029,7 @@ for (const state of ["open", "closed"] as const)
     await restarted.tick();
     assert.equal(run.launched.length, 1, "no duplicate sandbox or claim");
     run.launched[0].finish();
-    await run.drain();
+    await restarted.drain();
     if (state === "closed") {
       await restarted.tick();
       assert.equal(run.launched.length, 2);
@@ -8967,7 +9051,7 @@ for (const state of ["open", "closed"] as const)
         /Needs-input resume: continue PR #40/,
       );
       run.launched[2].finish();
-      await run.drain();
+      await retryRestart.drain();
     }
   });
 
@@ -9022,7 +9106,7 @@ test("an ended run resumes its PR with committed and dirty work and retains PR h
   issue.pullRequests = [{ ...pr, state: "merged" }];
   issue.branchPullRequests = [];
   run.launched[2].finish();
-  await run.drain();
+  await interrupted.drain();
   await interrupted.tick();
   assert.equal(issue.state, "CLOSED");
   assert.deepEqual(issue.labels, ["ready-for-agent"]);
@@ -9155,7 +9239,7 @@ test("a needs-input removal resumes an orphan PR after partial claim release and
     /Needs-input resume: continue PR #40/,
   );
   run.launched[0].finish();
-  await run.drain();
+  await restarted.drain();
 });
 
 test("an actionable hold comment is edited, resolved and reactivated across passes and restart", async (t) => {
@@ -9367,7 +9451,7 @@ test("unreadable hold comments do not prevent time-limit stops or independent la
   run.clock.now = new Date("2026-10-09T17:00:00Z");
   await run.tick();
   assert.equal(run.launched[0].options.signal?.aborted, true);
-  await settled();
+  await run.settled();
   run.github.find(name, 1).state = "CLOSED";
   await run.tick();
   assert.equal(run.launched.length, 2);
@@ -10186,7 +10270,7 @@ for (const others of [[], [6]])
     // Coverage still reports the hold, with the status file's held reason.
     const [entry] = run.status().repositories;
     assert.match(entry.reason, /^factory hold \(#40 carries `factory:hold`\)/);
-    assert.deepEqual(coverageOf(run).repositories[0].paused, {
+    assert.deepEqual((await coverageOf(run)).repositories[0].paused, {
       cause: "factory-hold",
       reason: entry.reason,
     });
@@ -10485,7 +10569,7 @@ for (const read of [
       detail: "API rate limit exceeded",
     },
   ] as const)
-    test(`a ${reason} platform failure omits response-body text from the host log (${read.diagnostic})`, async (t) => {
+    it(`a ${reason} platform failure omits response-body text from the host log (${read.diagnostic})`, async (t) => {
       const repository = "acme/widgets";
       const bodyMarker = "synthetic-platform-failure-body-token";
       const message = `${detail}: ${bodyMarker}`;
@@ -10588,7 +10672,7 @@ for (const read of [
     });
 }
 
-test("an unreadable GitHub contract file pauses platform reads without exposing its contents", async (t) => {
+it("an unreadable GitHub contract file pauses platform reads without exposing its contents", async (t) => {
   const repository = "acme/widgets";
   const path = `/repos/${repository}/contents/.github/issue-contracts.json`;
   const run = host(t, {
@@ -10950,7 +11034,7 @@ for (const config of skipConfigurations) {
         const target = run.github.find(skipRepository, second.number);
         target.labels = [skipLabel];
         run.launched[0].finish();
-        await run.drain();
+        await restarted.drain();
         await restarted.tick();
         await restarted.tick();
         assert.equal(
@@ -12401,7 +12485,7 @@ for (const answered of [false, true])
     assert.equal(leadOf(runComment(issue)), "### 🔄 Reviewing");
   });
 
-test("steady stopped continuations reuse pass observations before reconciling holds", async (t) => {
+it("steady stopped continuations reuse pass observations before reconciling holds", async (t) => {
   const repository = "acme/widgets";
   const issues = [4, 5, 6].map((number) => {
     const body =
@@ -12612,7 +12696,7 @@ test("a full pass leaves one run comment from triage to merge, and asks a person
   issue.branchPullRequests.push(pr);
   run.github.drafts.add(42);
   run.launched[1].finish();
-  await run.drain();
+  await restarted.drain();
   await restarted.tick();
   assert.equal(invocation(run.launched[2].options.prompt), "/review #42");
   // The review merges the PR, whose closing reference closes the issue on
@@ -12623,7 +12707,7 @@ test("a full pass leaves one run comment from triage to merge, and asks a person
   issue.state = "CLOSED";
   run.github.drafts.delete(42);
   run.launched[2].finish();
-  await run.drain();
+  await restarted.drain();
   await restarted.tick();
   assert.deepEqual(issue.labels, ["state:ready"]);
   assert.equal(runComments(issue).length, 1);
@@ -14960,13 +15044,16 @@ test("terminal result observation retries an unavailable report and survives a h
   assert.equal(runComment(issue), original);
   assert.deepEqual(observe().results, []);
   assert.equal(recordOf(run.state, 4, 1).resultPosted, undefined);
-  assert.equal(healthOf(run).repositories[0].pass.lastPublication, null);
+  assert.equal(
+    (await healthOf(run)).repositories[0].pass.lastPublication,
+    null,
+  );
   failReport = false;
   run.clock.now = new Date("2026-10-09T12:05:00Z");
   await run.restart().tick();
   assert.deepEqual(observe().results, [{ run: identity, outcome: "stop" }]);
   assert.equal(recordOf(run.state, 4, 1).resultPosted, true);
-  assert.deepEqual(healthOf(run).repositories[0].pass.lastPublication, {
+  assert.deepEqual((await healthOf(run)).repositories[0].pass.lastPublication, {
     at: "2026-10-09T12:05:00.000Z",
     issue: 4,
     runKind: "implement",
@@ -15042,7 +15129,10 @@ for (const outcome of ["stop", "failed"] as const)
     assert.equal(published[0].outcome, outcome);
     assert.deepEqual(observe(runComments(issue)), []);
     assert.equal(recordOf(run.state, 4, 1).resultPosted, undefined);
-    assert.equal(healthOf(run).repositories[0].pass.lastPublication, null);
+    assert.equal(
+      (await healthOf(run)).repositories[0].pass.lastPublication,
+      null,
+    );
 
     // Exhaustion after publication cannot turn this result into a same-attempt
     // quota relaunch, either on the next tick or after recovery.
@@ -15068,11 +15158,14 @@ for (const outcome of ["stop", "failed"] as const)
     assert.deepEqual(observe(runComments(issue)), published);
     assert.deepEqual(observe(issue.comments), published);
     assert.equal(recordOf(run.state, 4, 1).resultPosted, true);
-    assert.deepEqual(healthOf(run).repositories[0].pass.lastPublication, {
-      at: "2026-10-09T12:05:00.000Z",
-      issue: 4,
-      runKind: "implement",
-    });
+    assert.deepEqual(
+      (await healthOf(run)).repositories[0].pass.lastPublication,
+      {
+        at: "2026-10-09T12:05:00.000Z",
+        issue: 4,
+        runKind: "implement",
+      },
+    );
     assert.equal(run.launched.length, outcome === "failed" ? 2 : 1);
     if (outcome === "failed")
       assert.equal(recordOf(run.state, 4, 2).continuation.attempt, 2);
@@ -15175,7 +15268,7 @@ for (const [boundary, error] of [
       await run.tick();
 
       assert.equal(run.status().repositories[0].state, "running");
-      const health = healthOf(run);
+      const health = await healthOf(run);
       assert.equal(health.repositories[0].pass.failingSince, null);
       assert.equal(health.repositories[0].pass.failure, undefined);
       assert.equal(recordOf(run.state, 5, 1).resultPosted, true);
@@ -15225,11 +15318,14 @@ for (const [boundary, error] of [
       assert.ok(posted.resultLink);
       assert.equal(posted.resultPosted, true);
       assert.equal(posted.settled, true);
-      assert.deepEqual(healthOf(run).repositories[0].pass.lastPublication, {
-        at: "2026-10-09T17:05:00.000Z",
-        issue: 4,
-        runKind: "implement",
-      });
+      assert.deepEqual(
+        (await healthOf(run)).repositories[0].pass.lastPublication,
+        {
+          at: "2026-10-09T17:05:00.000Z",
+          issue: 4,
+          runKind: "implement",
+        },
+      );
       assert.ok(!failing.labels.includes("factory:running"));
       assert.ok(failing.labels.includes("factory:needs-input"));
       assert.equal(launched(4).length, 1);
@@ -15296,7 +15392,7 @@ for (const reason of ["rateLimited", "unauthenticated", "forbidden"] as const)
       run.clock.now = new Date(reset);
     } else {
       assert.equal(
-        healthOf(run).repositories[0].pass.failure,
+        (await healthOf(run)).repositories[0].pass.failure,
         `its platform reads failed: ${reason}`,
       );
     }
@@ -15392,7 +15488,7 @@ for (const [failure, error, diagnostic] of [
       assert.ok(b.labels.includes("factory:needs-input"));
       assert.equal(launched(6).length, 1);
       assert.equal(run.status().repositories[0].state, "running");
-      const [widgets] = healthOf(run).repositories;
+      const [widgets] = (await healthOf(run)).repositories;
       assert.equal(widgets.pass.failingSince, null);
       assert.equal(widgets.pass.failure, undefined);
 
@@ -15422,11 +15518,14 @@ for (const [failure, error, diagnostic] of [
       assert.equal(posted.resultPosted, true);
       assert.equal(posted.resultLink, retained.resultLink);
       assert.equal(posted.settled, true);
-      assert.deepEqual(healthOf(run).repositories[0].pass.lastPublication, {
-        at: "2026-10-09T12:05:00.000Z",
-        issue: 4,
-        runKind: "implement",
-      });
+      assert.deepEqual(
+        (await healthOf(run)).repositories[0].pass.lastPublication,
+        {
+          at: "2026-10-09T12:05:00.000Z",
+          issue: 4,
+          runKind: "implement",
+        },
+      );
       assert.ok(!a.labels.includes("factory:running"));
       assert.equal(launched(4).length, 1);
       assert.equal(
@@ -15467,7 +15566,7 @@ for (const reason of ["unauthenticated", "forbidden"] as const)
     await run.tick();
     assert.equal(run.status().repositories[0].state, "paused");
     assert.equal(
-      healthOf(run).repositories[0].pass.failure,
+      (await healthOf(run)).repositories[0].pass.failure,
       `its platform reads failed: ${reason}`,
     );
     assert.ok(recordOf(run.state, 4, 1).resultLink);
@@ -17004,7 +17103,10 @@ for (const checkpoint of ["mode", "none", "stop", "unreadable"] as const)
     );
     if (checkpoint === "none") {
       assert.equal(run.status().repositories[0].state, "running");
-      assert.equal(healthOf(run).repositories[0].pass.failure, undefined);
+      assert.equal(
+        (await healthOf(run)).repositories[0].pass.failure,
+        undefined,
+      );
       assert.ok(
         run.reports.includes(
           "acme/widgets#4 standalone result post failed. A later pass will retry it: unavailable",
@@ -17697,7 +17799,10 @@ for (const marker of ["default", "custom"] as const)
       if (reportFailure) {
         assert.equal(recordOf(run.state, 4, 1).resultPosted, undefined);
         assert.equal(recordOf(run.state, 4, 1).settled, false);
-        assert.equal(healthOf(run).repositories[0].pass.lastPublication, null);
+        assert.equal(
+          (await healthOf(run)).repositories[0].pass.lastPublication,
+          null,
+        );
         // Recovery retries only the stop report, without republishing the brief
         // or changing the stop's identity.
         const stopIdentity = recordOf(run.state, 4, 1).resultId;
@@ -17729,7 +17834,7 @@ for (const marker of ["default", "custom"] as const)
       );
       assert.equal(recordOf(run.state, 4, 1).settled, true);
       assert.equal(recordOf(run.state, 4, 1).resultPosted, true);
-      assert.ok(healthOf(run).repositories[0].pass.lastPublication);
+      assert.ok((await healthOf(run)).repositories[0].pass.lastPublication);
       assert.equal(
         protocol.comments.filter(
           (c) =>
@@ -17916,7 +18021,7 @@ for (const [condition, result, repair] of [
       { number: 4, title: protocol.issue.title, url: protocol.issue.url },
     ]);
     assert.deepEqual(
-      healthOf(run).repositories[0].ownerWaits,
+      (await healthOf(run)).repositories[0].ownerWaits,
       status.repositories[0].ownerWaits,
     );
     assert.match(
@@ -18506,8 +18611,8 @@ test("a published result with an unobserved ending recovers its open PR and owne
 function statusCommand(run: ReturnType<typeof host>, ...args: string[]) {
   return hostCommand(run, "status", "--json", ...args);
 }
-function coverageOf(run: ReturnType<typeof host>) {
-  return JSON.parse(statusCommand(run)).coverage;
+async function coverageOf(run: ReturnType<typeof host>) {
+  return JSON.parse(await statusCommand(run)).coverage;
 }
 
 const coverageStorage: ImageStorageStatus = {
@@ -18815,7 +18920,7 @@ for (const [name, setup] of Object.entries<{
     });
     setup.arrange?.(run);
     await run.tick();
-    const coverage = coverageOf(run);
+    const coverage = await coverageOf(run);
     assert.deepEqual(coverage.observation, {
       state: "last-observed",
       source: "status.json",
@@ -18930,7 +19035,7 @@ test("status reports the pass's coverage and health as text and JSON without rea
       })
       .sort();
   const before = files();
-  const { coverage, health } = JSON.parse(statusCommand(run));
+  const { coverage, health } = JSON.parse(await statusCommand(run));
   // Health comes from the same status file.
   assert.equal(health.observation.state, "last-observed");
   assert.equal(health.repositories.length, 2);
@@ -18960,7 +19065,7 @@ test("status reports the pass's coverage and health as text and JSON without rea
       paused: null,
     },
   ]);
-  const text = hostCommand(run, "status").split("\n");
+  const text = (await hostCommand(run, "status")).split("\n");
   for (const {
     repository,
     configuration,
@@ -18982,8 +19087,8 @@ test("status reports the pass's coverage and health as text and JSON without rea
   assert.deepEqual(files(), before);
 });
 
-function healthOf(run: ReturnType<typeof host>) {
-  return JSON.parse(statusCommand(run)).health;
+async function healthOf(run: ReturnType<typeof host>) {
+  return JSON.parse(await statusCommand(run)).health;
 }
 
 test("health tracks a repository whose input breaks for three passes, across a restart, until it is repaired and breaks again", async (t) => {
@@ -19006,7 +19111,7 @@ test("health tracks a repository whose input breaks for three passes, across a r
   ) => {
     run.clock.now = new Date(at);
     await active.tick();
-    const health = healthOf(run);
+    const health = await healthOf(run);
     assert.deepEqual(health.observation, {
       state: "last-observed",
       source: "status.json",
@@ -19047,7 +19152,7 @@ test("health tracks a repository whose input breaks for three passes, across a r
   );
   run.clock.now = new Date("2026-10-09T12:20:00Z");
   await restarted.tick();
-  const [widgets] = healthOf(run).repositories;
+  const [widgets] = (await healthOf(run)).repositories;
   assert.equal(widgets.pass.failingSince, "2026-10-09T12:20:00.000Z");
   assert.match(widgets.pass.failure, /^its platform reads failed: /);
   assert.ok(
@@ -19056,7 +19161,7 @@ test("health tracks a repository whose input breaks for three passes, across a r
   );
   const clone = `${run.clone("acme/widgets")}${sep}`;
   for (const text of [
-    statusCommand(run),
+    await statusCommand(run),
     readFileSync(join(run.state, "status.json"), "utf8"),
     ...run.reports,
   ])
@@ -19079,7 +19184,7 @@ test("a decision that fails during a pass fails only its repository's pass, with
     new PlatformError("unavailable", "labels unavailable"),
   );
   await run.tick();
-  const [widgets, gadgets] = healthOf(run).repositories;
+  const [widgets, gadgets] = (await healthOf(run)).repositories;
   assert.equal(widgets.pass.failingSince, "2026-10-09T12:00:00.000Z");
   assert.equal(
     widgets.pass.failure,
@@ -19088,11 +19193,11 @@ test("a decision that fails during a pass fails only its repository's pass, with
   assert.ok(run.reports.includes(widgets.pass.failure), run.reports.join("\n"));
   assert.deepEqual(gadgets.pass, passing);
   // The decision's failure is not a pause.
-  assert.equal(coverageOf(run).repositories[0].paused, null);
+  assert.equal((await coverageOf(run)).repositories[0].paused, null);
   run.github.failedRequests.delete("acme/widgets addLabels");
   run.clock.now = new Date("2026-10-09T12:05:00Z");
   await run.tick();
-  assert.deepEqual(healthOf(run).repositories[0].pass, passing);
+  assert.deepEqual((await healthOf(run)).repositories[0].pass, passing);
   assert.deepEqual(
     run.launched.map(({ options }) => options.name),
     ["acme/gadgets#3", "acme/widgets#4"],
@@ -19110,9 +19215,12 @@ for (const [name, hold] of Object.entries({
     });
     run.github.factoryHolds["acme/widgets"] = hold;
     await run.tick();
-    const [widgets] = healthOf(run).repositories;
+    const [widgets] = (await healthOf(run)).repositories;
     assert.deepEqual(widgets.pass, passing);
-    assert.equal(coverageOf(run).repositories[0].paused.cause, "factory-hold");
+    assert.equal(
+      (await coverageOf(run)).repositories[0].paused.cause,
+      "factory-hold",
+    );
   });
 
 test("health names the last published triage result and settled implement run, keeps them across a restart and invents none from an older status file", async (t) => {
@@ -19131,7 +19239,9 @@ test("health names the last published triage result and settled implement run, k
   });
   await run.tick();
   assert.deepEqual(
-    healthOf(run).repositories.map(({ pass }: { pass: object }) => pass),
+    (await healthOf(run)).repositories.map(
+      ({ pass }: { pass: object }) => pass,
+    ),
     [passing, passing],
   );
   const launch = (name: string) =>
@@ -19149,7 +19259,7 @@ test("health names the last published triage result and settled implement run, k
   await run.drain();
   run.clock.now = new Date("2026-10-09T12:05:00Z");
   await run.tick();
-  const [widgets, gadgets] = healthOf(run).repositories;
+  const [widgets, gadgets] = (await healthOf(run)).repositories;
   const triage = {
     at: "2026-10-09T12:05:00.000Z",
     issue: 4,
@@ -19175,7 +19285,7 @@ test("health names the last published triage result and settled implement run, k
   run.clock.now = new Date("2026-10-09T12:10:00Z");
   await restarted.tick();
   // acme/widgets has nothing left in flight to publish or settle.
-  assert.deepEqual(healthOf(run).repositories[0].pass, widgets.pass);
+  assert.deepEqual((await healthOf(run)).repositories[0].pass, widgets.pass);
   // A status file from before health was recorded establishes nothing.
   const path = join(run.state, "status.json");
   const status = JSON.parse(readFileSync(path, "utf8"));
@@ -19184,7 +19294,9 @@ test("health names the last published triage result and settled implement run, k
   run.clock.now = new Date("2026-10-09T12:15:00Z");
   await run.restart().tick();
   assert.deepEqual(
-    healthOf(run).repositories.map(({ pass }: { pass: object }) => pass),
+    (await healthOf(run)).repositories.map(
+      ({ pass }: { pass: object }) => pass,
+    ),
     [passing, passing],
   );
 });
@@ -19215,7 +19327,7 @@ test("owner waits list the open issues carrying a version 3 owner label, from th
     },
   });
   await run.tick();
-  const waits = healthOf(run).repositories.map(
+  const waits = (await healthOf(run)).repositories.map(
     ({ ownerWaits }: { ownerWaits: unknown }) => ownerWaits,
   );
   assert.deepEqual(waits, [
@@ -19262,7 +19374,7 @@ test("owner waits list the open issues carrying a version 3 owner label, from th
   );
   run.clock.now = new Date("2026-10-09T12:05:00Z");
   await run.tick();
-  assert.equal(healthOf(run).repositories[0].ownerWaits, null);
+  assert.equal((await healthOf(run)).repositories[0].ownerWaits, null);
 });
 
 test("overdue runs show an exited run held for publication, an active run at its limit and one stopping, and never an ended run", async (t) => {
@@ -19322,7 +19434,7 @@ test("overdue runs show an exited run held for publication, an active run at its
   const status = run.status();
   assert.deepEqual(byRepository(status.unresolvedRuns), [implement, triage]);
   // Runs at the same limit order by repository.
-  assert.deepEqual(healthOf(run).overdueRuns, [implement, triage]);
+  assert.deepEqual((await healthOf(run)).overdueRuns, [implement, triage]);
   // Health changes nothing about the held run's claim or capacity.
   assert.equal(recordOf(run.state, 4, 1).ended, null);
   assert.equal(recordOf(run.state, 4, 1).settled, false);
@@ -19334,11 +19446,11 @@ test("overdue runs show an exited run held for publication, an active run at its
   run.sandcastle.ignoreAborts = true;
   run.clock.now = new Date("2026-10-09T16:01:00Z");
   await run.tick();
-  assert.deepEqual(healthOf(run).overdueRuns, [
+  assert.deepEqual((await healthOf(run)).overdueRuns, [
     { ...implement, phase: "stopping" },
     triage,
   ]);
-  const text = hostCommand(run, "status").split("\n");
+  const text = (await hostCommand(run, "status")).split("\n");
   assert.ok(text.includes("overdue runs=2"), text.join("\n"));
   assert.ok(
     text.includes(
@@ -19405,7 +19517,7 @@ test("runs that ended awaiting merge or paused never appear among unresolved run
   );
   assert.ok("paused" in recordOf(run.state, 5, 1).ended);
   assert.deepEqual(run.status().unresolvedRuns, []);
-  assert.deepEqual(healthOf(run).overdueRuns, []);
+  assert.deepEqual((await healthOf(run)).overdueRuns, []);
 });
 
 test("an exited run a restart recovers before its result is posted stays among the overdue runs until it settles", async (t) => {
@@ -19442,7 +19554,7 @@ test("an exited run a restart recovers before its result is posted stays among t
   await restarted.tick();
   assert.equal(recordOf(run.state, 4, 1).settled, false);
   assert.deepEqual(run.status().unresolvedRuns, [exited]);
-  assert.deepEqual(healthOf(run).overdueRuns, [exited]);
+  assert.deepEqual((await healthOf(run)).overdueRuns, [exited]);
   // Once the reads recover, the result lands and the run settles; only the
   // issue's next attempt remains.
   run.github.failedRequests.delete("acme/widgets issues");
@@ -19450,7 +19562,7 @@ test("an exited run a restart recovers before its result is posted stays among t
   await restarted.tick();
   assert.equal(recordOf(run.state, 4, 1).settled, true);
   assert.deepEqual(
-    healthOf(run).overdueRuns.map(
+    (await healthOf(run)).overdueRuns.map(
       ({ startedAt, phase }: { startedAt: string; phase: string }) =>
         `${startedAt} ${phase}`,
     ),
