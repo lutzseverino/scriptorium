@@ -320,12 +320,24 @@ test("every Git the host starts, its own and Sandcastle's, inherits the host's s
   for (const file of readdirSync(source, {
     recursive: true,
     encoding: "utf8",
-  }).filter((file) => file.endsWith(".ts") && file !== "main.ts"))
+  }).filter(
+    (file) =>
+      file.endsWith(".ts") &&
+      file !== "main.ts" &&
+      file !== "assignments/workspace.ts",
+  ))
     assert.doesNotMatch(
       readFileSync(join(source, file), "utf8"),
       /\bexec\w*\(\s*"git"|\bspawn\w*\(\s*"git"/,
       file,
     );
+  // The `sc` command's one Git call applies them itself.
+  const local = readFileSync(join(source, "assignments/workspace.ts"), "utf8");
+  assert.equal(local.match(/"git",/g)?.length, 1);
+  assert.match(
+    local,
+    /spawnSync\("git"[^;]*env: localGitEnvironment\(hostGitEnvironment\(environment\)\)/,
+  );
   const main = readFileSync(join(source, "main.ts"), "utf8");
   // Applied before the host starts, with every Git started through `run`.
   const applied = main.indexOf(

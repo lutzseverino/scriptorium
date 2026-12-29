@@ -68,6 +68,9 @@ latest ready-label event and the issue must pass the host's other
 issue, it applies the repository's running label, starts the agent on a branch
 such as `factory/issue-42`, and keeps the claim while the pull request is open.
 
+To run bounded work in a local Git repository without the factory, use the
+[`sc` command](docs/usage/assignments.md).
+
 ## Configuration
 
 The operator owns the [host configuration](docs/usage/host.md#host-configuration).
