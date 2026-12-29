@@ -11,6 +11,7 @@ import {
   label,
   openStore,
   type Assignment,
+  type Change,
   type Run,
   type Store,
 } from "./store.ts";
@@ -32,16 +33,19 @@ import {
 
 const [home, id, token] = process.argv.slice(2);
 const store = openStore(home);
+let finish: Change<void> | undefined;
 try {
-  await execute(store, Number(id), token);
+  finish = await execute(store, Number(id), token);
 } finally {
-  dispatch(store);
+  dispatch(store, undefined, finish);
   store.close();
 }
 
 async function execute(store: Store, id: number, token: string) {
-  const record = (change: (assignment: Assignment, run: Run) => string) =>
-    store.change((snapshot, write) => {
+  type Update = (assignment: Assignment, run: Run) => string;
+  const update =
+    (change: Update): Change<Assignment> =>
+    (snapshot, write) => {
       const assignment = find(snapshot, id);
       const run = assignment.runs.at(-1);
       if (assignment.state !== "running" || run?.token !== token)
@@ -49,7 +53,8 @@ async function execute(store: Store, id: number, token: string) {
       write.event(id, null, change(assignment, run));
       write.save(assignment);
       return assignment;
-    });
+    };
+  const record = (change: Update) => store.change(update(change));
   const stop = (reason: string, detail: string) =>
     record((assignment, run) => {
       assignment.state = "stopped";
@@ -272,7 +277,7 @@ async function execute(store: Store, id: number, token: string) {
     })();
     writeFileSync(join(directory, "checks.log"), checked.output);
     if (!checked.passed) {
-      record((assignment, run) => {
+      return update((assignment, run) => {
         assignment.head = head;
         assignment.checks = "failed";
         assignment.result = output.summary;
@@ -285,7 +290,6 @@ async function execute(store: Store, id: number, token: string) {
           "The checks failed.",
         );
       });
-      return;
     }
     if (combined) {
       assignment = record((assignment, run) => {
