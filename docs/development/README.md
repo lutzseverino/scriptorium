@@ -154,10 +154,14 @@ host runs and snapshots carry one `Continuation`, and host restart tests cover
 both that record and older records with flat launch fields. The optional result
 path is supplied when the run-result mount is available.
 
-The host runner's tests in `test/host.test.ts` drive whole passes, stop
+The host runner's tests in `test/host-cases.ts` drive whole passes, stop
 signals and restarts with a stateful fake of each repository's Postern
 connection, a fake Sandcastle behind the real provider registry, a fake
-sandbox removal, and real Git clones of local bare remotes, so they need Git. The decision core's tests in
+sandbox removal, and real Git clones of local bare remotes, so they need Git.
+Run all shares with `node --test test/host-[0-9].test.ts`. To select one case,
+put `--test-name-pattern='…'` before the file pattern. Each process runs cases
+that replace process-wide state separately from its concurrent cases.
+The decision core's tests in
 `test/factory.test.ts` drive it with snapshots, and `test/run-kinds.test.ts`
 drives version 3's run kinds, handoffs, trusted triggers and model resolution
 through the same entry point over placeholder providers and models.

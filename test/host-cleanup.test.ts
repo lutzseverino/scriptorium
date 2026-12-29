@@ -26,7 +26,7 @@ for (const failing of [false, true])
             : []),
           "--test",
           "--test-name-pattern=with remote diverged pushed workflow$|after a restart an interrupted run relaunches|host fixture lifecycle",
-          "test/host.test.ts",
+          "test/host-[0-9].test.ts",
         ],
         {
           cwd: new URL("..", import.meta.url),
