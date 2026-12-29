@@ -72,8 +72,9 @@ sandbox and creates the branch in your repository. It never merges or pushes.
 | Command                                                                                | Effect                                                                                                                                                                                                                              |
 | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `scriptorium status [--json]`                                                          | What needs attention, runs, waits and is owed. Changes nothing.                                                                                                                                                                     |
-| `scriptorium show <A> [--json]`                                                        | One assignment: brief, attempts, result, question and next action                                                                                                                                                                   |
+| `scriptorium show <A> [--json]`                                                        | One assignment's brief, root amendments, attempts, result, question and next action                                                                                                                                                 |
 | `scriptorium wait <A>`                                                                 | Block until the assignment needs you or settles, then print it. On a root, it returns as each result under it lands, once per result, so act and wait again while work remains. Run it in the background so your harness wakes you. |
+| `scriptorium amend <root> --text <instruction>`                                        | Append a change of instructions to an open request. The owning conversation can amend it, including after takeover.                                                                                                                 |
 | `scriptorium expect <root> --until <ISO-time> --text <event> [--file <absolute-path>]` | Name an outside wait, its source and end condition. Check again at the deadline or when the named file appears. Use the host’s watch for other events. Replace the wait or use `scriptorium expect <root> --clear` before closing.  |
 | `scriptorium handled <A> --if-current <run>`                                           | Record that you checked a completed contribution. Until then it stays under Needs attention even after a wait. A correction produces a new result to check.                                                                         |
 | `scriptorium ask <outcome> --text <question>`                                          | Keep a question for the requester on an open outcome, even before submitting any work. Independent work continues. Use `answer` to record the decision before closing.                                                              |
@@ -85,6 +86,13 @@ sandbox and creates the branch in your repository. It never merges or pushes.
 | `scriptorium cancel <A> --reason <why>`                                                | Stop the worker and give up the assignment. Its branch, if any, stays.                                                                                                                                                              |
 
 `--text -` reads stdin. Every command accepts `--json`.
+
+When a requester changes instructions, record the change with `amend`. Read the
+original `brief` first and then the `amendments` in order. Later amendments
+override earlier instructions where they conflict. Both `show <root> --json`
+and root entries in `status --json` expose these fields. Plain `show <root>`
+lists amendments below the brief. The conversation uses the combined
+instructions to steer and judge the work.
 
 A live worker with no new events or output for 900 seconds (configurable
 with `idleSeconds`) needs inspection. Both `status` and `wait` report the last

@@ -520,6 +520,24 @@ const root = (assignment: Assignment) => {
     );
 };
 
+export function amend(
+  store: Store,
+  session: string,
+  id: number,
+  text: string,
+): void {
+  store.change((snapshot, write) => {
+    const assignment = find(snapshot, id);
+    root(assignment);
+    owned(snapshot, assignment, session);
+    if (assignment.closed || assignment.state === "cancelled")
+      throw new Refusal("amend needs an open root");
+    (assignment.amendments ??= []).push(text);
+    write.save(assignment);
+    write.event(id, session, "amended");
+  });
+}
+
 export function expect(
   store: Store,
   session: string,

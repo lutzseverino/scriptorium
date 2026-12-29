@@ -108,6 +108,7 @@ export type Assignment = {
   questions: Question[];
   // Roots only: the accountable conversation and what it owes the requester.
   session: { number: number; address: string } | null;
+  amendments?: string[];
   notes: { id: string; text: string; delivered: boolean }[];
   replies: Reply[];
   outside?: { text: string; until: string; file?: string };

@@ -10,6 +10,7 @@ const usage = `Usage:
   scriptorium show <A>
   scriptorium submit [--local <repository>] --input - [--urgent]
   scriptorium wait <A>
+  scriptorium amend <root> --text <instruction>
   scriptorium expect <root> --until <time> --text <event> [--file <path>] | --clear
   scriptorium handled <A> --if-current <run>
   scriptorium ask <outcome> --text <question>
@@ -107,6 +108,10 @@ async function main(): Promise<void> {
       }
       case "wait":
         await engine.wait(store, id(), caller);
+        print(id());
+        return;
+      case "amend":
+        engine.amend(store, session(), id(), need(values.text, "--text"));
         print(id());
         return;
       case "expect":

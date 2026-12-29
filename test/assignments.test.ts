@@ -420,6 +420,87 @@ test("takeover moves one root and shuts out its former conversation", (t) => {
   assert.equal(w.ok(["show", "A2"]).yours, true);
 });
 
+test("the current conversation can amend an open root without changing its work or wait", async (t) => {
+  const w = world(t);
+  const outcome = {
+    operation: "outcome",
+    branch: undefined,
+    check: undefined,
+  };
+  const input = w.submission("Export as CSV", outcome);
+  const root = w.submit(input);
+  assert.deepEqual(root.amendments, []);
+  w.submit(
+    w.submission("say ready", { ...outcome, operation: "run", root: "A1" }),
+  );
+  w.ok(["wait", "A2"]);
+  const child = w.ok(["handled", "A2", "--if-current", "1"]);
+  assert.equal(Object.hasOwn(child, "amendments"), false);
+  w.ok(["note", "A1", "--text", "Tell the requester about the export"]);
+  const expect = ["expect", "A1", "--until", "2099-01-01T00:00:00Z", "--text"];
+  const before = w.ok([...expect, "CSV approved"]);
+
+  const amend = ["amend", "A1", "--text"];
+  assert.match(
+    w.refused([...amend, "Use TSV"], "", "two"),
+    /another conversation/,
+  );
+  assert.match(w.refused([...amend, "-"], " \n\t "), /amend needs --text/);
+  assert.match(w.refused(["amend", "A2", "--text", "Use TSV"]), /not a root/);
+  assert.deepEqual(w.ok([...amend, "Use TSV"]), {
+    ...before,
+    amendments: ["Use TSV"],
+  });
+
+  const replaced = w.ok([...expect, "TSV approved"]);
+  assert.equal(replaced.outside.text, "TSV approved");
+  assert.deepEqual(replaced.amendments, ["Use TSV"]);
+  w.ok(["takeover", "A1", "--if-current", "1"], "", "two");
+  assert.match(w.refused([...amend, "Keep TSV"]), /another conversation/);
+  const amendments = ["Use TSV", "Use JSON\nInclude headers"];
+  w.ok([...amend, "-"], amendments[1], "two");
+  const waiting = w.ok(["status"], "", "two").waiting[0];
+  assert.equal(waiting.brief, root.brief);
+  assert.deepEqual(waiting.amendments, amendments);
+  assert.deepEqual(waiting.outside, replaced.outside);
+
+  w.ok(["expect", "A1", "--clear"], "", "two");
+  const shown = w.ok(["show", "A1"], "", "two");
+  assert.equal(shown.outside, null);
+  assert.equal(shown.brief, root.brief);
+  assert.deepEqual(shown.amendments, amendments);
+  assert.deepEqual(shown.notes, before.notes);
+  assert.equal(w.submit(input).assignment, "A1");
+  assert.deepEqual(w.ok(["show", "A2"]), {
+    ...child,
+    session: 2,
+    yours: false,
+  });
+  assert.equal(w.launches().length, 1);
+  const plain = await w.background(["show", "A1"]);
+  assert.ok(
+    plain.includes(
+      [
+        "Brief",
+        "  do: Export as CSV",
+        "",
+        "Amendments (later instructions override earlier conflicts)",
+        "  1. Use TSV",
+        "  2. Use JSON",
+        "     Include headers",
+      ].join("\n"),
+    ),
+    plain,
+  );
+  w.ok(["reply", "A1", "--closing", "--text", "Done"], "", "two");
+  assert.match(w.refused([...amend, "Use CSV"], "", "two"), /open root/);
+  assert.deepEqual(w.ok(["show", "A1"]).amendments, amendments);
+
+  w.submit(w.submission("Export again", outcome));
+  w.ok(["cancel", "A3", "--reason", "abandoned"]);
+  assert.match(w.refused(["amend", "A3", "--text", "Use CSV"]), /open root/);
+});
+
 test("submissions that cannot run as asked are refused", (t) => {
   const w = world(t);
   assert.match(

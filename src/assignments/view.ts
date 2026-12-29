@@ -163,6 +163,9 @@ export function describe(
           : assignment.replies.findLast((entry) => entry.closing)?.deliveredAt
             ? "delivered"
             : "unconfirmed",
+    ...(assignment.root === null
+      ? { brief: assignment.brief, amendments: assignment.amendments ?? [] }
+      : {}),
     outside: outsideState(assignment) && assignment.outside,
     next: next(store, snapshot, assignment),
   };
@@ -332,6 +335,13 @@ export function showText(view: ReturnType<typeof show>): string {
       : []),
     ...(view.logs ? [`Logs        ${view.logs}`] : []),
     ...block("Brief", view.brief.split("\n")),
+    ...block(
+      "Amendments (later instructions override earlier conflicts)",
+      (view.amendments ?? []).flatMap((text, index) => {
+        const [first, ...rest] = text.split("\n");
+        return [`${index + 1}. ${first}`, ...rest.map((line) => `   ${line}`)];
+      }),
+    ),
     ...block("Result", view.result?.split("\n") ?? []),
     ...block(
       "Attempts",
