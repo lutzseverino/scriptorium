@@ -829,7 +829,7 @@ test(
     }
     writeFileSync(w.path("home/review-action"), "approve");
     const retries = w.launches();
-    assert.equal(retries.length, 7);
+    assert.equal(retries.length, 8);
     for (const { sandbox } of retries.slice(2))
       assert.deepEqual(sandbox, ['sandbox_mode="read-only"']);
     w.ok(["resume", "A1", "--text", "Correction\ndo: write good corrected"]);
@@ -845,7 +845,7 @@ test(
     assert.equal(w.git("show", "branch-1^:good"), "first");
     assert.equal(w.git("show", "branch-1:good"), "corrected");
     assert.equal(done.failedAttempts, 0);
-    assert.equal(launches.length, 9);
+    assert.equal(launches.length, 10);
     for (const { sandbox } of [launches[0], launches[1], launches.at(-2)])
       assert.deepEqual(sandbox, [
         "features.network_proxy=true",
@@ -855,7 +855,7 @@ test(
     assert.match(launches.at(-2).prompt, /do: write good corrected/);
     assert.deepEqual(
       launches.map(({ resumed }) => resumed),
-      [false, true, false, false, false, false, false, true, false],
+      [false, true, false, false, false, false, false, false, true, false],
     );
     assert.match(
       launches.at(-1).prompt,
