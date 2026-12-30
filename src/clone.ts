@@ -51,20 +51,22 @@ export async function readRunCloneBranch(
       : null;
   }
   try {
+    // Only the symbolic ref needs the clone's real HEAD. Verify the commit
+    // in isolation so a missing object cannot trigger a promisor fetch.
     const ref = (
-      await git(
-        clone,
-        ["--git-dir", gitDirectory, "symbolic-ref", "--quiet", "HEAD"],
-        { runClone: true },
-      )
+      await git(clone, [
+        "--git-dir",
+        gitDirectory,
+        "symbolic-ref",
+        "--quiet",
+        "HEAD",
+      ])
     ).replace(/\n$/, "");
     const prefix = "refs/heads/";
     if (!ref.startsWith(prefix) || ref.length === prefix.length) return null;
-    await git(
-      clone,
-      ["--git-dir", gitDirectory, "rev-parse", "--verify", "HEAD^{commit}"],
-      { runClone: true },
-    );
+    await git(clone, ["rev-parse", "--verify", `${ref}^{commit}`], {
+      runClone: true,
+    });
     return ref.slice(prefix.length);
   } catch {
     return null;

@@ -457,6 +457,35 @@ test("an ending reads the platform and its branch once, accumulating owned PRs",
   assert.deepEqual(closed.calls, ["observe 4 undefined undefined"]);
 });
 
+test("an ending isolates the recovery clone's refresh and unpushed comparison", async () => {
+  const { reads: ended } = reads({ state: "none", mergeCandidate: undefined });
+  const commands: string[] = [];
+  await observeEnding(
+    {
+      ...ended,
+      recoveryClone: "/recovery",
+      async git(cwd, args, options) {
+        assert.equal(cwd, "/recovery");
+        assert.equal(options?.runClone, true, args.join(" "));
+        commands.push(args[0] === "remote" ? args[1] : args[0]);
+        return ["for-each-ref", "ls-remote"].includes(args[0])
+          ? pr.headCommit
+          : "";
+      },
+    },
+    issue(),
+    { issue: 4 },
+  );
+  assert.deepEqual(commands, [
+    "fetch",
+    "set-head",
+    "for-each-ref",
+    "ls-remote",
+    "fetch",
+    "rev-list",
+  ]);
+});
+
 test("only the run-ending module assembles an ending or settles one", () => {
   const source = join(import.meta.dirname, "../src");
   assert.equal(existsSync(join(source, "run-outcome.ts")), false);
