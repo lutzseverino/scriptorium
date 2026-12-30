@@ -89,7 +89,7 @@ function next(
     };
   const run = assignment.runs.at(-1);
   const weigh = run?.review
-    ? "Weigh the review, fix what matters for the request and repeat only the check. Meet a requirement written in the repository or ask the owner. Name what you declined, and why, in the closing reply. Only a new approach needs another review. "
+    ? "Weigh the review and fix what matters, then repeat only the check. "
     : "";
   if (
     assignment.root !== null &&
