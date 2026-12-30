@@ -99,6 +99,7 @@ async function execute(store: Store, id: number, token: string) {
     const diff = join(reviewDirectory, "change.diff");
     const evidence = join(combined ? directory : reviewDirectory, "checks.log");
     let checks = assignment.checks;
+    // A failed check rules out approval, so no reviewer starts.
     try {
       if (combined && !existsSync(evidence))
         throw new Error("the tested head has no check log");
@@ -108,8 +109,15 @@ async function execute(store: Store, id: number, token: string) {
         prepare(snapshot, source, null, pair.head);
         const checked = check(assignment.check, snapshot, store.home);
         writeFileSync(evidence, checked.output);
-        checks = checked.passed ? "passed" : "failed";
         discard(snapshot);
+        if (!checked.passed) {
+          stop(
+            "checks_failed",
+            `The check failed, so no review started. Read ${evidence}. A plain resume runs both again.`,
+          );
+          return;
+        }
+        checks = "passed";
       }
       prepare(snapshot, source, null, pair.head, assignment.target);
       reviewDiff(snapshot, pair.base, pair.head, diff);
@@ -124,13 +132,13 @@ async function execute(store: Store, id: number, token: string) {
           ...pair,
           diff,
           checkEvidence: assignment.check
-            ? `The runner checked this exact head with \`${assignment.check}\`. Result: ${checks}. Read ${evidence} for the full output. A failed check blocks approval.`
+            ? `The runner checked this exact head with \`${assignment.check}\`. It passed. Read ${evidence} for the full output.`
             : "No check command was supplied. Run appropriate read-only checks and describe what you verified.",
         },
       });
       const verdict =
         failure === null ? readReview(reviewDirectory, pair) : null;
-      if (!verdict || (checks === "failed" && verdict.verdict === "approved")) {
+      if (!verdict) {
         stop(
           "review_pending",
           failure ?? "the reviewer returned no valid verdict for this change",

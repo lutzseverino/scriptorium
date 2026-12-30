@@ -96,9 +96,10 @@ commit pair. Each review starts one fresh, read-only worker that
 assesses correctness and maintainability together. It receives the exact diff,
 check evidence, brief, requester intent and references. When supplied, the
 runner's check command can write to a disposable copy. The reviewer can run
-checks that work in its read-only snapshot. Reviewers block approval only for
-defects (including clearly missed requirements) or failed checks and report
-missing evidence in the summary for the requester to judge.
+checks that work in its read-only snapshot. When the supplied check fails, the
+review stops before a reviewer starts, and `scriptorium resume <A>` runs both
+again. Reviewers block approval only for defects (including clearly missed
+requirements) or failed checks and report missing evidence in the summary for the requester to judge.
 
 `show` and `wait` display the verdict and the exact base and head it covers.
 The verdict stays with those two commits when refs move or disappear, including

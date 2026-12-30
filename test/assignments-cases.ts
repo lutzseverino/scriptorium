@@ -331,6 +331,31 @@ test("a plain resume reruns only a failed check", needsSandbox, (t) => {
   assert.equal(w.git("show", "branch-1:good"), "yes");
 });
 
+test("a review waits for its check to pass", needsSandbox, (t) => {
+  const w = world(t);
+  // The check sees the host read-only, except for a private /tmp.
+  const outside = mkdtempSync("/var/tmp/scriptorium-test-");
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  w.git("commit", "--quiet", "--allow-empty", "-m", "change");
+  w.submit(
+    w.submission("review", {
+      operation: "review",
+      branch: undefined,
+      base: w.git("rev-parse", "HEAD^"),
+      head: w.git("rev-parse", "HEAD"),
+      check: `test -f ${join(outside, "ready")} && echo review evidence`,
+    }),
+  );
+  const stopped = w.ok(["wait", "A1"]);
+  assert.equal(stopped.next.reason, "checks_failed");
+  assert.equal(stopped.review, null);
+  assert.equal(existsSync(w.path("home/launches")), false);
+  writeFileSync(join(outside, "ready"), "");
+  w.ok(["resume", "A1"]);
+  assert.equal(w.ok(["wait", "A1"]).review.verdict, "approved");
+  assert.equal(w.launches().length, 1);
+});
+
 test("a killed worker is recovered without a duplicate", async (t) => {
   const w = world(t);
   w.submit(
@@ -833,7 +858,7 @@ test(
       launches.at(-1).prompt,
       /Initial intent[\s\S]*Clarification[\s\S]*do: write good corrected/,
     );
-    assert.match(launches.at(-1).prompt, /Result: passed/);
+    assert.match(launches.at(-1).prompt, /It passed\. Read/);
     w.git("merge", "--ff-only", "branch-1");
     assert.deepEqual(w.ok(["show", "A1"]).review, done.review);
     w.git("branch", "-f", "branch-1", done.base);
@@ -914,7 +939,7 @@ test(
     );
     assert.match(
       followUp.prompt,
-      /Result: passed.*A failed check blocks approval/,
+      /It passed\. Read .+checks\.log for the full output/,
     );
   },
 );
