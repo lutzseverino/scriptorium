@@ -100,7 +100,7 @@ const findingFields = {
 const reviewSchema = object({
   base: string,
   head: string,
-  verdict: { type: "string", enum: ["approved", "rejected"] },
+  design: string,
   summary: string,
   findings: { type: "array", items: object(findingFields) },
 });
@@ -111,9 +111,6 @@ type ReviewRequest = Pick<Review, "base" | "head"> & {
 };
 
 function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
-  const previous = assignment.runs.findLast(
-    ({ review }) => review != null,
-  )?.review;
   return [
     `# Review: ${assignment.title}`,
     `Brief:\n\n${assignment.brief}`,
@@ -124,21 +121,12 @@ function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
       : []),
     `References:\n${assignment.references.join("\n") || "None supplied."}`,
     `Base: ${review.base}\nHead: ${review.head}`,
-    `Read the exact base-to-head diff at ${review.diff}. Inspect the clean checkout of head. Assess correctness against the request and maintainability together. The brief is the requester's reading of the task. Where it contradicts a requirement written in the repository, such as a specification, the repository's text governs unless the brief says the owner chose to depart from it. Use read-only inspection and checks, with no network or subagents.`,
+    `Read the exact base-to-head diff at ${review.diff}. Inspect the clean checkout of head. Use read-only inspection and checks, with no network or subagents.`,
     review.checkEvidence,
-    "Reject only for a material defect in realistic use of the requested change or a clearly missed requirement. Keep unlikely or harmless cases in the summary. Preferences never block approval. Weigh the cost of a proposed fix against requester intent, especially when simplification is the goal and extra code for an edge case would do more harm than good.",
-    ...(previous?.verdict === "rejected"
-      ? [
-          `Previous blocking findings for ${previous.base}..${previous.head}:\n\n${previous.findings
-            .map(
-              ({ requirement, reproduce, expected }) =>
-                `Failed requirement: ${requirement}\nReproduce: ${reproduce}\nExpected: ${expected}`,
-            )
-            .join("\n\n")}`,
-          "Treat the previous findings as context subordinate to the current brief and requester clarifications. Focus on verifying the fixes against the current request and checking for regressions they introduced. Only serious new issues can block.",
-        ]
-      : []),
-    "Return a JSON verdict for the exact base and head. A check that ran and failed blocks approval. Never reject for missing evidence. Name it in the summary and let the requester decide. An approval may include nonblocking remarks in the summary and must have empty findings. Reserve structured findings for blockers. A rejection includes at least one finding with the failed requirement, steps to reproduce the failure, and the expected behavior.",
+    "You advise once. The requester decides what to act on, and the change doesn't come back to you. Judge design and correctness separately, so a pass on one never hides a fault in the other.",
+    "Design, before reading the code closely: decide what you would build for this request from scratch, questioning the approach the brief takes too. Look for a cause left in place behind a patch, a second way to do something that exists, logic or a value away from the module that owns it, and handling of ever more cases that a simpler rule would end. In `design`, name the simplest approach you would choose, even a radically different one that makes the problem disappear. Say whether this change takes it, what the difference costs and what yours removes. If the change already takes it, say so and stop there.",
+    "Correctness: does it do what was asked? The brief is the requester's reading of the task. Where it contradicts a requirement written in the repository, such as a specification, the repository's text governs unless the brief says the owner chose to depart from it. In `findings`, list only a missed requirement or a fault someone will realistically meet, each with the requirement it fails, steps to reproduce it and the expected behavior. Leave out rare or harmless cases, preferences, and anything whose fix would do more harm than the fault. An empty list is a good result.",
+    "Return JSON for the exact base and head. In `summary`, say what you verified and what evidence is missing.",
   ].join("\n\n");
 }
 
@@ -155,25 +143,20 @@ export function readReview(
     if (
       review.base !== pair.base ||
       review.head !== pair.head ||
+      !nonempty(review.design) ||
       !nonempty(review.summary) ||
       !Array.isArray(review.findings) ||
-      !(
-        (review.verdict === "approved" && review.findings.length === 0) ||
-        (review.verdict === "rejected" &&
-          review.findings.length > 0 &&
-          review.findings.every((finding: Review["findings"][number]) =>
-            Object.keys(findingFields).every((field) =>
-              nonempty(finding?.[field as keyof typeof findingFields]),
-            ),
-          ))
+      !review.findings.every((finding: Review["findings"][number]) =>
+        Object.keys(findingFields).every((field) =>
+          nonempty(finding?.[field as keyof typeof findingFields]),
+        ),
       )
     )
       return null;
     return {
       base: pair.base,
       head: pair.head,
-      verdict: review.verdict,
-      summary: review.summary,
+      summary: `${review.design}\n\n${review.summary}`,
       findings: review.findings.map(
         ({ requirement, reproduce, expected }: Review["findings"][number]) => ({
           requirement,

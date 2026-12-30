@@ -88,6 +88,9 @@ function next(
       instruction: `Check the prerequisites and worker capacity for ${id}. If dispatch was interrupted, run scriptorium resume ${id}.`,
     };
   const run = assignment.runs.at(-1);
+  const weigh = run?.review
+    ? "Weigh the review and fix what matters, then repeat only the check. "
+    : "";
   if (
     assignment.root !== null &&
     assignment.state === "completed" &&
@@ -97,7 +100,7 @@ function next(
   )
     return {
       reason: "result_due",
-      instruction: `Check the result, then scriptorium handled ${id} --if-current ${run.number} or send a correction with scriptorium resume ${id} --text "…".`,
+      instruction: `${weigh}Check the result, then scriptorium handled ${id} --if-current ${run.number} or send a correction with scriptorium resume ${id} --text "…".`,
     };
   if (!outside && closingDue(snapshot, assignment)) {
     if (
@@ -110,7 +113,7 @@ function next(
       };
     return {
       reason: "closing_reply_due",
-      instruction: `${assignment.operation === "outcome" ? "Submit any work still missing, or name an outside wait with scriptorium expect. When the request is met, check" : "Check"} the result against the request, then scriptorium reply ${id} --closing --text "…"`,
+      instruction: `${weigh}${assignment.operation === "outcome" ? "Submit any work still missing, or name an outside wait with scriptorium expect. When the request is met, check" : "Check"} the result against the request, then scriptorium reply ${id} --closing --text "…"`,
     };
   }
   if (assignment.replies.some((entry) => entry.deliveredAt === null))
@@ -130,7 +133,6 @@ export function describe(
   const root = rootOf(snapshot, assignment);
   const run = assignment.runs.at(-1);
   const rank = effective(snapshot, assignment);
-  const review = assignment.review;
   return {
     assignment: label(assignment.id),
     title: assignment.title,
@@ -144,14 +146,7 @@ export function describe(
     base: assignment.baseRevision ?? assignment.base,
     head: assignment.head,
     checks: assignment.checks,
-    review:
-      run?.review &&
-      review &&
-      !assignment.reviewPending &&
-      review.base === assignment.baseRevision &&
-      review.head === assignment.head
-        ? review
-        : null,
+    review: assignment.review ?? null,
     reviewPending:
       assignment.state !== "cancelled" && (assignment.reviewPending ?? false),
     group: assignment.group,
@@ -277,7 +272,7 @@ function line(entry: Described): string {
     entry.reviewPending
       ? "review pending"
       : entry.review
-        ? `review ${entry.review.verdict}`
+        ? `reviewed @ ${entry.review.head.slice(0, 7)}, findings ${entry.review.findings.length}`
         : null,
     entry.outside
       ? `outside: ${entry.outside.text}, check by ${entry.outside.until}`
@@ -358,7 +353,7 @@ export function showText(
       "Review",
       view.review
         ? [
-            `${view.review.verdict} at ${view.review.base}..${view.review.head}`,
+            `Advice on ${view.review.base}..${view.review.head}`,
             view.review.summary,
             ...view.review.findings.flatMap(
               ({ requirement, reproduce, expected }) => [
