@@ -3,7 +3,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { dispatch } from "./dispatch.ts";
-import { checkMerges, deadline } from "./merges.ts";
 import {
   closingDue,
   find,
@@ -647,114 +646,63 @@ export function note(
   });
 }
 
-function closingWork(snapshot: Snapshot, assignment: Assignment) {
-  const id = assignment.id;
-  if (assignment.closed)
-    throw new Refusal(`${label(id)} already has its closing reply`);
-  if (outsideState(assignment))
-    throw new Refusal("clear the outside wait before closing");
-  if (!closingDue(snapshot, assignment))
-    throw new Refusal(
-      `${label(id)} still has unsettled work: ${scope(snapshot, assignment)
-        .filter(
-          (entry) =>
-            !settled(entry) &&
-            !(
-              entry.id === id &&
-              entry.operation === "outcome" &&
-              entry.state === "accepted"
-            ),
-        )
-        .map((entry) => `${label(entry.id)} ${entry.state}`)
-        .join(", ")}`,
-    );
-  return scope(snapshot, assignment);
-}
-
-// Git and GitHub can take seconds. Validate before those reads, then
-// compare only this request's records under the write lock.
-function prepareClosing(store: Store, session: string, id: number) {
-  const snapshot = store.read();
-  const assignment = find(snapshot, id);
-  owned(snapshot, assignment, session);
-  root(assignment);
-  const work = closingWork(snapshot, assignment);
-  return {
-    evidence: JSON.stringify(work),
-    ...checkMerges(work, assignment.merges ?? []),
-  };
-}
-
 export function reply(
   store: Store,
   session: string,
   id: number,
   text: string,
   closing: boolean,
-): string {
-  const checked = closing ? prepareClosing(store, session, id) : null;
-  const refusal = store.change((snapshot, write) => {
-    const assignment = find(snapshot, id);
-    owned(snapshot, assignment, session);
-    root(assignment);
-    if (checked) {
-      const { evidence, merges, warnings } = checked;
-      if (JSON.stringify(closingWork(snapshot, assignment)) !== evidence)
-        throw new Refusal(
-          "Work changed during the GitHub check. Retry the closing reply.",
-        );
-      if (merges.length) assignment.merges = merges;
-      const problems = merges.filter((merge) => merge.issues.length);
-      const describe = (merge: (typeof merges)[number]) =>
-        `${merge.repository}${merge.number ? "#" + merge.number : ""} (${merge.sha ?? "merge commit unknown"}): ${merge.issues.join(", ")}`;
-      const pending = problems.filter((merge) => Date.now() < deadline(merge));
-      if (pending.length) {
-        // Commit observations even though no reply is recorded.
-        write.save(assignment);
-        return (
-          "Check GitHub Actions and retry the closing reply after success or the indicated deadline.\n" +
-          pending
-            .map(
-              (merge) =>
-                `${describe(merge)} until ${new Date(deadline(merge)).toISOString()}`,
+): void {
+  change(
+    store,
+    session,
+    id,
+    closing ? "closing reply recorded" : "reply recorded",
+    (assignment, snapshot) => {
+      root(assignment);
+      if (closing) {
+        if (assignment.closed)
+          throw new Refusal(`${label(id)} already has its closing reply`);
+        if (outsideState(assignment))
+          throw new Refusal("clear the outside wait before closing");
+        if (!closingDue(snapshot, assignment))
+          throw new Refusal(
+            `${label(id)} still has unsettled work: ${scope(
+              snapshot,
+              assignment,
             )
-            .join("\n")
-        );
+              .filter(
+                (entry) =>
+                  !settled(entry) &&
+                  !(
+                    entry.id === id &&
+                    entry.operation === "outcome" &&
+                    entry.state === "accepted"
+                  ),
+              )
+              .map((entry) => `${label(entry.id)} ${entry.state}`)
+              .join(", ")}`,
+          );
+        if (assignment.state === "accepted") assignment.state = "completed";
+        assignment.closed = true;
+        // Serialize cleanup with corrections that can reopen this root.
+        for (const entry of scope(snapshot, assignment))
+          if (implementsChange(entry.operation) && settled(entry))
+            reclaim(store.workspace(entry.id));
       }
-      if (warnings.length) text += "\n\n" + warnings.join("\n");
-      if (problems.length)
-        text +=
-          "\n\nGitHub Actions at the 15-minute limit (last observation)\n" +
-          problems.map(describe).join("\n");
-      if (assignment.state === "accepted") assignment.state = "completed";
-      assignment.closed = true;
-      // Serialize cleanup with corrections that can reopen this root.
-      for (const entry of scope(snapshot, assignment))
-        if (implementsChange(entry.operation) && settled(entry))
-          reclaim(store.workspace(entry.id));
-    }
-    assignment.replies.push({
-      id: `${label(id)}.R${assignment.replies.length + 1}`,
-      closing,
-      text,
-      notes: assignment.notes
-        .filter((entry) => !entry.delivered)
-        .map((entry) => entry.id),
-      session: assignment.session!.number,
-      recordedAt: new Date().toISOString(),
-      deliveredAt: null,
-    });
-    write.save(assignment);
-    write.event(
-      id,
-      session,
-      closing ? "closing reply recorded" : "reply recorded",
-    );
-    return null;
-  });
-  if (refusal) throw new Refusal(refusal);
-  dispatch(store);
-  return text;
+      assignment.replies.push({
+        id: `${label(id)}.R${assignment.replies.length + 1}`,
+        closing,
+        text,
+        notes: assignment.notes
+          .filter((entry) => !entry.delivered)
+          .map((entry) => entry.id),
+        session: assignment.session!.number,
+        recordedAt: new Date().toISOString(),
+        deliveredAt: null,
+      });
+    },
+  );
 }
 
 // Confirms every recorded reply of the caller's roots, or of one root.

@@ -165,47 +165,6 @@ both under `notes`. Check the conversation for every unconfirmed reply before
 confirming the root. Resend only a message known to be missing. If history is
 incomplete, ask the requester to confirm receipt.
 
-### Closing after a GitHub merge
-
-For a checkout with a GitHub.com `origin`, sign in to `gh` with read access
-to the repository, pull requests and Actions. Only `reply --closing` checks
-GitHub. It checks the root and all its contributions, including standalone
-reviews. Progress replies, local repositories without a GitHub origin and
-requests with no matching merge need no Actions result.
-
-Scriptorium looks through recently updated merged PRs for the recorded head
-commit, including earlier completed attempts. For implementations it also
-requires the recorded branch in the same repository. Reviews have no branch
-and match by exact head. GitHub supplies the merge commit and merge time, so
-squashing and deleting the branch are fine. A renamed branch or rewritten
-head can prevent a match.
-
-Retry the same closing command after the listed push workflows succeed.
-Queued, failed, missing and unverifiable runs hold the reply until **15
-minutes after each merge**. A successful Actions run for that PR and head
-can cover the same workflow on an identical Git tree. When GitHub returns
-an empty PR list for a run, its source repository and branch must also
-match the PR. An explicit link to a different PR cannot qualify this way.
-
-A failed push, a push-only workflow or a job that depends on the event or
-ref still needs a successful push run. A workflow-level concurrency group
-using `github.ref` doesn't prevent reuse. Scriptorium ignores tag-only
-push triggers on branch merges. It conservatively counts other filtered
-workflows that might never start and doesn't evaluate Actions expressions.
-At the cutoff, send the full message returned by the command. It includes
-the last known problems and is saved under `replies` in `show --json`.
-
-The command takes a snapshot, without polling. Reads have a five-second
-limit each and share a 15-second budget shortened by known deadlines.
-Retries retain observed merges across outages. Scriptorium also checks the
-last 100 first-parent commits on the locally known default branch (otherwise
-`main`). A merge parent matching the head or a squash with a PR number and
-identical tree supplies a commit time, even while GitHub's merged PR list
-still omits a fresh merge. If discovery fails on first contact without local
-evidence, Scriptorium cannot distinguish an unseen merge from unmerged work.
-It allows closure with an explicit warning instead of starting a new 15-minute
-wait.
-
 ## Take over
 
 `scriptorium takeover <root> --if-current <number>` moves one root, with everything
