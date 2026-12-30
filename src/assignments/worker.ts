@@ -270,8 +270,9 @@ export async function launch(request: WorkerRequest): Promise<string | null> {
           "features.network_proxy=true",
           "-c",
           'default_permissions="worker"',
+          // Codex keeps .agents read-only, but skills are ordinary work here.
           "-c",
-          'permissions.worker={extends=":workspace",network={enabled=true,allow_local_binding=true}}',
+          'permissions.worker={extends=":workspace",filesystem={":workspace_roots"={".agents"="write"}},network={enabled=true,allow_local_binding=true}}',
         ]
       : ["-c", 'sandbox_mode="read-only"'];
   const options = [
