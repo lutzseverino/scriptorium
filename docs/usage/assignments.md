@@ -96,9 +96,10 @@ commit pair. Each review starts one fresh, read-only worker that
 assesses correctness and maintainability together. It receives the exact diff,
 check evidence, brief, requester intent and references. When supplied, the
 runner's check command can write to a disposable copy. The reviewer can run
-checks that work in its read-only snapshot. Reviewers block approval only for
-defects (including clearly missed requirements) or failed checks and report
-missing evidence in the summary for the requester to judge.
+checks that work in its read-only snapshot. When the supplied check fails, the
+review stops before a reviewer starts, and `scriptorium resume <A>` runs both
+again. Reviewers block approval only for defects (including clearly missed
+requirements) or failed checks and report missing evidence in the summary for the requester to judge.
 
 `show` and `wait` display the verdict and the exact base and head it covers.
 The verdict stays with those two commits when refs move or disappear, including
@@ -143,9 +144,11 @@ with `idleSeconds`) needs inspection. Both `status` and `wait` report the last
 activity and limit. Quiet checks can be healthy. Inspect the logs before
 intervening. A stalled worker still owns its work.
 
-Failed implementation checks retry automatically up to the two-failed-attempt
-limit. At the limit the assignment asks the owner a question, and answering
-allows one more attempt. Review rejections never retry automatically. Neither
+A failed implementation check goes back to the worker once. After a second
+failure the assignment stops for the conversation that submitted it.
+`scriptorium resume <A>` then reruns only the check, for a cause outside the
+change. `scriptorium resume <A> --text <instruction>` allows the worker one more
+attempt. Review rejections never retry automatically. Neither
 rejections nor pending reviews use the failed-attempt budget.
 
 ## Answer the requester

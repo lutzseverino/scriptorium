@@ -31,12 +31,8 @@ function next(
     };
   if (question)
     return {
-      reason:
-        question.kind === "attempt_limit" ? "attempt_limit" : "needs_input",
-      instruction:
-        question.recipient === "owner"
-          ? `Read the failed attempts, then ask the owner with a recommendation. With their answer: scriptorium answer ${question.id} --text "…" allows one more attempt; or scriptorium cancel ${id}.`
-          : `Answer within your authority or ask the requester: scriptorium answer ${question.id} --text "…"`,
+      reason: "needs_input",
+      instruction: `Answer within your authority or ask the requester: scriptorium answer ${question.id} --text "…"`,
     };
   if (assignment.state === "stopped")
     return {

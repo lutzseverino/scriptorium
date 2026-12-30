@@ -65,7 +65,7 @@ export type Question = {
   run: number | null;
   // Who can answer: the accountable conversation, or only the owner.
   recipient: "orchestrator" | "owner";
-  kind: "worker" | "attempt_limit" | "outcome";
+  kind: "worker" | "outcome";
   text: string;
   options: string[];
   recommendation: string | null;
@@ -115,7 +115,6 @@ export type Assignment = {
   workerSession: string | null;
   runs: Run[];
   failedAttempts: number;
-  attemptLimit: number;
   baseRevision: string | null;
   head: string | null;
   checks: "passed" | "failed" | null;

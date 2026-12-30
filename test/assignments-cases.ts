@@ -301,16 +301,59 @@ test(
   },
 );
 
-test("two failed attempts stop for the owner", needsSandbox, (t) => {
+test("two failed attempts stop for the submitter", needsSandbox, (t) => {
   const w = world(t);
   w.submit(w.submission("write bad no"));
-  const limited = w.ok(["wait", "A1"]);
-  assert.equal(limited.attempts.length, 2);
-  assert.equal(limited.next.reason, "attempt_limit");
-  assert.equal(limited.question.recipient, "owner");
+  const stopped = w.ok(["wait", "A1"]);
+  assert.equal(stopped.attempts.length, 2);
+  assert.equal(stopped.state, "stopped");
+  assert.equal(stopped.next.reason, "checks_failed");
+  assert.equal(stopped.question, null);
   assert.throws(() => w.git("rev-parse", "--verify", "--quiet", "branch-1"));
-  w.ok(["answer", limited.question.id, "--text", "do: write good now"]);
+  w.ok(["resume", "A1", "--text", "do: write good now"]);
   assert.equal(w.ok(["wait", "A1"]).checks, "passed");
+  assert.match(w.launches().at(-1).prompt, /failed on your change/);
+});
+
+test("a plain resume reruns only a failed check", needsSandbox, (t) => {
+  const w = world(t);
+  // The check sees the host read-only, except for a private /tmp.
+  const outside = mkdtempSync("/var/tmp/scriptorium-test-");
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const check = `test -f ${join(outside, "ready")}`;
+  w.submit(w.submission("write good yes", { check }));
+  assert.equal(w.ok(["wait", "A1"]).next.reason, "checks_failed");
+  const launched = w.launches().length;
+  writeFileSync(join(outside, "ready"), "");
+  w.ok(["resume", "A1"]);
+  assert.equal(w.ok(["wait", "A1"]).checks, "passed");
+  assert.equal(w.launches().length, launched);
+  assert.equal(w.git("show", "branch-1:good"), "yes");
+});
+
+test("a review waits for its check to pass", needsSandbox, (t) => {
+  const w = world(t);
+  // The check sees the host read-only, except for a private /tmp.
+  const outside = mkdtempSync("/var/tmp/scriptorium-test-");
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  w.git("commit", "--quiet", "--allow-empty", "-m", "change");
+  w.submit(
+    w.submission("review", {
+      operation: "review",
+      branch: undefined,
+      base: w.git("rev-parse", "HEAD^"),
+      head: w.git("rev-parse", "HEAD"),
+      check: `test -f ${join(outside, "ready")} && echo review evidence`,
+    }),
+  );
+  const stopped = w.ok(["wait", "A1"]);
+  assert.equal(stopped.next.reason, "checks_failed");
+  assert.equal(stopped.review, null);
+  assert.equal(existsSync(w.path("home/launches")), false);
+  writeFileSync(join(outside, "ready"), "");
+  w.ok(["resume", "A1"]);
+  assert.equal(w.ok(["wait", "A1"]).review.verdict, "approved");
+  assert.equal(w.launches().length, 1);
 });
 
 test("a killed worker is recovered without a duplicate", async (t) => {
@@ -815,7 +858,7 @@ test(
       launches.at(-1).prompt,
       /Initial intent[\s\S]*Clarification[\s\S]*do: write good corrected/,
     );
-    assert.match(launches.at(-1).prompt, /Result: passed/);
+    assert.match(launches.at(-1).prompt, /It passed\. Read/);
     w.git("merge", "--ff-only", "branch-1");
     assert.deepEqual(w.ok(["show", "A1"]).review, done.review);
     w.git("branch", "-f", "branch-1", done.base);
@@ -896,7 +939,7 @@ test(
     );
     assert.match(
       followUp.prompt,
-      /Result: passed.*A failed check blocks approval/,
+      /It passed\. Read .+checks\.log for the full output/,
     );
   },
 );
@@ -1180,7 +1223,7 @@ test("closing a request reclaims combined and cancelled dependencies after corre
 
   w.submit(w.submission("write good private", { root: "A1", check: "false" }));
   const failed = w.ok(["wait", "A3"]);
-  assert.equal(failed.state, "needs_input");
+  assert.equal(failed.state, "stopped");
   w.ok(["cancel", "A3", "--reason", "Done trying"]);
   const privateTree = w.path("state/work/A3/repository");
   assert.ok(existsSync(join(privateTree, "node_modules/tool")));
@@ -1288,8 +1331,8 @@ test("child and root waits sleep through an automatic check retry", async (t) =>
     ["A2", "A1"].map((id) => w.background(["wait", id, "--json"])),
   );
   for (const result of [JSON.parse(child), JSON.parse(root).work[0]]) {
-    assert.equal(result.state, "needs_input", result.next?.instruction);
-    assert.equal(result.next.reason, "attempt_limit");
+    assert.equal(result.state, "stopped", result.next?.instruction);
+    assert.equal(result.next.reason, "checks_failed");
     assert.equal(result.failedAttempts, 2);
   }
 });
