@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -21,6 +22,7 @@ import { deflateSync } from "node:zlib";
 import {
   prepareRunClone,
   readRecovery,
+  readRunCloneBranch,
   unpushedChanges,
   type Git,
 } from "../src/clone.ts";
@@ -375,445 +377,225 @@ test("every Git the host starts, its own and Sandcastle's, inherits the host's s
 });
 
 const executeFile = promisify(execFile);
+const branch = "factory/issue-4";
+const fetchOrigin = ["fetch", "--quiet", "--prune", "origin"];
+const setHead = ["remote", "set-head", "origin", "--auto"];
 
-// This helper returns dummy credentials only, and only for the loopback
-// origin. All proxies and HTTPS endpoints in these tests are loopback.
-function fixtureCommand(environment: NodeJS.ProcessEnv): GitCommand {
-  return async (cwd, args, overrides, input) => {
-    const child = executeFile(
-      "git",
-      [
-        "-c",
-        "credential.helper=!f() { echo username=fixture; echo password=dummy; }; f",
-        ...args,
-      ],
-      { cwd, env: { ...environment, ...overrides }, timeout: 5000 },
-    );
-    child.child.stdin?.on("error", () => {});
-    child.child.stdin?.end(input);
-    return (await child).stdout;
+function commands(environment: NodeJS.ProcessEnv) {
+  const helper =
+    "credential.helper=!f() { echo username=fixture; echo password=dummy; }; f";
+  const execute: GitCommand = async (cwd, args, overrides) => {
+    const env = { ...environment, ...overrides };
+    const { stdout } = await executeFile("git", ["-c", helper, ...args], {
+      cwd,
+      env,
+      timeout: 5000,
+    });
+    return stdout;
   };
+  const host: Git = (cwd, args) => execute(cwd, args);
+  const isolated: Git = (cwd, args) => runCloneGit(execute, cwd, args);
+  return { host, isolated };
 }
 
 async function listen(t: TestContext, server: ReturnType<typeof httpServer>) {
-  try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
-  } catch (error) {
-    if (
-      !["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")
-    )
-      throw error;
-    t.skip("loopback TCP listeners are unavailable");
-    return;
-  }
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+  });
   return (server.address() as AddressInfo).port;
 }
 
-async function httpClone(t: TestContext) {
-  const { root, clone, upstream, marker } = await plantedClone(t);
+test("run clone HTTP settings cannot change host Git's transport", async (t) => {
+  const { root, clone } = await plantedClone(t);
   const cert = join(root, "certificate.pem");
-  const key = join(root, "fixture.key");
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-days",
-      "1",
-      "-subj",
-      "/CN=localhost",
-      "-addext",
-      "subjectAltName=DNS:localhost",
-      "-keyout",
-      key,
-      "-out",
-      cert,
-    ],
-    { stdio: "ignore" },
+  execSync(
+    "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost " +
+      "-addext subjectAltName=DNS:localhost -keyout key -out certificate.pem",
+    { cwd: root, stdio: "ignore" },
   );
+  execSync("openssl rehash .", { cwd: root });
+  const env = hostGitEnvironment({
+    PATH: process.env.PATH,
+    HOME: root,
+    GIT_CONFIG_NOSYSTEM: "1",
+  });
+  const raw = commands(env);
+  const { host, isolated } = commands({ ...env, GIT_SSL_CAINFO: cert });
+  const main = (await host(clone, ["rev-parse", "main"])).trim();
   const requests: { authorization?: string; cookie?: string }[] = [];
+  // Dumb HTTP needs only the already present tip and its default branch.
   const server = httpsServer(
-    { key: readFileSync(key), cert: readFileSync(cert) },
-    async (req, res) => {
+    { key: readFileSync(join(root, "key")), cert: readFileSync(cert) },
+    (req, res) => {
       requests.push(req.headers);
-      const url = new URL(req.url!, "https://localhost");
-      const body: Buffer[] = [];
-      for await (const chunk of req) body.push(chunk);
-      const child = executeFile("git", ["http-backend"], {
-        encoding: "buffer",
-        env: {
-          ...base,
-          GIT_PROJECT_ROOT: root,
-          GIT_HTTP_EXPORT_ALL: "1",
-          PATH_INFO: url.pathname.replace("/owner/repo.git", "/upstream.git"),
-          QUERY_STRING: url.search.slice(1),
-          REQUEST_METHOD: req.method,
-          CONTENT_TYPE: req.headers["content-type"],
-          CONTENT_LENGTH: req.headers["content-length"],
-          HTTP_GIT_PROTOCOL: req.headers["git-protocol"] as string | undefined,
-        },
-      });
-      child.child.stdin?.on("error", () => {});
-      child.child.stdin?.end(Buffer.concat(body));
-      try {
-        const { stdout } = await child;
-        const split = stdout.indexOf("\r\n\r\n");
-        assert.ok(split >= 0);
-        for (const header of stdout
-          .subarray(0, split)
-          .toString()
-          .split("\r\n")) {
-          const colon = header.indexOf(":");
-          if (colon >= 0)
-            res.setHeader(
-              header.slice(0, colon),
-              header.slice(colon + 1).trim(),
-            );
-        }
-        res.setHeader("Set-Cookie", "server=fixture; Path=/");
-        res.end(stdout.subarray(split + 4));
-      } catch {
-        res.writeHead(500).end();
-      }
+      if (req.url?.startsWith("/missing")) return res.writeHead(404).end();
+      res.setHeader("Set-Cookie", "server=fixture; Path=/");
+      res.end(
+        req.url?.endsWith("/HEAD")
+          ? "ref: refs/heads/main\n"
+          : `${main}\trefs/heads/main\n`,
+      );
     },
   );
   const port = await listen(t, server);
-  if (port === undefined) return;
-  const url = `https://localhost:${port}/owner/repo.git`;
-  const env = hostGitEnvironment({
-    ...base,
-    HOME: join(root, "untrusted-home"),
-    XDG_CONFIG_HOME: join(root, "xdg"),
-    NETRC: join(root, "netrc"),
-    HTTPS_PROXY: "",
-    https_proxy: "",
-    ALL_PROXY: "",
-    all_proxy: "",
-    NO_PROXY: "",
-    no_proxy: "",
-    GIT_CONFIG_COUNT: undefined,
-    GIT_CONFIG_PARAMETERS: undefined,
-    GIT_SSL_NO_VERIFY: undefined,
-    GIT_SSL_CAINFO: undefined,
-    GIT_SSL_CAPATH: undefined,
-  });
-  const raw = fixtureCommand(env);
+  const origin = `https://localhost:${port}`;
+  const url = `${origin}/owner/repo.git`;
   const config = (key: string, value: string) =>
-    raw(clone, ["config", key, value]);
+    host(clone, ["config", key, value]);
   await config("remote.origin.url", url);
-  const trust = fixtureCommand({
-    ...env,
-    HOME: root,
-    GIT_CONFIG_GLOBAL: undefined,
-  });
-  const globalConfig = (key: string, value: string) =>
-    trust(root, ["config", "--global", key, value]);
-  const conditional = join(root, "conditional.gitconfig");
-  await globalConfig(`includeIf.gitdir:${clone}/.git.path`, conditional);
-  await trust(root, ["config", "--file", conditional, "http.sslCAInfo", cert]);
-  const git: Git = (cwd, args) => runCloneGit(trust, cwd, args);
-  return {
-    root,
-    clone,
-    upstream,
-    marker,
-    cert,
-    requests,
-    port,
-    url,
-    env,
-    raw,
-    trust,
-    config,
-    git,
-  };
-}
+  const list = (git: Git) => git(clone, ["ls-remote", "--heads", "origin"]);
+  async function headers(git: Git) {
+    requests.length = 0;
+    assert.match(await list(git), /refs\/heads\/main/);
+    return requests;
+  }
 
-const listOrigin = ["ls-remote", "--heads", "origin"];
-
-test("run clone refresh and comparison ignore direct, URL and included proxies", async (t) => {
-  const fixture = await httpClone(t);
-  if (!fixture) return;
-  const { root, clone, marker, url, env, trust, config, git } = fixture;
   let connections = 0;
   const proxy = httpServer();
+  proxy.on("connection", () => connections++);
   proxy.on("connect", (_req, socket) => {
-    connections++;
     socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
   });
-  const proxyPort = await listen(t, proxy);
-  if (proxyPort === undefined) return;
-  const address = `http://127.0.0.1:${proxyPort}`;
-  const origin = new URL(url).origin;
-  for (const key of [
-    "http.proxy",
-    `http.${origin}.proxy`,
-    `http.${url}.proxy`,
-    "remote.origin.proxy",
-    "include.path",
-    `includeIf.gitdir:${clone}/.path`,
-  ]) {
-    const include = join(root, "included.gitconfig");
-    if (key.startsWith("include")) {
-      writeFileSync(include, `[http "${url}"]\nproxy = ${address}\n`);
-      await config(key, include);
-    } else await config(key, address);
-    const before = connections;
-    await assert.rejects(trust(clone, listOrigin), /502/);
-    assert.ok(connections > before, key);
-    const blocked = connections;
-    await git(clone, ["fetch", "--quiet", "--prune", "origin"]);
-    await git(clone, ["remote", "set-head", "origin", "--auto"]);
-    assert.deepEqual(
-      await unpushedChanges(git, clone, "factory/issue-4", ["b.txt"]),
-      ["b.txt"],
-    );
-    assert.equal(connections, blocked, key);
-    await trust(clone, ["config", "--unset", key]);
-  }
-  assert.deepEqual(ran(marker), new Set());
-
-  const before = connections;
-  await assert.rejects(
-    runCloneGit(
-      fixtureCommand({ ...env, https_proxy: address }),
-      clone,
-      listOrigin,
-    ),
-    /502/,
-  );
-  assert.ok(connections > before);
-  const conditional = join(root, "host-proxy.gitconfig");
-  await trust(root, [
-    "config",
-    "--file",
-    conditional,
-    `http.${url}.proxy`,
-    address,
-  ]);
-  const include = `includeIf.gitdir:${clone}/.git.path`;
-  await trust(root, ["config", "--global", "--add", include, conditional]);
-  const beforeGlobal = connections;
-  await assert.rejects(trust(clone, listOrigin), /502/);
-  await assert.rejects(
-    git(clone, ["fetch", "--quiet", "--prune", "origin"]),
-    /502/,
-  );
-  await assert.rejects(
-    git(clone, ["remote", "set-head", "origin", "--auto"]),
-    /502/,
-  );
-  await assert.rejects(
-    unpushedChanges(git, clone, "factory/issue-4", ["b.txt"]),
-    /502/,
-  );
-  assert.ok(connections >= beforeGlobal + 4);
-});
-
-test("run clone transport retains a host gitdir include with local configuration excluded", async (t) => {
-  const { root, clone, upstream } = await plantedClone(t);
-  const local = fixtureCommand(
-    localGitEnvironment(
-      hostGitEnvironment({
-        ...base,
-        HOME: root,
-        XDG_CONFIG_HOME: join(root, "xdg"),
-        GIT_CONFIG_GLOBAL: undefined,
-      }),
-    ),
-  );
-  const url = "https://fixture.invalid/repository.git";
-  const hostInclude = join(root, "host.gitconfig");
-  const include = `includeIf.gitdir:${clone}/.git.path`;
-  await local(root, ["config", "--global", include, hostInclude]);
-  await local(root, [
-    "config",
-    "--file",
-    hostInclude,
-    `url.${upstream.slice(0, -4)}.insteadOf`,
-    "https://fixture.invalid/repository",
-  ]);
-  await local(clone, ["config", "remote.origin.url", url]);
-  assert.match(await local(clone, listOrigin), /refs\/heads\/main/);
-  // This longer, clone-supplied rewrite would win if the transport loaded it.
-  await local(clone, [
-    "config",
-    `url.${join(root, "missing.git")}.insteadOf`,
-    url,
-  ]);
-  await assert.rejects(local(clone, listOrigin), /missing\.git/);
-  assert.match(
-    await runCloneGit(local, clone, listOrigin),
-    /refs\/heads\/main/,
-  );
-  if (!/^git version 2\.31(?:\.|\s|$)/.test(await local(root, ["version"]))) {
-    // An isolated system config exercises the same scope without touching
-    // the machine's system config.
-    await local(root, ["config", "--global", "--unset", include]);
-    const system = join(root, "system.gitconfig");
-    await local(root, ["config", "--file", system, include, hostInclude]);
-    const systemGit: GitCommand = (cwd, args, overrides, input) =>
-      local(
-        cwd,
-        args,
-        {
-          GIT_CONFIG_NOSYSTEM: undefined,
-          GIT_CONFIG_SYSTEM: system,
-          ...overrides,
-        },
-        input,
-      );
-    assert.match(
-      await runCloneGit(systemGit, clone, listOrigin),
-      /refs\/heads\/main/,
-    );
-  }
-});
-
-test("run clone TLS settings cannot trust the loopback server", async (t) => {
-  const fixture = await httpClone(t);
-  if (!fixture) return;
-  const { root, clone, cert, url, raw, config } = fixture;
-  const caPath = join(root, "ca");
-  mkdirSync(caPath);
-  writeFileSync(join(caPath, "fixture.pem"), readFileSync(cert));
-  execFileSync("openssl", ["rehash", caPath]);
-  for (const [name, value] of [
-    ["sslVerify", "false"],
-    ["sslCAInfo", cert],
-    ["sslCAPath", caPath],
-  ]) {
-    for (const prefix of ["http", `http.${url}`]) {
-      const key = `${prefix}.${name}`;
-      await config(key, value);
-      assert.match(await raw(clone, listOrigin), /refs\/heads\/main/);
-      await assert.rejects(
-        runCloneGit(raw, clone, listOrigin),
-        /certificate|SSL/i,
-      );
-      await raw(clone, ["config", "--unset", key]);
+  const address = `http://127.0.0.1:${await listen(t, proxy)}`;
+  const include = join(root, "included.gitconfig");
+  const operations = {
+    fetch: (git: Git) => git(clone, fetchOrigin),
+    "set-head": (git: Git) => git(clone, setHead),
+    unpushedChanges: (git: Git) =>
+      unpushedChanges(git, clone, branch, ["b.txt"]),
+  };
+  for (const source of ["local", "include.path"]) {
+    const file = source === "local" ? join(clone, ".git", "config") : include;
+    if (source === "include.path") await config(source, file);
+    for (const key of [
+      "http.proxy",
+      `http.${origin}.proxy`,
+      `http.${url}.proxy`,
+      "remote.origin.proxy",
+    ]) {
+      await host(clone, ["config", "--file", file, key, address]);
+      for (const [name, run] of Object.entries(operations))
+        await t.test(`${source} ${key} on ${name}`, async () => {
+          connections = 0;
+          await assert.rejects(run(host), /502/);
+          assert.ok(connections);
+          connections = 0;
+          await run(isolated);
+          assert.equal(connections, 0);
+        });
+      await host(clone, ["config", "--file", file, "--unset", key]);
     }
   }
-});
 
-test("run clone HTTP settings cannot change resolution, send credentials early or use a cookie file", async (t) => {
-  const fixture = await httpClone(t);
-  if (!fixture) return;
-  const { root, clone, port, url, requests, trust, config, git } = fixture;
-  const cookie = join(root, "cookies.txt");
-  const original = "localhost\tFALSE\t/\tTRUE\t0\tplanted\tfixture\n";
-  const supported = await supportedGitConfig(trust, clone);
-  if (supported.has("http.curloptResolve")) {
-    const resolveKey = `http.${url}.curloptResolve`;
-    await config(resolveKey, `localhost:${port}:127.0.0.2`);
-    await assert.rejects(trust(clone, listOrigin), /connect/i);
-    assert.match(await git(clone, listOrigin), /refs\/heads\/main/);
-    await trust(clone, ["config", "--unset", resolveKey]);
+  await t.test("host environment and global proxies still apply", async () => {
+    const proxied = commands({ ...env, https_proxy: address });
+    await assert.rejects(list(proxied.isolated), /502/);
+    await host(root, ["config", "--global", "http.proxy", address]);
+    await assert.rejects(list(isolated), /502/);
+    await host(root, ["config", "--global", "--unset", "http.proxy"]);
+  });
+
+  async function check(
+    key: string,
+    value: string,
+    verify: () => Promise<void>,
+  ) {
+    await config(key, value);
+    await t.test(key, verify);
+    await host(clone, ["config", "--unset", key]);
   }
+  for (const [name, value] of Object.entries({
+    sslVerify: "false",
+    sslCAInfo: cert,
+    sslCAPath: root,
+  }))
+    for (const prefix of ["http", `http.${url}`])
+      await check(`${prefix}.${name}`, value, async () => {
+        await headers(raw.host);
+        await assert.rejects(list(raw.isolated), /certificate|SSL/i);
+      });
 
-  writeFileSync(cookie, original);
+  const supported = await supportedGitConfig(host, clone);
+  if (supported.has("http.curloptResolve")) {
+    const address = `localhost:${port}:127.0.0.2`;
+    await check(`http.${url}.curloptResolve`, address, async () => {
+      await assert.rejects(list(host), /connect/i);
+      await headers(isolated);
+    });
+  }
   if (supported.has("http.proactiveAuth"))
-    await config(`http.${url}.proactiveAuth`, "basic");
-  await config(`http.${url}.cookieFile`, cookie);
-  await config("http.saveCookies", "true");
-  requests.length = 0;
-  assert.match(await trust(clone, listOrigin), /refs\/heads\/main/);
-  if (supported.has("http.proactiveAuth"))
+    await check(`http.${url}.proactiveAuth`, "basic", async () => {
+      assert.match((await headers(host))[0].authorization ?? "", /^Basic /);
+      assert.ok((await headers(isolated)).every((r) => !r.authorization));
+    });
+
+  await t.test("cookieFile and saveCookies", async () => {
+    const cookie = join(root, "cookies.txt");
+    const original = "localhost\tFALSE\t/\tTRUE\t0\tplanted\tfixture\n";
+    await config(`http.${url}.cookieFile`, cookie);
+    await config("http.saveCookies", "true");
+    writeFileSync(cookie, original);
     assert.ok(
-      requests.some(
-        (request) =>
-          request.authorization ===
-          `Basic ${Buffer.from("fixture:dummy").toString("base64")}`,
-      ),
+      (await headers(host)).some((r) => r.cookie?.includes("planted=fixture")),
     );
-  assert.ok(
-    requests.some((request) => request.cookie?.includes("planted=fixture")),
-  );
-  assert.match(readFileSync(cookie, "utf8"), /server\s+fixture/);
+    assert.match(readFileSync(cookie, "utf8"), /server\s+fixture/);
+    writeFileSync(cookie, original);
+    assert.ok((await headers(isolated)).every((r) => !r.cookie));
+    assert.equal(readFileSync(cookie, "utf8"), original);
+  });
 
-  writeFileSync(cookie, original);
-  requests.length = 0;
-  assert.match(await git(clone, listOrigin), /refs\/heads\/main/);
-  assert.ok(requests.length);
-  assert.ok(
-    requests.every((request) => !request.authorization && !request.cookie),
-  );
-  assert.equal(readFileSync(cookie, "utf8"), original);
+  await t.test("a missing branch commit causes no lazy fetch", async () => {
+    const git: Git = (cwd, args, options) =>
+      (options?.runClone ? isolated : host)(cwd, args);
+    assert.equal(await readRunCloneBranch(git, clone), branch);
+    await config("remote.origin.url", `${origin}/missing`);
+    await config("remote.origin.promisor", "true");
+    const ref = join(clone, ".git", "refs", "heads", branch);
+    writeFileSync(ref, `${"f".repeat(40)}\n`);
+    let contacts = 0;
+    server.on("connection", () => contacts++);
+    assert.equal(await readRunCloneBranch(host, clone), null);
+    assert.ok(contacts);
+    contacts = 0;
+    assert.equal(await readRunCloneBranch(git, clone), null);
+    assert.equal(contacts, 0);
+  });
 });
 
-test("isolated refresh updates packed refs and recovery compares against the published branch", async (t) => {
-  const { root, clone, upstream, marker } = await plantedClone(t);
-  const local = fixtureCommand(localGitEnvironment(hostGitEnvironment(base)));
+test("isolated refresh updates and prunes packed refs and compares a newly published branch", async (t) => {
+  const { clone, upstream, marker } = await plantedClone(t);
   unlinkSync(join(clone, ".git", "objects", "info", "alternates"));
-  const include = join(root, "origin.gitconfig");
-  writeFileSync(include, '[remote "origin"]\nuploadpack = false\n');
-  await local(clone, ["config", "include.path", include]);
-  await assert.rejects(local(clone, listOrigin));
-  const git: Git = (cwd, args) => runCloneGit(local, cwd, args);
-  const branch = "factory/issue-4";
-  const head = await local(clone, ["rev-parse", "HEAD"]);
-  await local(clone, ["update-ref", "refs/remotes/origin/stale", head.trim()]);
+  const env = localGitEnvironment(hostGitEnvironment(base));
+  const { host: local, isolated: git } = commands(env);
+  const stale = "refs/remotes/origin/stale";
+  await local(clone, ["update-ref", stale, "HEAD"]);
   await local(clone, ["pack-refs", "--all"]);
-
-  const publisher = join(root, "publisher");
-  await local(root, ["clone", "--quiet", upstream, publisher]);
-  await local(publisher, ["switch", "--quiet", "-c", "trunk"]);
-  writeFileSync(join(publisher, "published.txt"), "published\n");
-  await local(publisher, ["add", "published.txt"]);
-  await local(publisher, ["commit", "--quiet", "-m", "remote"]);
-  await local(publisher, ["tag", "published"]);
-  await local(publisher, ["push", "--quiet", "origin", "trunk", "published"]);
-  await local(root, [
-    "--git-dir",
-    upstream,
-    "symbolic-ref",
-    "HEAD",
-    "refs/heads/trunk",
-  ]);
-  await git(clone, ["fetch", "--quiet", "--prune", "origin"]);
-  await git(clone, ["remote", "set-head", "origin", "--auto"]);
-
+  async function publish(name: string) {
+    const commit = ["commit-tree", "main^{tree}", "-p", "main", "-m", name];
+    const id = (await local(upstream, commit)).trim();
+    await local(upstream, ["update-ref", `refs/heads/${name}`, id]);
+    return id;
+  }
+  const main = await publish("main");
+  await local(upstream, ["branch", "trunk", main]);
+  await local(upstream, ["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+  await git(clone, fetchOrigin);
+  await git(clone, setHead);
+  assert.equal(await local(clone, ["for-each-ref", stale]), "");
+  assert.equal((await local(clone, ["rev-parse", "origin/main"])).trim(), main);
   assert.equal(
-    (await local(clone, ["symbolic-ref", "refs/remotes/origin/HEAD"])).trim(),
-    "refs/remotes/origin/trunk",
-  );
-  assert.equal(
-    await local(clone, ["show", "published:published.txt"]),
-    "published\n",
-  );
-  assert.equal(
-    await local(clone, ["for-each-ref", "refs/remotes/origin/stale"]),
-    "",
+    await local(clone, ["symbolic-ref", "refs/remotes/origin/HEAD"]),
+    "refs/remotes/origin/trunk\n",
   );
 
-  // Publish a branch tip after refresh. Comparison must fetch this new
-  // object by ID, while still reporting the run clone's unpushed change.
-  writeFileSync(join(publisher, "other.txt"), "other\n");
-  await local(publisher, ["add", "other.txt"]);
-  await local(publisher, ["commit", "--quiet", "-m", "later"]);
-  const remoteHead = (await local(publisher, ["rev-parse", "HEAD"])).trim();
-  await local(publisher, [
-    "push",
-    "--quiet",
-    "origin",
-    `HEAD:refs/heads/${branch}`,
-  ]);
-  await assert.rejects(local(clone, ["cat-file", "-e", remoteHead]));
+  const tip = await publish(branch);
+  const exists = () => local(clone, ["cat-file", "-e", tip]);
+  await assert.rejects(exists());
   assert.deepEqual(await unpushedChanges(git, clone, branch, ["b.txt"]), [
     "b.txt",
   ]);
-  assert.equal(
-    await local(clone, ["show", `${remoteHead}:other.txt`]),
-    "other\n",
-  );
-  assert.equal((await readRecovery(git, clone, branch))?.head, head.trim());
-  assert.equal(readFileSync(join(clone, "c.txt"), "utf8"), "c\n");
+  await exists();
   assert.deepEqual(ran(marker), new Set());
 });

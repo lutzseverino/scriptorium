@@ -207,8 +207,8 @@ const host = createHost(configuration, registry, {
   release: release ?? undefined,
   connect,
   async git(token, cwd, args, options) {
-    const execute: GitCommand = async (cwd, args, environment, input) => {
-      const child = run(
+    const execute: GitCommand = async (cwd, args, environment) => {
+      const { stdout } = await run(
         "git",
         [
           "-c",
@@ -229,9 +229,7 @@ const host = createHost(configuration, registry, {
           maxBuffer,
         },
       );
-      child.child.stdin?.on("error", () => {});
-      child.child.stdin?.end(input);
-      return (await child).stdout;
+      return stdout;
     };
     return options?.runClone
       ? runCloneGit(execute, cwd, args)
