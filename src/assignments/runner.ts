@@ -99,7 +99,7 @@ async function execute(store: Store, id: number, token: string) {
     const diff = join(reviewDirectory, "change.diff");
     const evidence = join(combined ? directory : reviewDirectory, "checks.log");
     let checks = assignment.checks;
-    // A failed check rules out approval, so no reviewer starts.
+    // A failed check needs a fix first, so no reviewer starts.
     try {
       if (combined && !existsSync(evidence))
         throw new Error("the tested head has no check log");
@@ -136,12 +136,12 @@ async function execute(store: Store, id: number, token: string) {
             : "No check command was supplied. Run appropriate read-only checks and describe what you verified.",
         },
       });
-      const verdict =
+      const advice =
         failure === null ? readReview(reviewDirectory, pair) : null;
-      if (!verdict) {
+      if (!advice) {
         stop(
           "review_pending",
-          failure ?? "the reviewer returned no valid verdict for this change",
+          failure ?? "the reviewer returned no valid review of this change",
         );
         return;
       }
@@ -159,16 +159,16 @@ async function execute(store: Store, id: number, token: string) {
             current.branch!,
             pair.head,
           );
-        run.review = verdict;
-        current.review = verdict;
+        run.review = advice;
+        current.review = advice;
         current.reviewPending = false;
         current.checks = checks;
-        if (!combined) current.result = verdict.summary;
+        if (!combined) current.result = advice.summary;
         current.state = "completed";
         run.revision = pair.head;
         run.outcome = "completed";
         run.endedAt = new Date().toISOString();
-        return `review ${verdict.verdict} at ${pair.base}..${pair.head}`;
+        return `reviewed ${pair.base}..${pair.head}`;
       });
     } catch (error) {
       stop("review_pending", (error as Error).message);
@@ -196,7 +196,6 @@ async function execute(store: Store, id: number, token: string) {
       cwd = workspace.tree;
       assignment = record((assignment) => {
         assignment.baseRevision = base;
-        if (combined) assignment.review = null;
         return `prepared at ${base}`;
       });
     }
@@ -280,7 +279,6 @@ async function execute(store: Store, id: number, token: string) {
         assignment.head = head;
         assignment.checks = "failed";
         assignment.result = output.summary;
-        assignment.review = null;
         return failed(
           assignment,
           run,
@@ -290,12 +288,12 @@ async function execute(store: Store, id: number, token: string) {
         );
       });
     }
-    if (combined) {
+    // One review per assignment: a correction only repeats the check.
+    if (combined && !assignment.review) {
       assignment = record((assignment, run) => {
         assignment.head = head;
         assignment.checks = "passed";
         assignment.result = output.summary;
-        assignment.review = null;
         assignment.reviewPending = true;
         run.revision = head;
         return `checked ${head}; review pending`;

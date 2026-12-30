@@ -16,7 +16,6 @@ export const implementsChange = (operation: Operation) =>
 export type Review = {
   base: string;
   head: string;
-  verdict: "approved" | "rejected";
   summary: string;
   findings: { requirement: string; reproduce: string; expected: string }[];
 };

@@ -85,40 +85,38 @@ continues. Large copies and simultaneous work can still exhaust space later.
 
 Submit `review` with `--local`, the approved `brief`, and explicit `base` and
 `head` revisions. Both revisions are resolved to commit IDs at submission.
-The review uses a clean snapshot even if your checkout has local edits. It
-returns an approval or a rejection without updating your branch. Rejections
-list the failed requirements, how to reproduce them and the expected behavior.
+The review uses a clean snapshot even if your checkout has local edits, and
+never updates your branch.
 
 Use `implement_and_review` with the same fields as `implement`. The assignment
-completes on either verdict and publishes the tested branch in your local
-repository for inspection. It returns the verdict, findings and reviewed
-commit pair. Each review starts one fresh, read-only worker that
-assesses correctness and maintainability together. It receives the exact diff,
-check evidence, brief, requester intent and references. When supplied, the
-runner's check command can write to a disposable copy. The reviewer can run
-checks that work in its read-only snapshot. When the supplied check fails, the
-review stops before a reviewer starts, and `scriptorium resume <A>` runs both
-again. Reviewers block approval only for defects (including clearly missed
-requirements) or failed checks and report missing evidence in the summary for the requester to judge.
+publishes the tested branch in your local repository and returns the review
+with it.
 
-`show` and `wait` display the verdict and the exact base and head it covers.
-The verdict stays with those two commits when refs move or disappear, including
-after a merge or a correction to an assignment used as the base. Before
-merging, compare the actual base and head with the reviewed commit IDs. To
-review a different pair, submit a new `review` with a new key and the desired
-base and head. If a finding is wrong or immaterial, submit a standalone
-`review` with a new key, the same commit IDs and your clarification in
-`intent`. Earlier verdicts remain in the attempt history when a correction
-or a new attempt clears the current verdict. Plain `implement` and `run` report
-`review: null`.
+A review is advice, given once by a fresh, read-only worker. It has no verdict
+and blocks nothing. It judges design first: the approach the reviewer would
+have taken, which can differ completely from the brief's, and what the
+difference costs. Then it lists findings: missed requirements and faults
+someone will realistically meet, with how to reproduce them and the expected
+behavior. You decide what to act on. After a correction only the check runs
+again. If the approach itself changes, submit a new `review` with a new key.
+
+The reviewer receives the exact diff, check evidence, brief, requester intent
+and references. When supplied, the runner's check command can write to a
+disposable copy. The reviewer can run checks that work in its read-only
+snapshot. When the supplied check fails, the review stops before a reviewer
+starts, and `scriptorium resume <A>` runs both again.
+
+`show` and `wait` display the review and the exact base and head it covers. It
+stays with those two commits when refs move or disappear, including after a
+merge or a correction. Plain `implement` and `run` report `review: null`.
 
 A missing, invalid or interrupted review remains pending. Run
 `scriptorium resume <A>` to retry only the review on the saved pair without
 using another failed attempt. On a stopped or completed `implement_and_review`,
 `scriptorium resume <A> --text <correction>` sends the correction to the original
-writer on the same branch. The runner checks the resulting commit and starts
-a fresh review. For standalone
-`review`, a correction goes to a fresh read-only reviewer on the original pair.
+writer on the same branch. The runner checks the resulting commit, and reviews
+it only if the assignment has no review yet. For standalone `review`, a
+correction goes to a fresh read-only reviewer on the original pair.
 
 ## Follow and steer
 
@@ -148,8 +146,7 @@ A failed implementation check goes back to the worker once. After a second
 failure the assignment stops for the conversation that submitted it.
 `scriptorium resume <A>` then reruns only the check, for a cause outside the
 change. `scriptorium resume <A> --text <instruction>` allows the worker one more
-attempt. Review rejections never retry automatically. Neither
-rejections nor pending reviews use the failed-attempt budget.
+attempt. Pending reviews don't use the failed-attempt budget.
 
 ## Answer the requester
 
