@@ -69,29 +69,20 @@ async function execute(store: Store, id: number, token: string) {
     run: Run,
     reason: string,
     instruction: string,
-    question: string,
+    detail: string,
   ) => {
     run.outcome = reason;
     run.revision = assignment.head;
     run.endedAt = new Date().toISOString();
     assignment.failedAttempts += 1;
     assignment.instruction = instruction;
-    if (assignment.failedAttempts < assignment.attemptLimit) {
+    if (assignment.failedAttempts < 2) {
       assignment.state = "accepted";
       return `${reason} at ${assignment.head}; another attempt remains`;
     }
-    assignment.state = "needs_input";
-    assignment.questions.push({
-      id: questionId(assignment),
-      run: run.number,
-      recipient: "owner",
-      kind: "attempt_limit",
-      text: `${question} The assignment has ${assignment.failedAttempts} failed attempts. Is there a different approach worth one more?`,
-      options: [],
-      recommendation: null,
-      answer: null,
-    });
-    return `${reason} at ${assignment.head}; the attempt limit is reached`;
+    assignment.state = "stopped";
+    assignment.stop = { reason, detail };
+    return `${reason} at ${assignment.head}; stopped after ${assignment.failedAttempts} failed attempts`;
   };
 
   const review = async (assignment: Assignment, directory: string) => {
@@ -287,7 +278,7 @@ async function execute(store: Store, id: number, token: string) {
           run,
           "checks_failed",
           `The check \`${assignment.check}\` failed on your change. Fix the cause within the assignment.\n\n\`\`\`\n${checked.output.slice(-6000)}\n\`\`\``,
-          "The checks failed.",
+          `The check failed again. Read ${join(directory, "checks.log")}. If the change isn't at fault, a plain resume reruns only the check.`,
         );
       });
     }

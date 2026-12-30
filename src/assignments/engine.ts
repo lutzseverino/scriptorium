@@ -257,7 +257,6 @@ export function submit(
       workerSession: null,
       runs: [],
       failedAttempts: 0,
-      attemptLimit: 2,
       baseRevision: review ? base : null,
       head,
       intent: input.intent,
@@ -379,11 +378,7 @@ export function answer(
       assignment,
       `Question: ${open.text}\nRequester answer: ${text}`,
     );
-    if (open.kind === "attempt_limit") {
-      assignment.attemptLimit += 1;
-      assignment.instruction = `${assignment.instruction}\n\nUse this different approach: ${text}`;
-    } else
-      assignment.instruction = `Your question was: ${open.text}\n\nThe answer: ${text}\n\nContinue and finish the assignment.`;
+    assignment.instruction = `Your question was: ${open.text}\n\nThe answer: ${text}\n\nContinue and finish the assignment.`;
   });
   return id;
 }
@@ -422,7 +417,7 @@ export async function resume(
       // What a failed run was told may never have reached its worker.
       const missed =
         assignment.state === "stopped"
-          ? assignment.runs.at(-1)!.instruction
+          ? (assignment.instruction ?? assignment.runs.at(-1)!.instruction)
           : null;
       assignment.state = "accepted";
       assignment.stop = null;
