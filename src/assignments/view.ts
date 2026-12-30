@@ -110,7 +110,7 @@ function next(
       };
     return {
       reason: "closing_reply_due",
-      instruction: `${assignment.operation === "outcome" ? "Submit any work still missing. When the request is met, check" : "Check"} the result against the request, then scriptorium reply ${id} --closing --text "…"`,
+      instruction: `${assignment.operation === "outcome" ? "Submit any work still missing, or name an outside wait with scriptorium expect. When the request is met, check" : "Check"} the result against the request, then scriptorium reply ${id} --closing --text "…"`,
     };
   }
   if (assignment.replies.some((entry) => entry.deliveredAt === null))
