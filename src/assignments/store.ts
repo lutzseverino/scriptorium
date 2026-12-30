@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { Merge } from "./merges.ts";
 
 export type Priority = "high" | "normal" | "low";
 export type Operation =
@@ -128,6 +129,7 @@ export type Assignment = {
   session: { number: number; address: string } | null;
   notes: { id: string; text: string; delivered: boolean }[];
   replies: Reply[];
+  merges?: Merge[];
   outside?: { text: string; until: string; file?: string };
   closed: boolean;
 };

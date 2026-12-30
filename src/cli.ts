@@ -187,16 +187,19 @@ async function main(): Promise<void> {
         engine.note(store, session(), id(), need(values.text, "--text"));
         print(id());
         return;
-      case "reply":
-        engine.reply(
+      case "reply": {
+        const message = need(values.text, "--text");
+        const recorded = engine.reply(
           store,
           session(),
           id(),
-          need(values.text, "--text"),
+          message,
           values.closing === true,
         );
         print(id());
+        if (!values.json && recorded !== message) console.log(recorded);
         return;
+      }
       case "delivered": {
         const confirmed = engine.delivered(
           store,
