@@ -116,7 +116,7 @@ function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
   )?.review;
   return [
     `# Review: ${assignment.title}`,
-    `Approved brief:\n\n${assignment.brief}`,
+    `Brief:\n\n${assignment.brief}`,
     ...(assignment.intent
       ? [
           `Requester intent and clarifications (later corrections take precedence):\n\n${assignment.intent}`,
@@ -124,7 +124,7 @@ function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
       : []),
     `References:\n${assignment.references.join("\n") || "None supplied."}`,
     `Base: ${review.base}\nHead: ${review.head}`,
-    `Read the exact base-to-head diff at ${review.diff}. Inspect the clean checkout of head. Assess correctness against the request and maintainability together. Use read-only inspection and checks, with no network or subagents.`,
+    `Read the exact base-to-head diff at ${review.diff}. Inspect the clean checkout of head. Assess correctness against the request and maintainability together. The brief is the requester's reading of the task. Where it contradicts a requirement written in the repository, such as a specification, the repository's text governs unless the brief says the owner chose to depart from it. Use read-only inspection and checks, with no network or subagents.`,
     review.checkEvidence,
     "Reject only for a material defect in realistic use of the requested change or a clearly missed requirement. Keep unlikely or harmless cases in the summary. Preferences never block approval. Weigh the cost of a proposed fix against requester intent, especially when simplification is the goal and extra code for an edge case would do more harm than good.",
     ...(previous?.verdict === "rejected"
