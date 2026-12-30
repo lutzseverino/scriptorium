@@ -133,6 +133,7 @@ function world(t: TestContext) {
     execFileSync("git", args, {
       cwd: path("repository"),
       encoding: "utf8",
+      env: { ...process.env, HOME: path("home") },
     }).trim();
   writeFileSync(
     path("home/.gitconfig"),
@@ -141,16 +142,7 @@ function world(t: TestContext) {
   git("init", "--quiet", "--initial-branch=main");
   writeFileSync(path("repository/base.txt"), "base\n");
   git("add", ".");
-  git(
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.com",
-    "commit",
-    "--quiet",
-    "-m",
-    "base",
-  );
+  git("commit", "--quiet", "-m", "base");
   const environment = (session: string) => ({
     PATH: `${path("bin")}:${process.env.PATH}`,
     HOME: path("home"),
@@ -710,15 +702,7 @@ test(
     const base = w.git("rev-parse", "HEAD");
     w.git("branch", "comparison", base);
     writeFileSync(w.path("repository/base.txt"), "committed head\n");
-    w.git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.com",
-      "commit",
-      "-am",
-      "change",
-    );
+    w.git("commit", "-am", "change");
     const head = w.git("rev-parse", "HEAD");
     w.git("branch", "candidate", head);
     writeFileSync(w.path("repository/base.txt"), "dirty checkout\n");
@@ -1050,15 +1034,7 @@ test(
     const w = world(t);
     writeFileSync(w.path("repository/.gitignore"), "node_modules/\n");
     w.git("add", ".");
-    w.git(
-      "-c",
-      "user.name=T",
-      "-c",
-      "user.email=t@example.com",
-      "commit",
-      "-qm",
-      "ignore",
-    );
+    w.git("commit", "-qm", "ignore");
     mkdirSync(w.path("repository/node_modules/tool"), { recursive: true });
     writeFileSync(w.path("repository/node_modules/tool/index.js"), "");
     w.submit(
