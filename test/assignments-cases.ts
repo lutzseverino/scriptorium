@@ -79,6 +79,7 @@ if (schema.properties.verdict) {
   const rejected = action === "reject" || action === "incomplete";
   writeFileSync(args[args.indexOf("-o") + 1], JSON.stringify({
     base, head: action === "stale" ? base : head,
+    design: action === "undesigned" ? "" : "design summary",
     verdict: rejected ? "rejected" : "approved",
     summary: action === "approve-with-remark" ? "One optional cleanup" : "review summary",
     findings: rejected ? [{
@@ -611,7 +612,7 @@ test("review output requires the exact pair and actionable rejection findings", 
   const review = {
     ...pair,
     verdict: "rejected",
-    summary: "A receipt is missing",
+    summary: "Export them directly\n\nA receipt is missing",
     findings: [
       {
         requirement: "return receipts",
@@ -620,21 +621,33 @@ test("review output requires the exact pair and actionable rejection findings", 
       },
     ],
   };
-  writeFileSync(output, JSON.stringify(review));
+  const written = {
+    ...review,
+    design: "Export them directly",
+    summary: "A receipt is missing",
+  };
+  writeFileSync(output, JSON.stringify(written));
   assert.deepEqual(readReview(directory, pair), review);
   assert.equal(readReview(directory, { ...pair, base: "c".repeat(40) }), null);
   assert.equal(readReview(directory, { ...pair, head: "c".repeat(40) }), null);
   for (const findings of [[], [{ ...review.findings[0], expected: " " }]]) {
-    writeFileSync(output, JSON.stringify({ ...review, findings }));
+    writeFileSync(output, JSON.stringify({ ...written, findings }));
     assert.equal(readReview(directory, pair), null);
   }
   const approval = {
     ...pair,
     verdict: "approved",
-    summary: "One optional cleanup",
+    summary: "Export them directly\n\nOne optional cleanup",
     findings: [],
   };
-  writeFileSync(output, JSON.stringify(approval));
+  writeFileSync(
+    output,
+    JSON.stringify({
+      ...approval,
+      design: "Export them directly",
+      summary: "One optional cleanup",
+    }),
+  );
   assert.deepEqual(readReview(directory, pair), approval);
 });
 
@@ -671,7 +684,7 @@ test("standalone review carries blockers until a later approval", (t) => {
   w.ok(["resume", "A1", "--text", "Confirm the current brief"]);
   const approved = w.ok(["wait", "A1"]).review;
   assert.equal(approved.verdict, "approved");
-  assert.equal(approved.summary, "One optional cleanup");
+  assert.equal(approved.summary, "design summary\n\nOne optional cleanup");
   assert.deepEqual(approved.findings, []);
   const followUp = w.launches().at(-1).prompt;
   assert.match(followUp, /Confirm the current brief/);
@@ -727,7 +740,7 @@ test(
       base,
       head,
       verdict: "rejected",
-      summary: "review summary",
+      summary: "design summary\n\nreview summary",
       findings: [
         {
           requirement: "return receipts",
@@ -796,7 +809,13 @@ test(
     for (const pid of runProcesses(run.token)) process.kill(pid, "SIGKILL");
     for (let tries = 0; runProcesses(run.token).length && tries < 100; tries++)
       await delay(50);
-    for (const invalid of ["missing", "stale", "incomplete", "failed-exit"]) {
+    for (const invalid of [
+      "missing",
+      "stale",
+      "incomplete",
+      "undesigned",
+      "failed-exit",
+    ]) {
       writeFileSync(w.path("home/review-action"), invalid);
       w.ok(["resume", "A1"]);
       const pending = w.ok(["wait", "A1"]);
@@ -885,7 +904,7 @@ test(
       base,
       head: rejected.head,
       verdict: "rejected",
-      summary: "review summary",
+      summary: "design summary\n\nreview summary",
       findings: [
         {
           requirement: "return receipts",

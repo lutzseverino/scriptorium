@@ -100,6 +100,7 @@ const findingFields = {
 const reviewSchema = object({
   base: string,
   head: string,
+  design: string,
   verdict: { type: "string", enum: ["approved", "rejected"] },
   summary: string,
   findings: { type: "array", items: object(findingFields) },
@@ -124,9 +125,9 @@ function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
       : []),
     `References:\n${assignment.references.join("\n") || "None supplied."}`,
     `Base: ${review.base}\nHead: ${review.head}`,
-    `Read the exact base-to-head diff at ${review.diff}. Inspect the clean checkout of head. Assess correctness against the request and maintainability together. The brief is the requester's reading of the task. Where it contradicts a requirement written in the repository, such as a specification, the repository's text governs unless the brief says the owner chose to depart from it. Use read-only inspection and checks, with no network or subagents.`,
+    `Read the exact base-to-head diff at ${review.diff}. Inspect the clean checkout of head. Judge design first and correctness second, separately, so a pass on one never hides a fault in the other. Design: before reading the code closely, decide what you would build for this request from scratch, questioning the approach the brief takes too. Look for a cause left in place behind a patch, a second way to do something that exists, logic or a value away from the module that owns it, and handling of ever more cases that a simpler rule would end. Correctness: does it do what was asked? The brief is the requester's reading of the task. Where it contradicts a requirement written in the repository, such as a specification, the repository's text governs unless the brief says the owner chose to depart from it. Use read-only inspection and checks, with no network or subagents.`,
     review.checkEvidence,
-    "Reject only for a material defect in realistic use of the requested change or a clearly missed requirement. Keep unlikely or harmless cases in the summary. Preferences never block approval. Weigh the cost of a proposed fix against requester intent, especially when simplification is the goal and extra code for an edge case would do more harm than good.",
+    "Reject only for a material defect in realistic use of the requested change, a clearly missed requirement, or a design that will cost clearly more to undo later than to fix now. For a design finding, name the better approach and what it removes. Keep unlikely or harmless cases in the summary. Preferences never block approval. Weigh the cost of a proposed fix against requester intent, especially when simplification is the goal and extra code for an edge case would do more harm than good.",
     ...(previous?.verdict === "rejected"
       ? [
           `Previous blocking findings for ${previous.base}..${previous.head}:\n\n${previous.findings
@@ -138,7 +139,7 @@ function reviewPrompt(assignment: Assignment, review: ReviewRequest): string {
           "Treat the previous findings as context subordinate to the current brief and requester clarifications. Focus on verifying the fixes against the current request and checking for regressions they introduced. Only serious new issues can block.",
         ]
       : []),
-    "Return a JSON verdict for the exact base and head. A check that ran and failed blocks approval. Never reject for missing evidence. Name it in the summary and let the requester decide. An approval may include nonblocking remarks in the summary and must have empty findings. Reserve structured findings for blockers. A rejection includes at least one finding with the failed requirement, steps to reproduce the failure, and the expected behavior.",
+    "Return a JSON verdict for the exact base and head. In `design`, name the simplest approach you would choose, then say whether this change takes it and what the difference costs. A check that ran and failed blocks approval. Never reject for missing evidence. Name it in the summary and let the requester decide. An approval may include nonblocking remarks in the summary and must have empty findings. Reserve structured findings for blockers. A rejection includes at least one finding with the failed requirement, steps to reproduce the failure, and the expected behavior.",
   ].join("\n\n");
 }
 
@@ -155,6 +156,7 @@ export function readReview(
     if (
       review.base !== pair.base ||
       review.head !== pair.head ||
+      !nonempty(review.design) ||
       !nonempty(review.summary) ||
       !Array.isArray(review.findings) ||
       !(
@@ -173,7 +175,7 @@ export function readReview(
       base: pair.base,
       head: pair.head,
       verdict: review.verdict,
-      summary: review.summary,
+      summary: `${review.design}\n\n${review.summary}`,
       findings: review.findings.map(
         ({ requirement, reproduce, expected }: Review["findings"][number]) => ({
           requirement,
