@@ -812,7 +812,7 @@ test(
       assert.deepEqual(sandbox, [
         "features.network_proxy=true",
         'default_permissions="worker"',
-        'permissions.worker={extends=":workspace",network={enabled=true,allow_local_binding=true}}',
+        'permissions.worker={extends=":workspace",filesystem={":workspace_roots"={".agents"="write"}},network={enabled=true,allow_local_binding=true}}',
       ]);
     assert.match(launches.at(-2).prompt, /do: write good corrected/);
     assert.deepEqual(
