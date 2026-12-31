@@ -57,6 +57,9 @@ export const contains = (repository: string, tip: string, commit: string) =>
 export const parent = (repository: string, commit: string) =>
   git(repository, ["rev-parse", `${commit}^1`]);
 
+export const messageOf = (repository: string, commit: string) =>
+  git(repository, ["log", "-1", "--format=%B", commit]);
+
 export const sameFiles = (repository: string, a: string, b: string) =>
   tryGit(repository, ["diff", "--quiet", a, b, "--"]).status === 0;
 
@@ -65,6 +68,7 @@ export const sameFiles = (repository: string, a: string, b: string) =>
 export function rebase(
   repository: string,
   { base, head, tip }: { base: string; head: string; tip: string },
+  message: string,
 ): { commit: string; conflicts: string | null } {
   const merged = tryGit(repository, [
     "merge-tree",
@@ -76,12 +80,6 @@ export function rebase(
   if (merged.status !== 0 && merged.status !== 1)
     throw new Error(`git merge-tree failed: ${merged.detail}`);
   const [tree, ...conflicts] = merged.stdout.trim().split("\n");
-  const [subject] = git(repository, [
-    "log",
-    "--reverse",
-    "--format=%s",
-    `${base}..${head}`,
-  ]).split("\n");
   const sign =
     tryGit(repository, [
       "config",
@@ -96,7 +94,7 @@ export function rebase(
     "-p",
     tip,
     "-m",
-    subject,
+    message,
   ]);
   return {
     commit,
@@ -114,11 +112,13 @@ export function push(
   repository: string,
   branch: string,
   commit: string,
+  force = false,
 ): boolean {
   const { status, stdout, detail } = remote(repository, [
     "push",
     "--porcelain",
     "--no-follow-tags",
+    ...(force ? ["--force"] : []),
     "origin",
     `${commit}:refs/heads/${branch}`,
   ]);

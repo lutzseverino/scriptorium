@@ -17,6 +17,7 @@ import { join } from "node:path";
 import {
   implementsChange,
   type Assignment,
+  type ChangeRecord,
   type Review,
   type Settings,
 } from "./store.ts";
@@ -26,6 +27,7 @@ export type WorkerOutput = {
   outcome: "completed" | "needs_input";
   summary: string;
   commit: string | null;
+  record?: ChangeRecord | null;
   question: {
     text: string;
     options: string[];
@@ -44,6 +46,15 @@ const outputSchema = object({
   outcome: { type: "string", enum: ["completed", "needs_input"] },
   summary: { type: "string" },
   commit: nullable({ type: "string" }),
+  record: nullable(
+    object({
+      summary: { type: "string" },
+      evidence: { type: "string" },
+      risk: { type: "string" },
+      review: nullable({ type: "string" }),
+      issue: nullable({ type: "string" }),
+    }),
+  ),
   question: nullable(
     object({
       text: { type: "string" },
@@ -88,7 +99,11 @@ Return \`completed\` with a short \`summary\` of ${
       writes
         ? "what changed, how you tested it and what remains uncertain, and `commit`, a one-line Conventional Commit message"
         : "your answer with its sources and what remains uncertain, and a null `commit`"
-    }. \`question\` is null unless you return \`needs_input\`.`,
+    }. ${
+      assignment.deliver
+        ? "`record` becomes the commit message and the pull request. Write it short and in plain words, for somebody who wonders about this change in a year: `summary` says what changed and why, `evidence` what you tested and what that showed, `risk` what could go wrong and how to undo it. `review` is null until you are told about one. `issue` is a line such as `Closes #12` when the assignment names an issue, else null. Anyone may read it, so leave out host paths, private names and conversations."
+        : "`record` is null."
+    } \`question\` is null unless you return \`needs_input\`.`,
   ].join("\n\n");
 }
 
@@ -169,6 +184,58 @@ export function readReview(
   } catch {
     return null;
   }
+}
+
+// What keeps a record from going out, or null.
+export function recordProblem(
+  assignment: Assignment,
+  title: string,
+  record: WorkerOutput["record"],
+  home: string,
+): string | null {
+  if (!record) return "has only a title";
+  for (const part of ["summary", "evidence", "risk"] as const)
+    if (!record[part]?.trim()) return `has no ${part}`;
+  if (
+    assignment.review?.findings.length &&
+    !assignment.corrected &&
+    !record.review?.trim()
+  )
+    return "doesn't say what the review advised and what you declined";
+  const text = [title, ...Object.values(record)].join("\n");
+  const path = [homedir(), assignment.target, home].find((path) =>
+    text.includes(path),
+  );
+  return path ? `names the host path ${path}, and anyone may read it` : null;
+}
+
+export function changeMessage({ record, review, corrected }: Assignment) {
+  const advice = corrected
+    ? "This corrects the change after its review and wasn't reviewed again."
+    : review?.findings.length
+      ? `Review: ${record!.review}`
+      : "Review: one fresh review found nothing to fix.";
+  return `${record!.title}
+
+## Summary
+
+${record!.summary.trim()}
+
+## Evidence
+
+${record!.evidence.trim()}
+
+The repository's own check passed on this commit before it was pushed.
+
+${advice.trim()}
+
+## Merge Danger
+
+${record!.risk.trim()}
+
+## Related issue
+
+${/#\d+/.test(record!.issue ?? "") ? record!.issue!.trim() : "Direct change: requested by the maintainer without an issue."}`;
 }
 
 export type WorkerRequest = {
@@ -375,7 +442,10 @@ export async function launch(request: WorkerRequest): Promise<Failure | null> {
     ? reviewPrompt(assignment, review)
     : session
       ? (request.instruction ??
-        "You were interrupted. Check the current state of your work and finish the assignment.")
+          "You were interrupted. Check the current state of your work and finish the assignment.") +
+        (assignment.deliver
+          ? "\n\nReturn `commit` and the whole `record` again, brought up to date."
+          : "")
       : [prompt(assignment), request.instruction]
           .filter((part) => part !== null)
           .join("\n\n");

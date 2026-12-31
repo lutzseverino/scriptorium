@@ -459,6 +459,7 @@ export async function resume(
         `Requester correction (overrides earlier instructions where they differ): ${text}`,
       );
       assignment.pushPending = false;
+      assignment.corrected = !!assignment.review;
       assignment.reviewPending = assignment.operation === "review";
       if (assignment.reviewPending) assignment.review = null;
       // A corrected root owes a new closing reply.

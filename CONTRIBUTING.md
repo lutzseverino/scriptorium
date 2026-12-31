@@ -119,12 +119,12 @@ links. The merging account already records who did the work.
 Use `implement`, then separate `review` through merge; factories without review
 use `babysit` instead. Address review hand-backs on the same draft PR.
 
-The maintainer's own changes don't wait on their pull request. Once the
-required checks and one fresh review have passed locally, the commit goes
-straight to `main`. Its message says what changed and why, what was checked, and
-what the review advised, with what was declined and why. A pull request with the
-same text is opened first as a page to read, and GitHub marks it merged when the
-commit arrives. The rest of this section is for every other change.
+The maintainer's own changes need no steps besides the checks. After the local
+check and one fresh review, the pull request opens ready, with what changed and
+why, what was checked and what the review advised as its text. It merges as that
+exact commit once the required checks pass. If they can't run for a reason that
+isn't the change, the local check counts. The commit carries the same text. The
+rest of this section is for every other change.
 
 Keep each pull request focused. Describe the problem and resulting change,
 report the checks you ran and their outcomes, and link the relevant issue.

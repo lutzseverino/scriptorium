@@ -19,6 +19,14 @@ export type Review = {
   summary: string;
   findings: { requirement: string; reproduce: string; expected: string }[];
 };
+// For somebody who wonders later. A null review is one that found nothing.
+export type ChangeRecord = {
+  summary: string;
+  evidence: string;
+  risk: string;
+  review: string | null;
+  issue: string | null;
+};
 export type State =
   | "accepted"
   | "running"
@@ -98,8 +106,14 @@ export type Assignment = {
   branch: string | null;
   // The branch of `origin` its finished commit is pushed to, instead of `branch`.
   deliver?: string;
-  // Its checked and reviewed head still has to be pushed.
+  // Its checked and reviewed head still has to reach that branch.
   pushPending?: boolean;
+  // What its commit and pull request will say.
+  record?: ChangeRecord & { title: string };
+  // The writer changed it after the review because the requester said so.
+  corrected?: boolean;
+  // The pull request for one commit.
+  pull?: { commit: string; since: string; url: string; note?: string };
   // The worker's model. One starting with `claude` runs in Claude Code, any
   // other in Codex.
   model?: string;

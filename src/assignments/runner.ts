@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as delivery from "./delivery.ts";
+import * as pull from "./pull.ts";
 import { dispatch } from "./dispatch.ts";
 import { find } from "./schedule.ts";
 import {
@@ -18,10 +19,12 @@ import {
   type Store,
 } from "./store.ts";
 import {
+  changeMessage,
   check,
   launch,
   readOutput,
   readReview,
+  recordProblem,
   startedSession,
   type Failure,
 } from "./worker.ts";
@@ -35,6 +38,9 @@ import {
   resolveRevision,
   reviewDiff,
 } from "./workspace.ts";
+
+// How long the host may take to start a check before the one here decides.
+const hostPatienceMs = 15 * 60_000;
 
 const [home, id, token] = process.argv.slice(2);
 const store = openStore(home);
@@ -106,28 +112,40 @@ async function execute(store: Store, id: number, token: string) {
     run: Run,
     directory: string,
     output: string,
+    hosted?: string,
   ) => {
     assignment.checks = "failed";
+    const name = hosted
+      ? `The host's check \`${hosted}\``
+      : `The check \`${assignment.check}\``;
     return failed(
       assignment,
       run,
       "checks_failed",
-      `The check \`${assignment.check}\` failed on your change. Fix the cause within the assignment.\n\n\`\`\`\n${output.slice(-6000)}\n\`\`\``,
-      `The check failed again. Read ${join(directory, "checks.log")}. If the change isn't at fault, a plain resume reruns only the check.`,
+      `${name} failed on your change. Fix the cause within the assignment.\n\n\`\`\`\n${output.slice(-6000)}\n\`\`\``,
+      hosted
+        ? `${name} failed again:\n${output.slice(-1500)}\nIf the change isn't at fault, rerun it there and use a plain resume.`
+        : `The check failed again. Read ${join(directory, "checks.log")}. If the change isn't at fault, a plain resume reruns only the check.`,
     );
   };
 
-  // Puts the checked and reviewed head on its branch of `origin`, first
-  // moving it onto whatever landed there meanwhile.
+  // Puts the checked and reviewed head on its branch of `origin`, through a
+  // pull request where the host has them. It moves the change onto whatever
+  // landed there meanwhile, and pauses instead of waiting.
   const push = (
     assignment: Assignment,
     directory: string,
   ): Change<unknown> | undefined => {
     const { target } = assignment;
     const branch = assignment.deliver!;
-    const later = (detail: string) => {
-      const until = new Date(Date.now() + 2 * 60_000).toISOString();
-      pause("push_waiting", `The push to ${branch} waits: ${detail}`, until);
+    const topic = `scriptorium/${label(id).toLowerCase()}`;
+    const later = (
+      reason: string,
+      detail: string,
+      minutes: number,
+    ): undefined => {
+      const until = new Date(Date.now() + minutes * 60_000).toISOString();
+      pause(reason, `Not on ${branch} yet: ${detail}.`, until);
     };
     const first = store
       .read()
@@ -136,79 +154,129 @@ async function execute(store: Store, id: number, token: string) {
           assignment.dependsOn.includes(entry.id) &&
           entry.state !== "completed",
       );
-    if (first) return void later(`${label(first.id)} comes first`);
+    if (first)
+      return later("push_waiting", `${label(first.id)} comes first`, 2);
+    const land = (event: string): undefined => {
+      moveTo(store.workspace(id), target, assignment.head!);
+      record((assignment, run) => {
+        assignment.pushPending = false;
+        assignment.state = "completed";
+        run.outcome = "completed";
+        run.revision = assignment.head;
+        run.endedAt = new Date().toISOString();
+        return event;
+      });
+    };
+    // Gives the change back to its writer, as one failed attempt.
+    const sendBack = (output: string, hosted?: string, first?: Update) =>
+      update((assignment, run) => {
+        first?.(assignment, run);
+        assignment.pushPending = false;
+        assignment.pull = undefined;
+        return checksFailed(assignment, run, directory, output, hosted);
+      });
+    // What the pull request for this commit says, opening it first.
+    const ask = (topic: string, head: string, message: string) => {
+      if (assignment.pull?.commit !== head) {
+        delivery.push(target, topic, head, true);
+        const url = pull.open(target, branch, topic, message);
+        assignment = record((assignment) => {
+          const since = new Date().toISOString();
+          assignment.pull = { commit: head, since, url };
+          return `opened ${url} for ${head}`;
+        });
+      }
+      return pull.judge(target, branch, assignment.pull!.url, head);
+    };
     try {
       for (let attempt = 0; attempt < 5; attempt++) {
-        const base = assignment.baseRevision!;
-        const head = assignment.head!;
         const tip = delivery.fetchTip(target, branch);
-        if (!delivery.contains(target, tip, head)) {
-          if (delivery.parent(target, head) !== tip) {
-            const { commit, conflicts } = delivery.rebase(target, {
-              base,
-              head,
-              tip,
-            });
-            moveTo(store.workspace(id), target, commit);
-            const changed = !delivery.sameFiles(target, commit, head);
-            const checked =
-              conflicts === null && changed
-                ? checkCopy(assignment, directory, commit)
-                : null;
-            if (checked)
-              writeFileSync(join(directory, "checks.log"), checked.output);
-            const move: Update = (assignment, run) => {
-              assignment.baseRevision = tip;
-              assignment.head = commit;
-              run.revision = commit;
-              return `moved onto ${branch} at ${tip}`;
-            };
-            if (conflicts !== null || checked?.passed === false)
-              return update((assignment, run) => {
-                move(assignment, run);
-                assignment.pushPending = false;
-                if (checked)
-                  return checksFailed(
-                    assignment,
-                    run,
-                    directory,
-                    checked.output,
-                  );
-                assignment.checks = null;
-                assignment.state = "accepted";
-                assignment.instruction = `${branch} changed while you worked, and your change conflicts with it. The current directory now holds the new ${branch} with your change on top and conflict markers where they collide. Resolve them so that both changes keep their purpose. If they can't both hold, ask.\n\n${conflicts}`;
-                run.outcome = "conflict";
-                run.endedAt = new Date().toISOString();
-                return `conflicts with ${branch} at ${tip}`;
-              });
-            assignment = record(move);
-          }
-          const markers = delivery.leftoverMarkers(
+        if (delivery.contains(target, tip, assignment.head!))
+          return land(`${assignment.head} is on ${branch}`);
+        const message = changeMessage(assignment);
+        if (
+          delivery.parent(target, assignment.head!) !== tip ||
+          delivery.messageOf(target, assignment.head!) !== message
+        ) {
+          const head = assignment.head!;
+          const { commit, conflicts } = delivery.rebase(
             target,
-            tip,
-            assignment.head!,
+            { base: assignment.baseRevision!, head, tip },
+            message,
           );
-          if (markers.length) {
-            stop("conflict_markers", markers.join("\n"));
-            return;
+          moveTo(store.workspace(id), target, commit);
+          const move: Update = (assignment, run) => {
+            assignment.baseRevision = tip;
+            assignment.head = commit;
+            run.revision = commit;
+            return `moved onto ${branch} at ${tip}`;
+          };
+          if (conflicts !== null)
+            return update((assignment, run) => {
+              move(assignment, run);
+              assignment.pushPending = false;
+              assignment.checks = null;
+              assignment.state = "accepted";
+              assignment.instruction = `${branch} changed while you worked, and your change conflicts with it. The current directory now holds the new ${branch} with your change on top and conflict markers where they collide. Resolve them so that both changes keep their purpose. If they can't both hold, ask.\n\n${conflicts}`;
+              run.outcome = "conflict";
+              run.endedAt = new Date().toISOString();
+              return `conflicts with ${branch} at ${tip}`;
+            });
+          // Somebody merged it by hand.
+          if (delivery.sameFiles(target, commit, tip)) {
+            assignment = record((assignment) => {
+              assignment.head = tip;
+              return `${branch} already has this change`;
+            });
+            continue;
           }
-          if (!delivery.push(target, branch, assignment.head!)) continue;
+          const checked = delivery.sameFiles(target, commit, head)
+            ? null
+            : checkCopy(assignment, directory, commit);
+          if (checked) {
+            writeFileSync(join(directory, "checks.log"), checked.output);
+            if (!checked.passed)
+              return sendBack(checked.output, undefined, move);
+          }
+          assignment = record(move);
         }
-        moveTo(store.workspace(id), target, assignment.head!);
-        record((assignment, run) => {
-          assignment.pushPending = false;
-          assignment.state = "completed";
-          run.outcome = "completed";
-          run.revision = assignment.head;
-          run.endedAt = new Date().toISOString();
-          return `pushed ${assignment.head} to ${branch}`;
-        });
-        return;
+        const head = assignment.head!;
+        const markers = delivery.leftoverMarkers(target, tip, head);
+        if (markers.length) {
+          stop("conflict_markers", markers.join("\n"));
+          return;
+        }
+        const verdict = pull.hosted(target)
+          ? ask(topic, head, message)
+          : ({ state: "passed" } as const);
+        if (verdict.state === "failed")
+          return sendBack(verdict.log, verdict.check);
+        if (verdict.state === "closed") {
+          stop(
+            "pull_request_closed",
+            `${assignment.pull!.url} was closed without merging. Reopen it to go on, or cancel this.`,
+          );
+          return;
+        }
+        if (verdict.state === "waiting") {
+          const waited = Date.now() - Date.parse(assignment.pull!.since);
+          if (verdict.running || waited < hostPatienceMs)
+            return later("checks_waiting", verdict.detail, 1);
+          assignment = record((assignment) => {
+            assignment.pull!.note = `The host's checks didn't run (${verdict.detail}), so the check here decided.`;
+            return assignment.pull!.note;
+          });
+        }
+        // Git takes exactly the checked commit, or nothing if the branch moved.
+        // The host then marks the pull request merged.
+        if (delivery.push(target, branch, head))
+          return land(`merged ${head} into ${branch}`);
       }
-      later("it keeps moving");
+      later("push_waiting", "it keeps moving", 2);
     } catch (error) {
       const { message } = error as Error;
-      if (error instanceof delivery.Unreachable) later(message);
+      if (error instanceof delivery.Unreachable)
+        later("push_waiting", message.split("\n")[0], 2);
       else stop("push_refused", message);
     }
   };
@@ -423,6 +491,30 @@ async function execute(store: Store, id: number, token: string) {
       stop("no_change", output.summary);
       return;
     }
+    if (assignment.deliver) {
+      carry(workspace, assignment.target, head);
+      const problem = recordProblem(
+        assignment,
+        message,
+        output.record,
+        store.home,
+      );
+      if (problem)
+        return update((assignment, run) => {
+          assignment.result = output.summary;
+          return failed(
+            assignment,
+            run,
+            "no_record",
+            `The record of your change ${problem}. Return it complete. The files can stay as they are.`,
+            `The record of this change ${problem}. Send the writer a correction.`,
+          );
+        });
+      assignment = record((assignment) => {
+        assignment.record = { ...output.record!, title: message };
+        return "described";
+      });
+    }
     // Advice that changed nothing leaves the checked commit as it was.
     const same =
       assignment.review && assignment.checks === "passed" && assignment.head;
@@ -441,7 +533,6 @@ async function execute(store: Store, id: number, token: string) {
       });
     }
     // One review per assignment: a correction only repeats the check.
-    if (assignment.deliver) carry(workspace, assignment.target, head);
     if (combined && !assignment.review) {
       assignment = record((assignment, run) => {
         assignment.head = head;
@@ -490,7 +581,7 @@ function weigh({ summary, findings }: Review): string {
     ({ requirement, reproduce, expected }) =>
       `- Failed requirement: ${requirement}\n  Reproduce: ${reproduce}\n  Expected: ${expected}`,
   );
-  return `A fresh reviewer read your change once. This is advice, and nobody reads the change again: once the check passes, it goes out. Weigh each point yourself. Fix what someone will realistically meet and decline the rest. In \`summary\`, describe the whole change, then what you declined and why.\n\n${summary}\n\n${points.join("\n")}`;
+  return `A fresh reviewer read your change once. This is advice, and nobody reads the change again: once the check passes, it goes out. Weigh each point yourself. Fix what someone will realistically meet and decline the rest. In \`summary\`, describe the whole change. In \`record.review\`, say in a few plain sentences what the review advised, what you changed for it, and what you declined and why.\n\n${summary}\n\n${points.join("\n")}`;
 }
 
 function baseOf(store: Store, assignment: Assignment): string {

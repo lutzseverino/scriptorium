@@ -53,7 +53,7 @@ immediately.
 | `brief`      | The approved request and its requirements. Workers receive only the context supplied to the assignment.                                                                                  |
 | `intent`     | Optional extra requester context. Answers and corrections recorded on the assignment are included in review.                                                                             |
 | `branch`     | A new local branch for `implement` or `implement_and_review`.                                                                                                                            |
-| `deliver`    | Instead of `branch`, for `implement_and_review`: the branch of `origin`, such as `main`, that the finished commit is [pushed to](#deliver-to-main).                                      |
+| `deliver`    | Instead of `branch`, for `implement_and_review`: the branch of `origin`, such as `main`, that the finished commit is [merged into](#deliver-to-main).                                    |
 | `model`      | Optional model for this assignment and its reviewer, such as `claude-opus-5-6`. Defaults to the configured one.                                                                          |
 | `base`       | For implementation, a committed revision or an assignment such as `A2`. Defaults to `HEAD`, or to the newest `deliver` branch. For `review`, an explicit committed revision is required. |
 | `head`       | Required committed revision for `review`.                                                                                                                                                |
@@ -93,27 +93,38 @@ continues. Large copies and simultaneous work can still exhaust space later.
 
 ### Deliver to main
 
-With `"deliver": "main"`, finished work goes to `main` on `origin` with plain Git,
-as one commit and without a pull request. Your checkout and local branches stay
-as they are.
+With `"deliver": "main"`, finished work reaches `main` on `origin` by itself, as
+one commit. Your checkout and local branches stay as they are.
 
 1. After the check, a fresh reviewer advises once.
 2. With findings, the writer weighs them once, fixes or declines each and says
-   which in the result. The check runs again. Without findings this step is
+   so in the record. The check runs again. Without findings this step is
    skipped.
-3. The commit is pushed. If `main` moved, the change is first moved onto it and,
-   when that changes its files, checked again.
+3. The change is moved onto the newest `main` and, when that changes its files,
+   checked again. The commit message is its record: what changed and why, what
+   was checked, what the review advised, and what could go wrong. A change
+   without a complete record, or with a host path in it, returns to the writer.
+4. On GitHub, the engine opens a pull request with that record from the branch
+   `scriptorium/a<number>`. When the checks the repository requires have passed,
+   it merges exactly that commit. Without required checks it merges at once.
+   Any other Git host gets the commit without a pull request.
 
-A conflict, or a check that fails only together with what landed, returns to
-the writer. When the remote doesn't answer, only the push waits. It is retried
-every two minutes, other work goes on, and an assignment with this one as its
-`base` can start. A push the remote refuses, such as for missing access or a
-branch rule, stops for you as `push_refused`.
+A conflict, or a check that fails here or on GitHub, returns to the writer with
+its output. After a second failure it stops for you.
 
-The push uses the repository's `origin` and your own Git sign-in. A branch rule
-that requires pull requests or checks has to let that account through.
-`completed` means the commit is on `main`. A later correction adds another
-commit.
+No process stays open for the waiting. `scriptorium tick` asks again every
+minute while checks run, and every two minutes when the remote doesn't answer.
+Other work goes on, and an assignment with this one as its `base` can start.
+When a required check hasn't started within 15 minutes of the pull request, had
+no runner or can't be read, the check that passed here decides. `show` then says
+so under `Note`.
+
+Pushing uses the repository's `origin` and your own Git sign-in, and pull
+requests use `gh`. The merge is a plain push, which GitHub accepts once the pull
+request meets the branch rules. To merge when required checks couldn't run, the
+account must be allowed to bypass them. A push the remote refuses stops for you
+as `push_refused`. `completed` means the commit is on `main`. A later correction
+adds another commit.
 
 ### Review a change
 

@@ -71,6 +71,6 @@ This directory records consequential decisions local to the factory.
   `scriptorium` keeps accepted local work in one transactional file, and each run
   finishes without the conversation that started it; nothing watches between
   commands yet.
-- [Push finished assignments straight to main](0020-push-finished-assignments-straight-to-main.md):
-  checked and reviewed work is pushed with plain Git, and a timer continues
-  whatever a restart, an outage or a usage limit held up.
+- [Let assignments deliver themselves](0020-let-assignments-deliver-themselves.md):
+  checked and reviewed work merges through a pull request that nobody waits on,
+  and a timer continues whatever a restart, an outage or a usage limit held up.

@@ -153,6 +153,7 @@ export function describe(
     deliver: assignment.deliver ?? null,
     pushPending:
       assignment.state !== "cancelled" && (assignment.pushPending ?? false),
+    pull: assignment.pull ?? null,
     model: assignment.model ?? store.settings().model,
     base: assignment.baseRevision ?? assignment.base,
     head: assignment.head,
@@ -362,6 +363,8 @@ export function showText(
     ...(view.root === view.assignment
       ? [`Session     ${view.session} · closing reply ${view.closingReply}`]
       : []),
+    ...(view.pull ? [`Pull request ${view.pull.url}`] : []),
+    ...(view.pull?.note ? [`Note        ${view.pull.note}`] : []),
     ...(view.logs ? [`Logs        ${view.logs}`] : []),
     ...block("Brief", view.brief.split("\n")),
     ...block("Result", view.result?.split("\n") ?? []),

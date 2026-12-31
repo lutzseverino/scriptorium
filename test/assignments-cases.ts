@@ -99,9 +99,13 @@ if (schema.properties.findings) {
 const action = prompt.includes("conflict markers")
   ? "write good both"
   : (prompt.match(/do: .*/g)?.at(-1).slice(4) ?? "say nothing");
-const finish = (output) => writeFileSync(args[args.indexOf("-o") + 1], JSON.stringify({ summary: "did it", commit: "feat: change", question: null, outcome: "completed", ...output }));
+const record = { summary: "Good was missing.", evidence: "The tests pass.", risk: "Revert it.", review: null, issue: null };
+if (prompt.includes("fresh reviewer")) record.review = "It asked for receipts, now added.";
+const finish = (output) => writeFileSync(args[args.indexOf("-o") + 1], JSON.stringify({ summary: "did it", commit: "feat: change", record, question: null, outcome: "completed", ...output }));
 const [verb, name, ...content] = action.split(" ");
 if (verb === "write") { writeFileSync(name, content.join(" ")); finish({}); }
+if (verb === "untold") { writeFileSync(name, "yes"); finish({ record: null }); }
+if (verb === "leak") { writeFileSync(name, "yes"); finish({ record: { ...record, evidence: "See " + process.env.HOME + "/notes" } }); }
 if (verb === "ask") finish({ outcome: "needs_input", question: { text: "Which?", options: ["a", "b"], recommendation: "a" } });
 if (verb === "say") finish({ summary: name });
 if (verb === "sleep") { writeFileSync("started", ""); setTimeout(() => finish({}), 60000); }
@@ -129,6 +133,27 @@ const online = shell("node -e 'process.exit(Object.keys(os.networkInterfaces()).
 const service = shell("test -e /run/user || test -e /run/systemd");
 const summary = [wrote, outside, online, service].map(({ status }) => status === 0).join(" ");
 say({ type: "result", is_error: false, structured_output: { outcome: "completed", summary, commit: "feat: change", question: null } });
+`;
+
+// GitHub, as far as `gh` shows it. The file `gh` in HOME says what it knows.
+const github = `#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+appendFileSync(process.env.HOME + "/gh-calls", JSON.stringify(args) + "\\n");
+const { down, required, checks = [], state = "OPEN", steps = 3, stale } = JSON.parse(readFileSync(process.env.HOME + "/gh", "utf8"));
+const say = (value) => console.log(typeof value === "string" ? value : JSON.stringify(value));
+const fail = (text) => { console.error(text); process.exit(1); };
+const [noun, verb] = args;
+if (down === noun) fail("HTTP 503");
+if (down === "account") fail("not signed in");
+if (noun === "pr" && verb === "create") say("https://github.com/o/r/pull/7");
+if (noun === "pr" && verb === "view") say({ state, statusCheckRollup: checks, headRefOid: stale ? "older" : require("node:child_process").execFileSync("git", ["ls-remote", "origin", "refs/heads/scriptorium/a*"], { encoding: "utf8" }).trim().split("\\n").sort((a, b) => a.split("/a")[1] - b.split("/a")[1]).at(-1).split("\\t")[0] });
+if (noun === "run") say("the log says why");
+if (noun === "api" && verb.includes("/jobs/")) say(String(steps));
+if (noun === "api" && verb.includes("/rules/")) {
+  if (!required) fail("Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)");
+  say([{ type: "deletion" }, { type: "required_status_checks", parameters: { required_status_checks: required.map((context) => ({ context })) } }]);
+}
 `;
 
 const checksRun =
@@ -1347,14 +1372,28 @@ function deliveryWorld(t: TestContext) {
     // Withdraws or restores worker slots.
     slots: (workers: number) =>
       writeFileSync(w.path("state/config.json"), JSON.stringify({ workers })),
-    // Lets a pause end now.
-    expire: (id: string) => {
+    // Makes origin a GitHub repository in this state.
+    github: (state: object) => {
+      const url = "https://github.com/o/r.git";
+      w.git("remote", "set-url", "origin", url);
+      w.git("config", `url.${origin}.insteadOf`, url);
+      writeFileSync(w.path("bin/gh"), github, { mode: 0o755 });
+      writeFileSync(w.path("home/gh"), JSON.stringify(state));
+    },
+    // Lets a pause end now, and a pull request be that old.
+    expire: (id: string, since?: string) => {
       const database = new DatabaseSync(w.path("state/assignments.sqlite"));
       database
         .prepare(
           "UPDATE assignments SET document = json_set(document, '$.pause.until', '2020-01-01') WHERE id = ?",
         )
         .run(Number(id.slice(1)));
+      if (since)
+        database
+          .prepare(
+            "UPDATE assignments SET document = json_set(document, '$.pull.since', ?) WHERE id = ?",
+          )
+          .run(since, Number(id.slice(1)));
       database.close();
     },
     // What the timer runs.
@@ -1377,7 +1416,31 @@ test(
     assert.equal(done.attempts.length, 1);
     assert.equal(w.onMain("rev-parse", "main"), done.head);
     assert.equal(w.onMain("rev-parse", "main^"), before);
-    assert.equal(w.onMain("log", "-1", "--format=%s", "main"), "feat: change");
+    assert.equal(
+      w.onMain("log", "-1", "--format=%B", "main"),
+      `feat: change
+
+## Summary
+
+Good was missing.
+
+## Evidence
+
+The tests pass.
+
+The repository's own check passed on this commit before it was pushed.
+
+Review: one fresh review found nothing to fix.
+
+## Merge Danger
+
+Revert it.
+
+## Related issue
+
+Direct change: requested by the maintainer without an issue.`,
+    );
+    assert.equal(w.onMain("branch", "--format=%(refname:short)"), "main");
     // The requester's checkout and branches stay as they were.
     assert.equal(w.git("rev-parse", "main"), before);
     assert.equal(w.git("branch", "--format=%(refname:short)"), "main");
@@ -1390,6 +1453,133 @@ test(
     assert.equal(corrected.state, "completed", corrected.next?.instruction);
     assert.equal(w.onMain("show", "main:good"), "corrected");
     assert.equal(w.onMain("rev-list", "--count", "main"), "4");
+    assert.match(
+      w.onMain("log", "-1", "--format=%B", "main"),
+      /wasn't reviewed again/,
+    );
+  },
+);
+
+test("a change goes out only with its record", needsSandbox, (t) => {
+  const w = deliveryWorld(t);
+  for (const [action, problem] of [
+    ["untold good", /only a title/],
+    ["leak more", /names the host path/],
+  ] as const) {
+    const id = w.deliver(action);
+    const done = w.ok(["wait", id]);
+    assert.equal(done.state, "completed", done.next?.instruction);
+    assert.deepEqual(
+      done.attempts.map(({ outcome }: { outcome: string }) => outcome),
+      ["no_record", "completed"],
+    );
+    assert.match(done.attempts[1].instruction, problem);
+    assert.match(w.onMain("log", "-1", "--format=%B", "main"), /^Good was/m);
+  }
+});
+
+test(
+  "a pull request merges once the checks its host requires pass",
+  needsSandbox,
+  (t) => {
+    const w = deliveryWorld(t);
+    const job = (conclusion: string, more: object = {}) => ({
+      name: "Test",
+      status: conclusion ? "COMPLETED" : "IN_PROGRESS",
+      conclusion,
+      detailsUrl: "https://github.com/o/r/actions/runs/1/job/2",
+      ...more,
+    });
+    const required = ["Test"];
+    const again = (id: string, since?: string) => {
+      w.expire(id, since);
+      w.tick();
+      return until(id);
+    };
+    // Once something ticks, a pause is nobody's business and `wait` goes on.
+    const until = (id: string) => {
+      for (;;) {
+        const entry = w.ok(["show", id]);
+        if (entry.pause || entry.state === "completed" || entry.next)
+          return entry;
+        spawnSync("sleep", ["0.3"]);
+      }
+    };
+    const old = "2020-01-01";
+
+    w.github({ required });
+    const id = w.deliver("write good yes");
+    const held = w.ok(["wait", id]);
+    assert.equal(held.next.reason, "checks_waiting");
+    assert.equal(held.checks, "passed");
+    assert.equal(w.onMain("rev-parse", "scriptorium/a1"), held.head);
+    assert.match(w.plain(["show", id]), /github\.com\/o\/r\/pull\/7/);
+    // A running check is waited for, however long it takes.
+    w.github({ required, checks: [job("")] });
+    assert.equal(again(id, old).pause.reason, "checks_waiting");
+    // Results of an earlier commit don't count for this one.
+    w.github({ required, checks: [job("SUCCESS")], stale: true });
+    assert.equal(again(id, old).pause.reason, "checks_waiting");
+    // Only the latest result of a required check counts.
+    w.github({
+      required,
+      checks: [
+        job("SUCCESS", { startedAt: "2026-01-02" }),
+        job("FAILURE", { startedAt: "2026-01-01" }),
+        job("FAILURE", { name: "Optional" }),
+      ],
+    });
+    const done = again(id);
+    assert.equal(done.state, "completed", done.next?.instruction);
+    assert.equal(done.head, held.head);
+    assert.equal(w.onMain("rev-parse", "main"), held.head);
+    const calls = readFileSync(w.path("home/gh-calls"), "utf8");
+    assert.equal(calls.match(/"create"/g)?.length, 1);
+
+    // A real failure returns to the writer with its log, then stops.
+    w.github({ required, checks: [job("FAILURE")] });
+    const failing = w.deliver("write more yes");
+    const failed = w.ok(["wait", failing]);
+    assert.equal(failed.next.reason, "checks_failed");
+    assert.equal(failed.attempts.length, 2);
+    assert.match(failed.attempts[1].instruction, /`Test`[^]*the log says why/);
+    // Rerun there, it passes.
+    w.github({ required, checks: [job("SUCCESS")] });
+    w.ok(["resume", failing]);
+    assert.equal(w.ok(["wait", failing]).state, "completed");
+
+    // A job that never got a runner doesn't block, and neither does an outage.
+    for (const [name, state] of [
+      ["idle", { required, checks: [job("FAILURE")], steps: 0 }],
+      ["outage", { required, down: "api" }],
+    ] as const) {
+      w.github(state);
+      const stuck = w.deliver(`write ${name} yes`);
+      assert.equal(until(stuck).pause.reason, "checks_waiting");
+      const merged = again(stuck, old);
+      assert.equal(merged.state, "completed", merged.next?.instruction);
+      assert.match(merged.pull.note, /didn't run/);
+      assert.equal(w.onMain("rev-parse", "main"), merged.head);
+    }
+
+    // Nothing merges without its pull request.
+    w.github({ down: "pr" });
+    const unopened = w.deliver("write unopened yes");
+    assert.equal(until(unopened).pause.reason, "push_waiting");
+    w.github({});
+    assert.equal(again(unopened).state, "completed");
+    w.github({ down: "account" });
+    const refused = until(w.deliver("write refused yes"));
+    assert.equal(refused.next.reason, "push_refused");
+
+    // A repository that can't require checks merges straight away.
+    w.github({});
+    const free = w.ok(["wait", w.deliver("write free yes")]);
+    assert.equal(free.state, "completed", free.next?.instruction);
+
+    w.github({ required, state: "CLOSED" });
+    const closed = w.ok(["wait", w.deliver("write last yes")]);
+    assert.equal(closed.next.reason, "pull_request_closed");
   },
 );
 
@@ -1404,6 +1594,10 @@ test("the writer weighs the advice once before the push", needsSandbox, (t) => {
   assert.equal(done.review.findings.length, 1);
   assert.equal(w.onMain("show", "main:good"), "fixed");
   assert.equal(w.onMain("rev-list", "--count", "main"), "2");
+  assert.match(
+    w.onMain("log", "-1", "--format=%B", "main"),
+    /^Review: It asked for receipts, now added\.$/m,
+  );
   // The writer, one reviewer and the writer again.
   assert.equal(w.launches().length, 3);
 });
