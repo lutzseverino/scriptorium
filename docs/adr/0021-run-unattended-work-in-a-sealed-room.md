@@ -19,8 +19,10 @@ can name commands in its own settings, so it is turned into plain files first.
 
 GitHub is just another requester. An issue's address takes the place of a
 conversation's, a question becomes a comment, and the existing scheduling,
-review and delivery stay as they are. Only the owner's label and words are read,
-because leaving others' text out is simpler and safer than judging it.
+review and delivery stay as they are. The owner's label is their yes to the
+issue as it then stands, because agents write most issues and repeating them in a
+comment adds nothing. Others' comments and later changes are left out, which is
+simpler and safer than judging them.
 
 Codex isn't supported there. It would need its own relay, and one provider is
 enough to start with.
