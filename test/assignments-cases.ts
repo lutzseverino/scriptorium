@@ -289,7 +289,9 @@ test(
   needsSandbox,
   (t) => {
     const w = world(t);
-    const input = w.submission("write good yes");
+    const input = w.submission("write good yes", {
+      check: `test -f good && test "$SCRIPTORIUM_BASE" = "${w.git("rev-parse", "HEAD")}"`,
+    });
     assert.equal(w.submit(input).assignment, "A1");
     const done = w.ok(["wait", "A1"]);
     assert.equal(done.state, "completed");
@@ -741,6 +743,7 @@ test(
     const w = world(t);
     const base = w.git("rev-parse", "HEAD");
     w.git("branch", "comparison", base);
+    w.git("commit", "--allow-empty", "-m", "intermediate");
     writeFileSync(w.path("repository/base.txt"), "committed head\n");
     w.git("commit", "-am", "change");
     const head = w.git("rev-parse", "HEAD");
@@ -751,8 +754,9 @@ test(
       w.submission("unused", {
         operation: "review",
         branch: undefined,
-        check:
-          "test -f base.txt && touch check-artifact && echo review evidence",
+        check: `test "$SCRIPTORIUM_BASE" = "${base}" &&
+          git diff "$SCRIPTORIUM_BASE" HEAD -- base.txt > check-artifact &&
+          test -s check-artifact && echo review evidence`,
         base: "comparison",
         head: "candidate",
         intent: "Extra acceptance criterion",
@@ -1688,21 +1692,30 @@ test("the writer weighs the advice once before the push", needsSandbox, (t) => {
 test(
   "a main that moved is checked again, and a conflict returns to the writer",
   needsSandbox,
-  async (t) => {
+  (t) => {
     const w = deliveryWorld(t);
-    // The first check waits until somebody else has landed.
-    const gate = "until test -f base.txt; do sleep 0.1; done";
-    const id = w.deliver("write good yes", {
-      check: `${gate}; test ! -f broken && test -f good && echo review evidence`,
-      base: "main",
-    });
+    // Start from local main with a newer commit already on origin.
+    const start = w.git("rev-parse", "main");
     w.land("unrelated", "x");
+    const tip = w.onMain("rev-parse", "main");
+    const id = w.deliver("write good yes", {
+      base: start,
+      check: `test "$(git diff --name-only "$SCRIPTORIUM_BASE" HEAD)" = good || exit 1
+        if test -f unrelated; then
+          echo "$SCRIPTORIUM_BASE"
+        else
+          test "$SCRIPTORIUM_BASE" = "${start}" && echo review evidence
+        fi`,
+    });
     const merged = w.ok(["wait", id]);
     assert.equal(merged.state, "completed", merged.next?.instruction);
+    assert.equal(
+      readFileSync(join(merged.logs, "checks.log"), "utf8").trim(),
+      tip,
+    );
     assert.equal(w.onMain("show", "main:unrelated"), "x");
     assert.equal(w.onMain("show", "main:good"), "yes");
 
-    const start = w.git("rev-parse", "main");
     w.land("good", "theirs\n");
     const second = w.deliver("write good mine", { base: start });
     const done = w.ok(["wait", second]);
@@ -2163,6 +2176,7 @@ test(
       `test -f good && ! cat ${w.secret} && ! grep -z TOKEN /proc/1/environ &&
        ${checkCertificates} &&
        cat /etc/ssl/openssl.cnf >/dev/null && test ! -w /etc/ssl/openssl.cnf &&
+       git cat-file -e "$SCRIPTORIUM_BASE^{commit}" &&
        git log -1 && ! git cat-file -e ${unpublished}`,
     );
     // The owner's label is a yes to what a stranger wrote and GitHub shows.

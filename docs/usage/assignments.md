@@ -74,6 +74,11 @@ offline. `scriptorium` commits its change, runs the checks in a
 sandbox and creates the branch in your repository. It pushes only when you ask
 with `deliver`.
 
+The check can run `git diff --name-only "$SCRIPTORIUM_BASE" HEAD` to list
+the files the change touches. `SCRIPTORIUM_BASE` is the full commit ID of
+the starting point in the checkout, including the reviewed base for a
+standalone review or the new tip of `main` when the runner combines changes.
+
 A Codex worker runs in Codex's own sandbox. A Claude worker gets tools that only
 read, and a shell whose every command runs in bubblewrap without a network and
 can write only in the private copy. It reads the repository's own instructions,

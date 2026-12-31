@@ -591,10 +591,10 @@ const isolated = [
 // private /tmp, and sees no other `scriptorium` state. Sealed, it sees nothing
 // else of the host either: it runs code that nobody has read.
 export function check(
-  command: string,
+  assignment: Assignment,
   workspace: Workspace,
   home: string,
-  sealed: boolean,
+  base = assignment.baseRevision!,
 ): { passed: boolean; output: string } {
   const { tree } = workspace;
   const corepack =
@@ -607,7 +607,7 @@ export function check(
   const { status, stdout, stderr, error, signal } = spawnSync(
     "bwrap",
     [
-      ...(sealed
+      ...(assignment.issue
         ? room({ read: [workspace.git], write: [tree] })
         : [
             ...isolated,
@@ -634,13 +634,16 @@ export function check(
       "--setenv",
       "CI",
       "1",
+      "--setenv",
+      "SCRIPTORIUM_BASE",
+      base,
       ...Object.entries(offline).flatMap((entry) => ["--setenv", ...entry]),
       "--chdir",
       tree,
       "--",
       "sh",
       "-c",
-      command,
+      assignment.check!,
     ],
     {
       encoding: "utf8",

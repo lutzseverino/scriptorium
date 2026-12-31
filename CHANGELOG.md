@@ -2,6 +2,12 @@
 
 Earlier notes are on [GitHub Releases](https://github.com/lutzseverino/scriptorium/releases).
 
+## Unreleased
+
+### New
+
+- Assignment checks can use `SCRIPTORIUM_BASE` to compare `HEAD` with the commit the change started from, even after `main` moves.
+
 ## 7.0.0
 
 This release adds the `scriptorium` command, which runs bounded coding work in your local Git repositories and can take a labelled GitHub issue to `main`. It also makes the factory's status, comments and label handling clearer. Your host configuration, repository configuration and state directory stay as they are. It is a new major version so that no host moves to it without you.

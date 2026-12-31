@@ -93,6 +93,7 @@ async function execute(store: Store, id: number, token: string) {
     assignment: Assignment,
     directory: string,
     head: string,
+    base?: string,
   ) => {
     const checking = {
       tree: join(directory, "checking", "repository"),
@@ -101,7 +102,7 @@ async function execute(store: Store, id: number, token: string) {
     try {
       discard(checking);
       prepare(checking, store.workspace(id).git, null, head, assignment.target);
-      return check(assignment.check!, checking, store.home, !!assignment.issue);
+      return check(assignment, checking, store.home, base);
     } finally {
       discard(checking);
     }
@@ -241,7 +242,7 @@ async function execute(store: Store, id: number, token: string) {
           }
           const checked = delivery.sameFiles(target, commit, head)
             ? null
-            : checkCopy(assignment, directory, commit);
+            : checkCopy(assignment, directory, commit, tip);
           if (checked) {
             writeFileSync(join(directory, "checks.log"), checked.output);
             if (!checked.passed)
@@ -337,7 +338,7 @@ async function execute(store: Store, id: number, token: string) {
       mkdirSync(reviewDirectory, { recursive: true });
       if (!combined && assignment.check) {
         prepare(snapshot, source, null, pair.head);
-        const checked = check(assignment.check, snapshot, store.home, false);
+        const checked = check(assignment, snapshot, store.home, pair.base);
         writeFileSync(evidence, checked.output);
         discard(snapshot);
         if (!checked.passed) {
@@ -544,7 +545,7 @@ async function execute(store: Store, id: number, token: string) {
         ? { passed: true, output: "Unchanged since its last check." }
         : combined
           ? checkCopy(assignment, directory, head)
-          : check(assignment.check!, workspace, store.home, false);
+          : check(assignment, workspace, store.home);
     writeFileSync(join(directory, "checks.log"), checked.output);
     if (!checked.passed) {
       return update((assignment, run) => {
