@@ -24,3 +24,5 @@ immediately, with no legacy-directory reading window.
   of published outcomes and stable identities, including edits to existing reports.
 - [Assignments](assignments.md): running bounded work in local Git repositories
   with the `scriptorium` command, without the factory or GitHub.
+- [Work from GitHub issues](issues.md): taking an issue to `main` by putting one
+  label on it, and what the work can and can't see.

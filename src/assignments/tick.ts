@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dispatch } from "./dispatch.ts";
 import { delivered, recover } from "./engine.ts";
+import { followIssues } from "./issues.ts";
 import { find, openQuestion, scope } from "./schedule.ts";
 import { label, type Assignment, type Store } from "./store.ts";
 import { describe } from "./view.ts";
@@ -20,6 +21,8 @@ const t3 = (...args: string[]) =>
 export async function tick(store: Store): Promise<void> {
   store.beat();
   await recover(store);
+  // First, so that nothing withdrawn goes out.
+  await followIssues(store);
   dispatch(store);
   for (const root of store.read().assignments)
     if (root.session?.address.startsWith("t3:"))

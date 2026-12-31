@@ -13,7 +13,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { claudeRoom, openRelay, room, roomEnvironment } from "./room.ts";
 import {
   implementsChange,
   type Assignment,
@@ -123,6 +124,7 @@ const reviewSchema = object({
 
 type ReviewRequest = Pick<Review, "base" | "head"> & {
   diff: string;
+  checkLog: string;
   checkEvidence: string;
 };
 
@@ -209,7 +211,8 @@ export function recordProblem(
   return path ? `names the host path ${path}, and anyone may read it` : null;
 }
 
-export function changeMessage({ record, review, corrected }: Assignment) {
+export function changeMessage(assignment: Assignment) {
+  const { record, review, corrected, issue } = assignment;
   const advice = corrected
     ? "This corrects the change after its review and wasn't reviewed again."
     : review?.findings.length
@@ -235,7 +238,7 @@ ${record!.risk.trim()}
 
 ## Related issue
 
-${/#\d+/.test(record!.issue ?? "") ? record!.issue!.trim() : "Direct change: requested by the maintainer without an issue."}`;
+${issue ? `Closes #${/\d+$/.exec(issue)}` : /#\d+/.test(record!.issue ?? "") ? record!.issue!.trim() : "Direct change: requested by the maintainer without an issue."}`;
 }
 
 export type WorkerRequest = {
@@ -372,15 +375,63 @@ const isClaude = (model: string) => model.startsWith("claude");
 const quoted = (args: string[]) =>
   args.map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`).join(" ");
 
-// Claude Code needs the internet itself and can't run inside a sandbox that
-// also separates its commands. It gets tools that only read, and a shell whose
-// every command runs in its own sandbox, so nothing else can write.
+// Work from an issue runs whole in a sealed room. Otherwise Claude Code runs on
+// the host, where it can't separate its commands from inside a sandbox. It gets
+// tools that only read, and a shell whose every command runs in its own
+// sandbox, so nothing else can write.
 function claude(
-  { assignment, settings, directory, cwd, review }: WorkerRequest,
+  { assignment, settings, directory, cwd, token, review }: WorkerRequest,
   schema: string,
   session: string | null,
+  relay: { socket: string } | null,
 ) {
   const writes = !review && implementsChange(assignment.operation);
+  const args = (tools: string) => [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    // A worker could otherwise change its own settings.
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--dangerously-skip-permissions",
+    "--tools",
+    tools,
+    "--model",
+    assignment.model ?? settings.model,
+    "--effort",
+    settings.effort,
+    "--json-schema",
+    schema,
+    ...(session ? ["--resume", session] : []),
+  ];
+  const limits = {
+    CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    BASH_DEFAULT_TIMEOUT_MS: "600000",
+    BASH_MAX_TIMEOUT_MS: "1800000",
+  };
+  if (relay) {
+    const copy = dirname(cwd);
+    const sessions = writes ? join(copy, "home") : null;
+    if (sessions) mkdirSync(sessions, { recursive: true });
+    const evidence = review ? [review.diff, review.checkLog] : [];
+    return {
+      command: "bwrap",
+      args: claudeRoom(
+        {
+          read: [join(copy, "git"), ...evidence, ...(writes ? [] : [cwd])],
+          write: writes ? [cwd] : [],
+        },
+        sessions,
+        relay.socket,
+        { ...limits, ...offline },
+        args("Bash,Read,Edit,Write,Glob,Grep"),
+      ),
+      env: roomEnvironment(token),
+    };
+  }
   const temporary = join(directory, "tmp");
   mkdirSync(temporary, { recursive: true });
   const shell = join(directory, "shell");
@@ -394,33 +445,12 @@ function claude(
   });
   return {
     command: "claude",
-    args: [
-      "-p",
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      // A worker could otherwise change its own settings.
-      "--setting-sources",
-      "",
-      "--strict-mcp-config",
-      "--dangerously-skip-permissions",
-      "--tools",
-      "Bash,Read,Glob,Grep",
-      "--model",
-      assignment.model ?? settings.model,
-      "--effort",
-      settings.effort,
-      "--json-schema",
-      schema,
-      ...(session ? ["--resume", session] : []),
-    ],
+    args: args("Bash,Read,Glob,Grep"),
     env: {
+      ...environment(token),
       CLAUDE_CODE_SHELL_PREFIX: shell,
       CLAUDE_CODE_TMPDIR: temporary,
-      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
-      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-      BASH_DEFAULT_TIMEOUT_MS: "600000",
-      BASH_MAX_TIMEOUT_MS: "1800000",
+      ...limits,
     },
   };
 }
@@ -431,6 +461,18 @@ Change files with shell commands, which can write only in the current directory 
 
 // Resolves once the worker exits, with its own error when it failed.
 export async function launch(request: WorkerRequest): Promise<Failure | null> {
+  const relay = request.assignment.issue ? await openRelay() : null;
+  try {
+    return await start(request, relay);
+  } finally {
+    relay?.close();
+  }
+}
+
+async function start(
+  request: WorkerRequest,
+  relay: { socket: string } | null,
+): Promise<Failure | null> {
   const { assignment, settings, directory, cwd, review } = request;
   mkdirSync(directory, { recursive: true });
   const model = assignment.model ?? settings.model;
@@ -479,15 +521,17 @@ export async function launch(request: WorkerRequest): Promise<Failure | null> {
     "-o",
     join(directory, "output.json"),
   ];
+  if (relay && !isClaude(model))
+    throw new Error("work from an issue runs only in Claude Code");
   const { command, args, env } = isClaude(model)
-    ? claude(request, schemaText, session)
+    ? claude(request, schemaText, session, relay)
     : {
         command: "codex",
         args: session
           ? ["exec", "resume", ...options, session, "-"]
           : // A resumed thread keeps this choice, and Codex refuses it there.
             ["exec", "--no-subagents", ...options, "-"],
-        env: {},
+        env: environment(request.token),
       };
   const log = join(directory, "events.jsonl");
   const input = openSync(join(directory, "prompt.md"), "r");
@@ -497,7 +541,7 @@ export async function launch(request: WorkerRequest): Promise<Failure | null> {
   try {
     const child = spawn(command, args, {
       cwd,
-      env: { ...environment(request.token), ...env },
+      env,
       stdio: [input, output, errors],
       timeout: workerLimitMs,
     });
@@ -544,44 +588,52 @@ const isolated = [
 ];
 
 // Runs the check command over the committed copy. It may write there and to a
-// private /tmp, and sees no other `scriptorium` state.
+// private /tmp, and sees no other `scriptorium` state. Sealed, it sees nothing
+// else of the host either: it runs code that nobody has read.
 export function check(
   command: string,
   workspace: Workspace,
   home: string,
+  sealed: boolean,
 ): { passed: boolean; output: string } {
   const { tree } = workspace;
+  const corepack =
+    process.env.COREPACK_HOME ??
+    join(
+      process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"),
+      "node",
+      "corepack",
+    );
   const { status, stdout, stderr, error, signal } = spawnSync(
     "bwrap",
     [
-      ...isolated,
-      "--tmpfs",
-      home,
-      "--bind",
-      tree,
-      tree,
-      "--ro-bind",
-      workspace.git,
-      workspace.git,
-      "--clearenv",
+      ...(sealed
+        ? room({ read: [workspace.git], write: [tree] })
+        : [
+            ...isolated,
+            "--tmpfs",
+            home,
+            "--bind",
+            tree,
+            tree,
+            "--ro-bind",
+            workspace.git,
+            workspace.git,
+            "--clearenv",
+            "--setenv",
+            "PATH",
+            process.env.PATH ?? "/usr/bin:/bin",
+            // The host's installed package managers, which it can't download.
+            "--setenv",
+            "COREPACK_HOME",
+            corepack,
+          ]),
       "--setenv",
       "HOME",
       "/tmp",
       "--setenv",
       "CI",
       "1",
-      "--setenv",
-      "PATH",
-      process.env.PATH ?? "/usr/bin:/bin",
-      // The host's installed package managers, which it cannot download.
-      "--setenv",
-      "COREPACK_HOME",
-      process.env.COREPACK_HOME ??
-        join(
-          process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"),
-          "node",
-          "corepack",
-        ),
       ...Object.entries(offline).flatMap((entry) => ["--setenv", ...entry]),
       "--chdir",
       tree,
@@ -592,6 +644,7 @@ export function check(
     ],
     {
       encoding: "utf8",
+      env: roomEnvironment(),
       timeout: 10 * 60_000,
       maxBuffer: 64 * 1024 * 1024,
     },

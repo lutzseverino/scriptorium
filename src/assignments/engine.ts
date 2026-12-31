@@ -23,13 +23,7 @@ import {
   type Submission,
 } from "./store.ts";
 import { endRun, runProcesses } from "./worker.ts";
-import {
-  branchExists,
-  git,
-  onOrigin,
-  reclaim,
-  resolveRevision,
-} from "./workspace.ts";
+import { branchExists, git, onOrigin, resolveRevision } from "./workspace.ts";
 
 export class Refusal extends Error {}
 
@@ -131,7 +125,12 @@ export function submit(
   store: Store,
   session: string,
   input: Submission,
-  options: { local?: string; urgent?: boolean },
+  options: {
+    local?: string;
+    urgent?: boolean;
+    // Where it came from, and what to ask before any work starts.
+    issue?: { url: string; question: string | null };
+  },
 ): { assignment: Assignment; existing: boolean } {
   let target = "";
   if (options.local !== undefined)
@@ -259,6 +258,7 @@ export function submit(
       find(snapshot, id);
     }
     const now = new Date().toISOString();
+    const question = options.issue?.question;
     const assignment = write.insert({
       submission,
       target,
@@ -268,6 +268,7 @@ export function submit(
       brief: input.brief,
       branch: input.branch ?? null,
       deliver: input.deliver,
+      issue: options.issue?.url,
       // Its session belongs to this model's provider, whatever changes later.
       model: input.model ?? store.settings().model,
       base,
@@ -280,7 +281,7 @@ export function submit(
       createdAt: now,
       urgentSince: options.urgent ? now : null,
       hold: null,
-      state: "accepted",
+      state: question ? "needs_input" : "accepted",
       stop: null,
       instruction: null,
       workerSession: null,
@@ -298,6 +299,19 @@ export function submit(
       replies: [],
       closed: false,
     });
+    if (question) {
+      assignment.questions.push({
+        id: `${label(assignment.id)}.Q1`,
+        kind: "worker",
+        run: null,
+        recipient: "owner",
+        text: question,
+        options: [],
+        recommendation: null,
+        answer: null,
+      });
+      write.save(assignment);
+    }
     write.event(assignment.id, session, "accepted");
     return { assignment, existing: false };
   });
@@ -722,8 +736,7 @@ export function reply(
         assignment.closed = true;
         // Serialize cleanup with corrections that can reopen this root.
         for (const entry of scope(snapshot, assignment))
-          if (implementsChange(entry.operation) && settled(entry))
-            reclaim(store.workspace(entry.id));
+          if (settled(entry)) store.clear(entry.id);
       }
       assignment.replies.push({
         id: `${label(id)}.R${assignment.replies.length + 1}`,

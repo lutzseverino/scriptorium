@@ -65,9 +65,18 @@ export const onOrigin = (repository: string, branch: string) =>
     `refs/remotes/origin/${branch}`,
   ]) !== "";
 
-export function discard(workspace: Workspace): void {
-  for (const path of [workspace.tree, workspace.git])
+// Build tools can leave directories that even their owner can't empty.
+export function remove(path: string): void {
+  try {
     rmSync(path, { recursive: true, force: true });
+  } catch {
+    spawnSync("chmod", ["-R", "u+rwX", path]);
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
+export function discard(workspace: Workspace): void {
+  for (const path of [workspace.tree, workspace.git]) remove(path);
 }
 
 export function prepare(
@@ -76,20 +85,31 @@ export function prepare(
   branch: string | null,
   base: string,
   dependencies = repository,
+  alone = false,
 ): void {
   if (existsSync(`${workspace.git}/ready`))
     return provide(workspace, dependencies);
   // A copy interrupted while it was made holds no work yet.
   discard(workspace);
   mkdirSync(dirname(workspace.tree), { recursive: true });
-  git(repository, [
-    "clone",
-    "--quiet",
-    "--no-checkout",
-    `--separate-git-dir=${workspace.git}`,
-    repository,
-    workspace.tree,
-  ]);
+  if (alone) {
+    // A clone also brings other branches and whatever else was ever added.
+    git(repository, [
+      "init",
+      "--quiet",
+      `--separate-git-dir=${workspace.git}`,
+      workspace.tree,
+    ]);
+    carry(repository, workspace.git, base);
+  } else
+    git(repository, [
+      "clone",
+      "--quiet",
+      "--no-checkout",
+      `--separate-git-dir=${workspace.git}`,
+      repository,
+      workspace.tree,
+    ]);
   inside(workspace, [
     "checkout",
     "--quiet",
@@ -119,16 +139,6 @@ function* packagePaths(listing: string) {
       yield path.slice(0, -1);
 }
 
-export function reclaim(workspace: Workspace): void {
-  try {
-    if (!lstatSync(workspace.tree).isDirectory()) return;
-    for (const path of packagePaths(inside(workspace, ignored)))
-      rmSync(join(workspace.tree, path), { recursive: true, force: true });
-  } catch {
-    // Cleanup is best effort, including when a cancelled copy never started.
-  }
-}
-
 // Copies the repository's installed, ignored `node_modules`, since a worker has
 // no network to install them.
 function provide(workspace: Workspace, repository: string): void {
@@ -153,8 +163,23 @@ function provide(workspace: Workspace, repository: string): void {
   }
 }
 
-// Commits whatever the worker left and returns the head.
+// Commits whatever the worker left and returns the head. Git looks into a
+// repository inside the copy with that one's settings, which can name commands
+// to run, so each becomes ordinary files first.
 export function commit(workspace: Workspace, message: string): string {
+  execFileSync("find", [
+    workspace.tree,
+    "-mindepth",
+    "2",
+    "-name",
+    ".git",
+    "-prune",
+    "-exec",
+    "rm",
+    "-rf",
+    "{}",
+    "+",
+  ]);
   inside(workspace, ["add", "--all"]);
   if (inside(workspace, ["status", "--porcelain"]) !== "")
     inside(workspace, ["commit", "--quiet", "-m", message]);
@@ -178,18 +203,14 @@ export function publish(
   ]);
 }
 
-// Copies a commit from the private copy, without naming it.
-export function carry(
-  workspace: Workspace,
-  repository: string,
-  commit: string,
-): void {
-  git(repository, [
+// Copies a commit and its history between Git directories, without naming it.
+export function carry(from: string, to: string, commit: string): void {
+  git(to, [
     "fetch",
     "--quiet",
     "--no-tags",
     "--no-write-fetch-head",
-    workspace.git,
+    from,
     commit,
   ]);
 }
