@@ -15,6 +15,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "validate": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
+    "release:sync": "node scripts/release-schema.ts",
     "release:check": "node scripts/check-release-artifact.ts"
   },
   "dependencies": {

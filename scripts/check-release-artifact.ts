@@ -3,9 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Ajv, type AnySchemaObject } from "ajv";
-
-export const configurationSchemaUrl =
-  "https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v6.0.0/schemas/factory-configuration.schema.json";
+import { configurationSchemaUrl } from "./release-schema.ts";
 
 type ReadUrl = (url: string) => Promise<string>;
 
@@ -217,7 +215,7 @@ export async function checkReleaseArtifact(
   },
 ): Promise<void> {
   const location =
-    /^https:\/\/raw\.githubusercontent\.com\/lutzseverino\/scriptorium\/(scriptorium-v\d+\.\d+\.\d+)\/schemas\/factory-configuration\.schema\.json$/.exec(
+    /^https:\/\/raw\.githubusercontent\.com\/lutzseverino\/scriptorium\/((?:scriptorium-)?v\d+\.\d+\.\d+)\/schemas\/factory-configuration\.schema\.json$/.exec(
       schemaUrl,
     );
   assert.ok(location, "schema URL must name a Scriptorium release tag");

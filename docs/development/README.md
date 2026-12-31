@@ -96,9 +96,8 @@ references, inventory failures and removal races.
 `test/configuration-schema.test.ts` resolves the candidate release's schema and
 same-tag configuration and sandbox-image docs against the local tree, using
 Ajv to validate v2/v3 fixtures and invalid contracts. The host parser remains
-authoritative for label uniqueness and comment-template semantics. After
-publication, run `pnpm release:check <tag-pinned-schema-URL>` as the
-[release procedure](release.md) directs to verify public resolution.
+authoritative for label uniqueness and comment-template semantics. The Release
+workflow repeats the check against the public URLs after publication.
 
 The fast `test/agent-layer.test.ts` guard executes the install commands with
 spies, without Docker, network access, package installation or root access.
@@ -303,5 +302,4 @@ it does not demonstrate a live model's delivery decisions or publish a PR.
 
 ## Documents
 
-- [Release procedure](release.md): independent versioning, owner-only tag setup,
-  the release pull request, and publication and verification.
+- [Scriptorium releases](release.md): versioning, schema updates and verification.

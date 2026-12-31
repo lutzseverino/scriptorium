@@ -30,8 +30,9 @@ configuration example below:
 "$schema": "https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v6.0.0/schemas/factory-configuration.schema.json"
 ```
 
-The public schema is pinned to the shipping release; its description links
-that same tag's configuration and sandbox-image documentation. The host
+Pin the schema to the release you use. New releases use `vX.Y.Z` and older
+releases keep their `scriptorium-vX.Y.Z` tags. The schema description links
+to that tag's configuration and sandbox-image documentation. The host
 accepts a non-empty trimmed string as metadata without fetching it or changing
 the selected version's behavior. Every other field retains its version's
 validation. The schema checks structure; the host additionally checks label

@@ -18,10 +18,9 @@ priority nor the group overrides a gate, hold or readiness requirement.
 
 ## Install and start
 
-The owner must set up the `scriptorium-v*` tag ruleset before the first host
-installation, as the [release procedure](../development/release.md) describes.
-Install pnpm 11 (the package pins 11.28.8), then check out a Scriptorium release tag (`scriptorium-vX.Y.Z`) of
-`lutzseverino/scriptorium`, then from the checkout's root install the runtime
+Install pnpm 11 and check out a release of `lutzseverino/scriptorium`.
+New tags use `vX.Y.Z`. Older `scriptorium-vX.Y.Z` tags still work.
+From the checkout's root, install the runtime
 dependencies and start the process with the host configuration's path:
 
 ```sh
@@ -219,8 +218,7 @@ defaults for them, but the factory reads only this file.
 V5 adds the optional host fields `models.alternatives` and
 `actionRequestJournalConsumed`. Under the release policy, a host schema change
 requires a major version even when the new fields are optional. A host pinned
-to v4 must deliberately promote v5; planning or merging its release candidate
-does not authorize publication or a live host edit.
+to v4 must deliberately promote v5.
 
 1. Review the [model selection migration](#migrating-from-the-original-191-selection)
    before promotion. Initial implementation and hand-backs now honor strict

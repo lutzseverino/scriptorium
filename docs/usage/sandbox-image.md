@@ -156,4 +156,4 @@ builder's old cache, under
 [sandbox image retention](host.md#sandbox-image-retention).
 
 A breaking change to this contract requires a new factory major under the
-[release procedure](../development/release.md#choose-the-version).
+[versioning rules](../development/release.md#choose-the-version).

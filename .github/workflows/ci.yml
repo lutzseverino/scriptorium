@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   pull_request:
   push:
     branches: [main]
@@ -36,6 +37,7 @@ jobs:
         run: pnpm validate
 
   test:
+    permissions: {}
     name: Test
     if: always()
     needs: runtime

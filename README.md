@@ -17,7 +17,8 @@ a sandbox, a container built from the repository's own
 toolchain image with the factory's agent layer of Git, the GitHub CLI and the
 agent CLIs on top. A provider is an agent CLI and the subscription behind it,
 such as Claude Code or Codex. Releases are published here as
-`scriptorium-vX.Y.Z` tags. The stream began in Repo Canon, the shared repository
+`vX.Y.Z` tags. Earlier releases keep their `scriptorium-vX.Y.Z` tags.
+The stream began in Repo Canon, the shared repository
 conventions this repository follows, where Scriptorium lived until
 `scriptorium-v1.0.5`.
 
