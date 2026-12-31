@@ -2153,9 +2153,15 @@ test(
     w.git("rm", "--quiet", "--cached", "private");
     rmSync(w.path("repository/private"));
     // The check runs the worker's code, and its output goes back to a worker.
+    const bundle = "/etc/ssl/certs/ca-certificates.crt";
+    const checkCertificates = existsSync(bundle)
+      ? `test "$(ls -A /etc/ssl)" = 'certs\nopenssl.cnf' &&
+         test "$(ls -A /etc/ssl/certs)" = ca-certificates.crt &&
+         cat ${bundle} >/dev/null && test ! -w ${bundle}`
+      : `test "$(ls -A /etc/ssl)" = openssl.cnf`;
     w.configure(
       `test -f good && ! cat ${w.secret} && ! grep -z TOKEN /proc/1/environ &&
-       test "$(ls -A /etc/ssl)" = openssl.cnf &&
+       ${checkCertificates} &&
        cat /etc/ssl/openssl.cnf >/dev/null && test ! -w /etc/ssl/openssl.cnf &&
        git log -1 && ! git cat-file -e ${unpublished}`,
     );

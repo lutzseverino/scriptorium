@@ -47,7 +47,8 @@ bubblewrap. It contains:
 
 - The programs in `/usr` and `/opt`, read-only. Keep secrets out of those.
 - A few public files from `/etc`, read-only. From `/etc/ssl`, the room gets
-  only `openssl.cnf` when present.
+  only `openssl.cnf` and the public CA bundle `certs/ca-certificates.crt`,
+  each when present.
 - The private copy of the repository, with the installed `node_modules` and the
   history of its own commit, without other branches.
 - A home and `/tmp` that start empty.

@@ -36,6 +36,7 @@ export function room(paths: { read: string[]; write: string[] }): string[] {
       "ld.so.cache",
       "alternatives",
       "ssl/openssl.cnf",
+      "ssl/certs/ca-certificates.crt",
     ].flatMap((name) => ["--ro-bind-try", `/etc/${name}`, `/etc/${name}`]),
     "--proc",
     "/proc",
