@@ -4,6 +4,7 @@
 // run token, so a runner replaced by recovery or cancellation changes nothing.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import * as delivery from "./delivery.ts";
 import { dispatch } from "./dispatch.ts";
 import { find } from "./schedule.ts";
 import {
@@ -12,6 +13,7 @@ import {
   openStore,
   type Assignment,
   type Change,
+  type Review,
   type Run,
   type Store,
 } from "./store.ts";
@@ -21,10 +23,13 @@ import {
   readOutput,
   readReview,
   startedSession,
+  type Failure,
 } from "./worker.ts";
 import {
+  carry,
   commit,
   discard,
+  moveTo,
   prepare,
   publish,
   resolveRevision,
@@ -33,7 +38,7 @@ import {
 
 const [home, id, token] = process.argv.slice(2);
 const store = openStore(home);
-let finish: Change<void> | undefined;
+let finish: Change<unknown> | undefined;
 try {
   finish = await execute(store, Number(id), token);
 } finally {
@@ -64,6 +69,150 @@ async function execute(store: Store, id: number, token: string) {
       return `stopped: ${reason}`;
     });
 
+  // It frees its slot and carries on from here once the time has come.
+  const pause = (reason: string, detail: string, until: string) =>
+    record((assignment, run) => {
+      assignment.state = "accepted";
+      assignment.recovering = true;
+      assignment.pause = { reason, detail, until };
+      run.outcome = reason;
+      run.endedAt = new Date().toISOString();
+      return `${reason} until ${until}`;
+    });
+  const pauseOrStop = (reason: string, { message, until }: Failure) =>
+    until ? pause("usage_limit", message, until) : stop(reason, message);
+
+  // Checks a commit of the assignment's private copy in a disposable one.
+  const checkCopy = (
+    assignment: Assignment,
+    directory: string,
+    head: string,
+  ) => {
+    const checking = {
+      tree: join(directory, "checking", "repository"),
+      git: join(directory, "checking", "git"),
+    };
+    try {
+      discard(checking);
+      prepare(checking, store.workspace(id).git, null, head, assignment.target);
+      return check(assignment.check!, checking, store.home);
+    } finally {
+      discard(checking);
+    }
+  };
+
+  const checksFailed = (
+    assignment: Assignment,
+    run: Run,
+    directory: string,
+    output: string,
+  ) => {
+    assignment.checks = "failed";
+    return failed(
+      assignment,
+      run,
+      "checks_failed",
+      `The check \`${assignment.check}\` failed on your change. Fix the cause within the assignment.\n\n\`\`\`\n${output.slice(-6000)}\n\`\`\``,
+      `The check failed again. Read ${join(directory, "checks.log")}. If the change isn't at fault, a plain resume reruns only the check.`,
+    );
+  };
+
+  // Puts the checked and reviewed head on its branch of `origin`, first
+  // moving it onto whatever landed there meanwhile.
+  const push = (
+    assignment: Assignment,
+    directory: string,
+  ): Change<unknown> | undefined => {
+    const { target } = assignment;
+    const branch = assignment.deliver!;
+    const later = (detail: string) => {
+      const until = new Date(Date.now() + 2 * 60_000).toISOString();
+      pause("push_waiting", `The push to ${branch} waits: ${detail}`, until);
+    };
+    const first = store
+      .read()
+      .assignments.find(
+        (entry) =>
+          assignment.dependsOn.includes(entry.id) &&
+          entry.state !== "completed",
+      );
+    if (first) return void later(`${label(first.id)} comes first`);
+    try {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const base = assignment.baseRevision!;
+        const head = assignment.head!;
+        const tip = delivery.fetchTip(target, branch);
+        if (!delivery.contains(target, tip, head)) {
+          if (delivery.parent(target, head) !== tip) {
+            const { commit, conflicts } = delivery.rebase(target, {
+              base,
+              head,
+              tip,
+            });
+            moveTo(store.workspace(id), target, commit);
+            const changed = !delivery.sameFiles(target, commit, head);
+            const checked =
+              conflicts === null && changed
+                ? checkCopy(assignment, directory, commit)
+                : null;
+            if (checked)
+              writeFileSync(join(directory, "checks.log"), checked.output);
+            const move: Update = (assignment, run) => {
+              assignment.baseRevision = tip;
+              assignment.head = commit;
+              run.revision = commit;
+              return `moved onto ${branch} at ${tip}`;
+            };
+            if (conflicts !== null || checked?.passed === false)
+              return update((assignment, run) => {
+                move(assignment, run);
+                assignment.pushPending = false;
+                if (checked)
+                  return checksFailed(
+                    assignment,
+                    run,
+                    directory,
+                    checked.output,
+                  );
+                assignment.checks = null;
+                assignment.state = "accepted";
+                assignment.instruction = `${branch} changed while you worked, and your change conflicts with it. The current directory now holds the new ${branch} with your change on top and conflict markers where they collide. Resolve them so that both changes keep their purpose. If they can't both hold, ask.\n\n${conflicts}`;
+                run.outcome = "conflict";
+                run.endedAt = new Date().toISOString();
+                return `conflicts with ${branch} at ${tip}`;
+              });
+            assignment = record(move);
+          }
+          const markers = delivery.leftoverMarkers(
+            target,
+            tip,
+            assignment.head!,
+          );
+          if (markers.length) {
+            stop("conflict_markers", markers.join("\n"));
+            return;
+          }
+          if (!delivery.push(target, branch, assignment.head!)) continue;
+        }
+        moveTo(store.workspace(id), target, assignment.head!);
+        record((assignment, run) => {
+          assignment.pushPending = false;
+          assignment.state = "completed";
+          run.outcome = "completed";
+          run.revision = assignment.head;
+          run.endedAt = new Date().toISOString();
+          return `pushed ${assignment.head} to ${branch}`;
+        });
+        return;
+      }
+      later("it keeps moving");
+    } catch (error) {
+      const { message } = error as Error;
+      if (error instanceof delivery.Unreachable) later(message);
+      else stop("push_refused", message);
+    }
+  };
+
   const failed = (
     assignment: Assignment,
     run: Run,
@@ -85,7 +234,10 @@ async function execute(store: Store, id: number, token: string) {
     return `${reason} at ${assignment.head}; stopped after ${assignment.failedAttempts} failed attempts`;
   };
 
-  const review = async (assignment: Assignment, directory: string) => {
+  const review = async (
+    assignment: Assignment,
+    directory: string,
+  ): Promise<Change<unknown> | undefined> => {
     const pair = { base: assignment.baseRevision!, head: assignment.head! };
     const combined = assignment.operation === "implement_and_review";
     const source = combined ? store.workspace(id).git : assignment.target;
@@ -139,20 +291,23 @@ async function execute(store: Store, id: number, token: string) {
       const advice =
         failure === null ? readReview(reviewDirectory, pair) : null;
       if (!advice) {
-        stop(
+        pauseOrStop(
           "review_pending",
-          failure ?? "the reviewer returned no valid review of this change",
+          failure ?? {
+            message: "the reviewer returned no valid review of this change",
+            until: null,
+          },
         );
         return;
       }
-      record((current, run) => {
+      const reviewed = update((current, run) => {
         if (
           current.baseRevision !== pair.base ||
           current.head !== pair.head ||
           !current.reviewPending
         )
           throw new Error("the pair awaiting review changed");
-        if (combined)
+        if (combined && !current.deliver)
           publish(
             store.workspace(id),
             current.target,
@@ -164,12 +319,22 @@ async function execute(store: Store, id: number, token: string) {
         current.reviewPending = false;
         current.checks = checks;
         if (!combined) current.result = advice.summary;
-        current.state = "completed";
         run.revision = pair.head;
-        run.outcome = "completed";
+        const event = `reviewed ${pair.base}..${pair.head}`;
+        if (current.deliver && !advice.findings.length) {
+          current.pushPending = true;
+          return event;
+        }
+        current.state = current.deliver ? "accepted" : "completed";
+        if (current.deliver) current.instruction = weigh(advice);
+        run.outcome = current.deliver ? "reviewed" : "completed";
         run.endedAt = new Date().toISOString();
-        return `reviewed ${pair.base}..${pair.head}`;
+        return event;
       });
+      // The writer's next run must start in the transaction that asks for it.
+      if (assignment.deliver && advice.findings.length) return reviewed;
+      const current = store.change(reviewed);
+      return current.pushPending ? push(current, directory) : undefined;
     } catch (error) {
       stop("review_pending", (error as Error).message);
     } finally {
@@ -183,16 +348,14 @@ async function execute(store: Store, id: number, token: string) {
     const directory = store.runDirectory(id, run.number);
     mkdirSync(directory, { recursive: true });
     const workspace = store.workspace(id);
-    if (assignment.reviewPending) {
-      await review(assignment, directory);
-      return;
-    }
+    if (assignment.pushPending) return push(assignment, directory);
+    if (assignment.reviewPending) return await review(assignment, directory);
     const writes = implementsChange(assignment.operation);
     const combined = assignment.operation === "implement_and_review";
     let cwd = assignment.target || directory;
     if (writes) {
       const base = assignment.baseRevision ?? baseOf(store, assignment);
-      prepare(workspace, assignment.target, assignment.branch!, base);
+      prepare(workspace, assignment.target, assignment.branch, base);
       cwd = workspace.tree;
       assignment = record((assignment) => {
         assignment.baseRevision = base;
@@ -216,7 +379,10 @@ async function execute(store: Store, id: number, token: string) {
         return "worker ended";
       });
       if (readOutput(directory) === null) {
-        stop("worker_failed", failure ?? "the worker returned no result");
+        pauseOrStop(
+          "worker_failed",
+          failure ?? { message: "the worker returned no result", until: null },
+        );
         return;
       }
     }
@@ -257,38 +423,25 @@ async function execute(store: Store, id: number, token: string) {
       stop("no_change", output.summary);
       return;
     }
-    const checking = combined
-      ? {
-          tree: join(directory, "checking", "repository"),
-          git: join(directory, "checking", "git"),
-        }
-      : workspace;
-    const checked = (() => {
-      if (!combined) return check(assignment.check!, workspace, store.home);
-      try {
-        discard(checking);
-        prepare(checking, workspace.git, null, head, assignment.target);
-        return check(assignment.check!, checking, store.home);
-      } finally {
-        discard(checking);
-      }
-    })();
+    // Advice that changed nothing leaves the checked commit as it was.
+    const same =
+      assignment.review && assignment.checks === "passed" && assignment.head;
+    const checked =
+      same === head
+        ? { passed: true, output: "Unchanged since its last check." }
+        : combined
+          ? checkCopy(assignment, directory, head)
+          : check(assignment.check!, workspace, store.home);
     writeFileSync(join(directory, "checks.log"), checked.output);
     if (!checked.passed) {
       return update((assignment, run) => {
         assignment.head = head;
-        assignment.checks = "failed";
         assignment.result = output.summary;
-        return failed(
-          assignment,
-          run,
-          "checks_failed",
-          `The check \`${assignment.check}\` failed on your change. Fix the cause within the assignment.\n\n\`\`\`\n${checked.output.slice(-6000)}\n\`\`\``,
-          `The check failed again. Read ${join(directory, "checks.log")}. If the change isn't at fault, a plain resume reruns only the check.`,
-        );
+        return checksFailed(assignment, run, directory, checked.output);
       });
     }
     // One review per assignment: a correction only repeats the check.
+    if (assignment.deliver) carry(workspace, assignment.target, head);
     if (combined && !assignment.review) {
       assignment = record((assignment, run) => {
         assignment.head = head;
@@ -298,8 +451,17 @@ async function execute(store: Store, id: number, token: string) {
         run.revision = head;
         return `checked ${head}; review pending`;
       });
-      await review(assignment, directory);
-      return;
+      return await review(assignment, directory);
+    }
+    if (assignment.deliver) {
+      assignment = record((assignment) => {
+        assignment.head = head;
+        assignment.checks = "passed";
+        assignment.result = output.summary;
+        assignment.pushPending = true;
+        return `checked ${head}; push pending`;
+      });
+      return push(assignment, directory);
     }
     try {
       publish(workspace, assignment.target, assignment.branch!, head);
@@ -323,7 +485,24 @@ async function execute(store: Store, id: number, token: string) {
   }
 }
 
+function weigh({ summary, findings }: Review): string {
+  const points = findings.map(
+    ({ requirement, reproduce, expected }) =>
+      `- Failed requirement: ${requirement}\n  Reproduce: ${reproduce}\n  Expected: ${expected}`,
+  );
+  return `A fresh reviewer read your change once. This is advice, and nobody reads the change again: once the check passes, it goes out. Weigh each point yourself. Fix what someone will realistically meet and decline the rest. In \`summary\`, describe the whole change, then what you declined and why.\n\n${summary}\n\n${points.join("\n")}`;
+}
+
 function baseOf(store: Store, assignment: Assignment): string {
+  if (assignment.deliver && !assignment.base) {
+    try {
+      return delivery.fetchTip(assignment.target, assignment.deliver);
+    } catch {
+      // Start from the last known state. The push catches up.
+      const known = `refs/remotes/origin/${assignment.deliver}`;
+      return resolveRevision(assignment.target, known);
+    }
+  }
   const base = assignment.base ?? "HEAD";
   const source = /^A(\d+)$/.exec(base);
   return resolveRevision(

@@ -31,7 +31,11 @@ import {
   progressing,
 } from "../src/assignments/schedule.ts";
 import { openStore, type Assignment } from "../src/assignments/store.ts";
-import { readReview, runProcesses } from "../src/assignments/worker.ts";
+import {
+  limitReset,
+  readReview,
+  runProcesses,
+} from "../src/assignments/worker.ts";
 
 const cases: [string, TestOptions, TestFn][] = [];
 
@@ -92,7 +96,9 @@ if (schema.properties.findings) {
   return;
 }
 // Told nothing, it claims success without a change.
-const action = prompt.match(/do: .*/g)?.at(-1).slice(4) ?? "say nothing";
+const action = prompt.includes("conflict markers")
+  ? "write good both"
+  : (prompt.match(/do: .*/g)?.at(-1).slice(4) ?? "say nothing");
 const finish = (output) => writeFileSync(args[args.indexOf("-o") + 1], JSON.stringify({ summary: "did it", commit: "feat: change", question: null, outcome: "completed", ...output }));
 const [verb, name, ...content] = action.split(" ");
 if (verb === "write") { writeFileSync(name, content.join(" ")); finish({}); }
@@ -100,6 +106,29 @@ if (verb === "ask") finish({ outcome: "needs_input", question: { text: "Which?",
 if (verb === "say") finish({ summary: name });
 if (verb === "sleep") { writeFileSync("started", ""); setTimeout(() => finish({}), 60000); }
 if (verb === "fail") process.exit(1);
+`;
+
+// Writes through the shell it is given, as Claude Code does.
+const claude = `#!/usr/bin/env node
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+const prompt = readFileSync(0, "utf8");
+const say = (event) => console.log(JSON.stringify(event));
+appendFileSync(process.env.HOME + "/launches", JSON.stringify({ prompt, args }) + "\\n");
+say({ type: "system", subtype: "init", session_id: "claude-1" });
+if (existsSync(process.env.HOME + "/limited")) {
+  say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: Date.now() / 1000 + 3600 } });
+  say({ type: "result", is_error: true, result: "You've hit your session limit" });
+  process.exit(1);
+}
+const shell = (command) => spawnSync(process.env.CLAUDE_CODE_SHELL_PREFIX, [command], { encoding: "utf8" });
+const wrote = shell("printf yes > good");
+const outside = shell("echo no > " + process.env.HOME + "/outside");
+const online = shell("node -e 'process.exit(Object.keys(os.networkInterfaces()).length > 1 ? 0 : 1)'");
+const service = shell("test -e /run/user || test -e /run/systemd");
+const summary = [wrote, outside, online, service].map(({ status }) => status === 0).join(" ");
+say({ type: "result", is_error: false, structured_output: { outcome: "completed", summary, commit: "feat: change", question: null } });
 `;
 
 const checksRun =
@@ -128,7 +157,8 @@ function world(t: TestContext) {
   const path = (name: string) => join(root, name);
   for (const name of ["bin", "home", "repository"]) mkdirSync(path(name));
   writeFileSync(path("bin/codex"), worker);
-  chmodSync(path("bin/codex"), 0o755);
+  writeFileSync(path("bin/claude"), claude);
+  for (const name of ["codex", "claude"]) chmodSync(path(`bin/${name}`), 0o755);
   const git = (...args: string[]) =>
     execFileSync("git", args, {
       cwd: path("repository"),
@@ -1281,4 +1311,401 @@ test("wait surfaces a check retry stranded without a worker", (t) => {
   const queued = w.ok(["wait", "A1"]);
   assert.equal(queued.next.reason, "blocked");
   assert.equal(queued.failedAttempts, 1);
+});
+
+// A repository whose origin another writer can move.
+function deliveryWorld(t: TestContext) {
+  const w = world(t);
+  const origin = w.path("origin.git");
+  w.git("init", "--quiet", "--bare", "--initial-branch=main", origin);
+  w.git("remote", "add", "origin", origin);
+  w.git("push", "--quiet", "origin", "main");
+  const other = w.path("other");
+  w.git("clone", "--quiet", origin, other);
+  return {
+    ...w,
+    origin,
+    onMain: (...args: string[]) => w.git("-C", origin, ...args),
+    // Lands somebody else's change.
+    land: (name: string, content: string) => {
+      w.git("-C", other, "pull", "--quiet", "--rebase");
+      writeFileSync(join(other, name), content);
+      w.git("-C", other, "add", ".");
+      w.git("-C", other, "commit", "--quiet", "-m", `other ${name}`);
+      w.git("-C", other, "push", "--quiet", "origin", "main");
+    },
+    deliver: (action: string, more: object = {}) =>
+      w.submit(
+        w.submission(action, {
+          operation: "implement_and_review",
+          branch: undefined,
+          deliver: "main",
+          check: "test -f good && echo review evidence",
+          ...more,
+        }),
+      ).assignment as string,
+    // Withdraws or restores worker slots.
+    slots: (workers: number) =>
+      writeFileSync(w.path("state/config.json"), JSON.stringify({ workers })),
+    // Lets a pause end now.
+    expire: (id: string) => {
+      const database = new DatabaseSync(w.path("state/assignments.sqlite"));
+      database
+        .prepare(
+          "UPDATE assignments SET document = json_set(document, '$.pause.until', '2020-01-01') WHERE id = ?",
+        )
+        .run(Number(id.slice(1)));
+      database.close();
+    },
+    // What the timer runs.
+    tick: () => w.plain(["tick"]),
+  };
+}
+
+test(
+  "reviewed work lands on origin's main as one commit",
+  needsSandbox,
+  (t) => {
+    const w = deliveryWorld(t);
+    writeFileSync(w.path("repository/draft"), "somebody else's edit");
+    const before = w.git("rev-parse", "main");
+    const id = w.deliver("write good yes", {
+      check: "test -f good && ls >> $PWD/../seen; echo review evidence",
+    });
+    const done = w.ok(["wait", id]);
+    assert.equal(done.state, "completed", done.next?.instruction);
+    assert.equal(done.attempts.length, 1);
+    assert.equal(w.onMain("rev-parse", "main"), done.head);
+    assert.equal(w.onMain("rev-parse", "main^"), before);
+    assert.equal(w.onMain("log", "-1", "--format=%s", "main"), "feat: change");
+    // The requester's checkout and branches stay as they were.
+    assert.equal(w.git("rev-parse", "main"), before);
+    assert.equal(w.git("branch", "--format=%(refname:short)"), "main");
+    assert.equal(w.git("status", "--porcelain"), "?? draft");
+
+    // A correction afterwards goes on top.
+    w.land("later", "x");
+    w.ok(["resume", id, "--text", "do: write good corrected"]);
+    const corrected = w.ok(["wait", id]);
+    assert.equal(corrected.state, "completed", corrected.next?.instruction);
+    assert.equal(w.onMain("show", "main:good"), "corrected");
+    assert.equal(w.onMain("rev-list", "--count", "main"), "4");
+  },
+);
+
+test("the writer weighs the advice once before the push", needsSandbox, (t) => {
+  const w = deliveryWorld(t);
+  writeFileSync(w.path("home/review-action"), "fault");
+  const id = w.deliver("write good yes");
+  const done = w.ok(["wait", id]);
+  assert.equal(done.state, "completed", done.next?.instruction);
+  assert.equal(done.attempts.length, 2);
+  assert.match(done.attempts[1].instruction, /return receipts/);
+  assert.equal(done.review.findings.length, 1);
+  assert.equal(w.onMain("show", "main:good"), "fixed");
+  assert.equal(w.onMain("rev-list", "--count", "main"), "2");
+  // The writer, one reviewer and the writer again.
+  assert.equal(w.launches().length, 3);
+});
+
+test(
+  "a main that moved is checked again, and a conflict returns to the writer",
+  needsSandbox,
+  async (t) => {
+    const w = deliveryWorld(t);
+    // The first check waits until somebody else has landed.
+    const gate = "until test -f base.txt; do sleep 0.1; done";
+    const id = w.deliver("write good yes", {
+      check: `${gate}; test ! -f broken && test -f good && echo review evidence`,
+      base: "main",
+    });
+    w.land("unrelated", "x");
+    const merged = w.ok(["wait", id]);
+    assert.equal(merged.state, "completed", merged.next?.instruction);
+    assert.equal(w.onMain("show", "main:unrelated"), "x");
+    assert.equal(w.onMain("show", "main:good"), "yes");
+
+    const start = w.git("rev-parse", "main");
+    w.land("good", "theirs\n");
+    const second = w.deliver("write good mine", { base: start });
+    const done = w.ok(["wait", second]);
+    assert.equal(done.state, "completed", done.next?.instruction);
+    assert.deepEqual(
+      done.attempts.map(({ outcome }: { outcome: string }) => outcome),
+      ["conflict", "completed"],
+    );
+    assert.match(done.attempts[1].instruction, /CONFLICT.*good/);
+    assert.equal(done.failedAttempts, 0);
+    assert.equal(w.onMain("show", "main:good"), "both");
+
+    // Fine alone, but not together with what landed.
+    w.land("broken", "x");
+    const third = w.deliver("write new yes", {
+      base: start,
+      check: "test ! -f broken && echo review evidence",
+    });
+    const failed = w.ok(["wait", third]);
+    assert.equal(failed.next.reason, "checks_failed");
+    assert.throws(() => w.onMain("show", "main:new"));
+  },
+);
+
+test("an unreachable origin holds back only the push", needsSandbox, (t) => {
+  const w = deliveryWorld(t);
+  w.git("remote", "set-url", "origin", "https://127.0.0.1:1/x.git");
+  const first = w.deliver("write good yes");
+  const held = w.ok(["wait", first]);
+  assert.equal(held.next.reason, "push_waiting");
+  assert.equal(held.pushPending, true);
+  assert.equal(held.failedAttempts, 0);
+  // Work on top of it carries on.
+  const second = w.deliver("write more yes", { base: first });
+  assert.equal(w.ok(["wait", second]).pushPending, true);
+  assert.equal(w.ok(["show", second]).review.findings.length, 0);
+
+  w.git("remote", "set-url", "origin", w.origin);
+  w.tick();
+  assert.equal(w.ok(["show", first]).next, null);
+  for (const id of [first, second]) {
+    w.expire(id);
+    w.tick();
+    const done = w.ok(["wait", id]);
+    assert.equal(done.state, "completed", done.next?.instruction);
+    assert.equal(done.attempts.length, 1);
+  }
+  assert.equal(w.onMain("show", "main:more"), "yes");
+  assert.equal(w.onMain("rev-list", "--count", "main"), "3");
+});
+
+test(
+  "a push that is refused, or already arrived, is not repeated",
+  needsSandbox,
+  (t) => {
+    const w = deliveryWorld(t);
+    const hook = join(w.origin, "hooks/pre-receive");
+    writeFileSync(hook, "#!/bin/sh\necho no thanks >&2\nexit 1\n");
+    chmodSync(hook, 0o755);
+    const id = w.deliver("write good yes");
+    const refused = w.ok(["wait", id]);
+    assert.equal(refused.next.reason, "push_refused");
+    assert.match(refused.next.instruction, /no thanks/);
+
+    // As if the runner died between the push and its record.
+    rmSync(hook);
+    w.git("push", "--quiet", "origin", `${refused.head}:main`);
+    w.land("later", "x");
+    w.ok(["resume", id]);
+    const done = w.ok(["wait", id]);
+    assert.equal(done.state, "completed", done.next?.instruction);
+    assert.equal(done.head, refused.head);
+    assert.equal(w.onMain("rev-list", "--count", "main"), "3");
+    // Only the requested branch goes out, whatever the requester's settings.
+    w.git("config", "push.followTags", "true");
+    w.git("tag", "-a", "-m", "private", "private", "main");
+    w.ok(["resume", id, "--text", "do: write good again"]);
+    assert.equal(w.ok(["wait", id]).state, "completed");
+    assert.equal(w.onMain("show", "main:good"), "again");
+    assert.equal(w.onMain("tag"), "");
+  },
+);
+
+test("deliver is refused where it cannot work", (t) => {
+  const w = world(t);
+  const more = { operation: "implement_and_review", deliver: "main" };
+  assert.match(
+    w.refuse(w.submission("write good yes", { ...more, branch: undefined })),
+    /origin has no branch main/,
+  );
+  assert.match(
+    w.refuse(w.submission("write good yes", more)),
+    /takes the place of branch/,
+  );
+  assert.match(
+    w.refuse(w.submission("write good yes", { deliver: "main" })),
+    /needs implement_and_review/,
+  );
+});
+
+test("a tick continues lost work and gives up on work that keeps dying", async (t) => {
+  const w = world(t);
+  const work = { operation: "run", branch: undefined, check: undefined };
+  mkdirSync(w.path("state"), { recursive: true });
+  openStore(w.path("state")).close();
+  const database = new DatabaseSync(w.path("state/assignments.sqlite"));
+  const lose = async (id: number, recoveries: number) => {
+    const row = database
+      .prepare("SELECT document FROM assignments WHERE id = ?")
+      .get(id)!;
+    const [{ token }] = JSON.parse(row.document as string).runs;
+    // Its worker has started its session, which recovery continues.
+    const events = w.path(`state/runs/A${id}/1/events.jsonl`);
+    while (!existsSync(events) || !readFileSync(events, "utf8"))
+      await delay(100);
+    for (const process_ of runProcesses(token)) process.kill(process_, 9);
+    // A run that only just started may not have its process yet.
+    database
+      .prepare(
+        "UPDATE assignments SET document = json_set(document, '$.runs[0].startedAt', '2020-01-01', '$.runs[0].recoveries', ?) WHERE id = ?",
+      )
+      .run(recoveries, id);
+  };
+  try {
+    w.submit(w.submission("sleep", work));
+    await lose(1, 2);
+    w.plain(["tick"]);
+    const continued = w.ok(["wait", "A1"]);
+    assert.equal(continued.state, "completed", continued.next?.instruction);
+    assert.equal(continued.attempts.length, 1);
+
+    w.submit(w.submission("sleep", work));
+    await lose(2, 3);
+    w.plain(["tick"]);
+    assert.equal(w.ok(["show", "A2"]).next.reason, "interrupted");
+  } finally {
+    database.close();
+  }
+});
+
+test("a tick wakes an idle conversation once per thing it owes", (t) => {
+  const w = world(t);
+  const thread = (value: object, text = "") =>
+    writeFileSync(
+      w.path("home/thread"),
+      JSON.stringify({
+        thread: { status: "idle", pendingRequestCount: 0, ...value },
+        messages: [{ role: "assistant", text }],
+      }),
+    );
+  writeFileSync(
+    w.path("bin/t3"),
+    `#!/bin/sh
+if [ "$2" = send ]; then echo "$3 $4" >> "$HOME/sent"; else cat "$HOME/thread"; fi
+`,
+  );
+  chmodSync(w.path("bin/t3"), 0o755);
+  const sent = () =>
+    existsSync(w.path("home/sent"))
+      ? readFileSync(w.path("home/sent"), "utf8").trim().split("\n")
+      : [];
+  const session = "t3:thread:1";
+  const outcome = w.submission("say root", {
+    operation: "outcome",
+    branch: undefined,
+    check: undefined,
+  });
+  w.ok(["submit", "--input", "-"], outcome, session);
+  for (const busy of [
+    { activeRunId: "run" },
+    { pendingRequestCount: 1 },
+    { snoozed: true },
+  ]) {
+    thread(busy);
+    w.plain(["tick"]);
+  }
+  assert.deepEqual(sent(), []);
+  thread({});
+  w.plain(["tick"]);
+  w.plain(["tick"]);
+  assert.equal(sent().length, 1);
+  assert.match(sent()[0], /^thread:1 Scriptorium wake for A1\./);
+
+  // Something new wakes it again. Settling one thing repeats no other.
+  const child = w.submission("say it", {
+    root: "A1",
+    operation: "run",
+    branch: undefined,
+    check: undefined,
+  });
+  w.ok(["submit", "--input", "-"], child, session);
+  w.ok(["wait", "A2"]);
+  w.plain(["tick"]);
+  w.plain(["tick"]);
+  assert.equal(sent().length, 2);
+  w.ok(["handled", "A2", "--if-current", "1"], undefined, session);
+  w.plain(["tick"]);
+  assert.equal(sent().length, 2);
+
+  // A question for the owner is theirs to answer.
+  w.ok(["ask", "A1", "--text", "Which?"], undefined, session);
+  w.plain(["tick"]);
+  assert.equal(sent().length, 2);
+  w.ok(["answer", "A1.Q1", "--text", "This"], undefined, session);
+  w.ok(["reply", "A1", "--closing", "--text", "All done"], undefined, session);
+
+  // A reply that is visible in the conversation counts as delivered.
+  thread({}, "All done\n");
+  w.plain(["tick"]);
+  assert.equal(w.ok(["show", "A1"]).closingReply, "delivered");
+  assert.equal(sent().length, 2);
+});
+
+test(
+  "Claude works in its own sandbox and waits out a usage limit",
+  needsSandbox,
+  (t) => {
+    const w = deliveryWorld(t);
+    writeFileSync(w.path("home/limited"), "");
+    w.submit(
+      w.submission("anything", { model: "claude-test", check: "test -f good" }),
+    );
+    const limited = w.ok(["wait", "A1"]);
+    assert.equal(limited.next.reason, "usage_limit");
+    assert.equal(limited.failedAttempts, 0);
+    const wait = Date.parse(limited.pause.until) - Date.now();
+    assert.ok(wait > 3_500_000 && wait <= 3_600_000);
+
+    rmSync(w.path("home/limited"));
+    w.tick();
+    assert.equal(w.ok(["show", "A1"]).state, "accepted");
+    w.expire("A1");
+    w.tick();
+    const done = w.ok(["wait", "A1"]);
+    assert.equal(done.state, "completed", done.next?.instruction);
+    // It wrote inside, but reaches no other file, network or host service.
+    assert.equal(done.result, "true false false false");
+    assert.equal(w.git("show", "branch-1:good"), "yes");
+    const [first, second] = w.launches();
+    assert.ok(!first.args.includes("--resume"));
+    assert.equal(second.args[second.args.indexOf("--resume") + 1], "claude-1");
+  },
+);
+
+test("a stated reset is understood, and an unknown one retried soon", () => {
+  const now = new Date(2026, 11, 25, 8, 0).getTime();
+  const at = (text: string | number) => Date.parse(limitReset(text, now));
+  assert.equal(
+    at("Dec 27th, 2026 12:40 AM"),
+    new Date(2026, 11, 27, 0, 40).getTime(),
+  );
+  assert.equal(at("3:45 PM"), new Date(2026, 11, 25, 15, 45).getTime());
+  assert.equal(at("7:00 AM"), new Date(2026, 11, 26, 7, 0).getTime());
+  assert.equal(at(now / 1000 + 60), now + 60_000);
+  for (const unknown of ["later", ""])
+    assert.equal(at(unknown), now + 30 * 60_000);
+});
+
+test("waiting pushes leave the slots to other work", () => {
+  const entry = (id: number, more: object) =>
+    ({
+      id,
+      state: "accepted",
+      operation: "implement",
+      root: null,
+      dependsOn: [],
+      group: null,
+      hold: null,
+      priority: "normal",
+      urgentSince: null,
+      createdAt: `2026-01-0${id}`,
+      runs: [],
+      ...more,
+    }) as unknown as Assignment;
+  const assignments = [
+    entry(1, { pushPending: true, runs: [{}] }),
+    entry(2, {}),
+  ];
+  assert.deepEqual(
+    eligible({ assignments, holds: [] }).map(({ id }) => id),
+    [2, 1],
+  );
 });

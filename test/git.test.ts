@@ -348,7 +348,8 @@ test("every Git the host starts, its own and Sandcastle's, inherits the host's s
     (file) =>
       file.endsWith(".ts") &&
       file !== "main.ts" &&
-      file !== "assignments/workspace.ts",
+      file !== "assignments/workspace.ts" &&
+      file !== "assignments/delivery.ts",
   ))
     assert.doesNotMatch(
       readFileSync(join(source, file), "utf8"),
@@ -362,6 +363,20 @@ test("every Git the host starts, its own and Sandcastle's, inherits the host's s
     local,
     /spawnSync\("git"[^;]*env: localGitEnvironment\(hostGitEnvironment\(environment\)\)/,
   );
+  // Delivery signs in as the requester, only to fetch and push, and only in
+  // the requester's repository, never in a worker's copy.
+  const delivery = readFileSync(
+    join(source, "assignments/delivery.ts"),
+    "utf8",
+  );
+  assert.equal(delivery.match(/\bspawnSync\(/g)?.length, 1);
+  assert.deepEqual(
+    [...delivery.matchAll(/ remote\(repository, \[\s*"(\w+)"/g)].map(
+      ([, command]) => command,
+    ),
+    ["fetch", "push"],
+  );
+  assert.match(delivery, /core\.hooksPath=\/dev\/null/);
   const main = readFileSync(join(source, "main.ts"), "utf8");
   // Applied before the host starts, with every Git started through `run`.
   const applied = main.indexOf(

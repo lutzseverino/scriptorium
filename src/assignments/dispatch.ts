@@ -30,7 +30,7 @@ function lowDisk(home: string, filesystem: typeof readStorageFilesystem) {
 export function dispatch(
   store: Store,
   filesystem = readStorageFilesystem,
-  finish?: Change<void>,
+  finish?: Change<unknown>,
 ): void {
   const { workers } = store.settings();
   const reserved = store.change((snapshot, write) => {
@@ -61,6 +61,7 @@ export function dispatch(
           assignment.recovering = false;
           assignment.state = "running";
           assignment.stop = null;
+          assignment.pause = null;
           last.token = randomUUID();
           last.startedAt = new Date().toISOString();
           last.endedAt = null;

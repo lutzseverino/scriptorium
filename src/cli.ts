@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import * as engine from "./assignments/engine.ts";
 import { label, openStore, stateHome } from "./assignments/store.ts";
+import { tick } from "./assignments/tick.ts";
 import { show, showText, status, statusText } from "./assignments/view.ts";
 
 const usage = `Usage:
@@ -23,6 +24,7 @@ const usage = `Usage:
   scriptorium reply <root> [--closing] --text <message>
   scriptorium delivered [<root>]
   scriptorium takeover <root> --if-current <number>
+  scriptorium tick
 Every command accepts --json. --text - reads stdin.`;
 
 async function main(): Promise<void> {
@@ -220,6 +222,9 @@ async function main(): Promise<void> {
         print(id());
         return;
       }
+      case "tick":
+        await tick(store);
+        return;
       default:
         throw new engine.Refusal(`unknown command ${command}\n${usage}`);
     }

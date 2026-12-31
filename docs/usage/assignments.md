@@ -7,8 +7,9 @@ and state; the two share nothing yet.
 
 ## Requirements
 
-Linux, Node.js 24 or 26, Git 2.31 or later, [bubblewrap](https://github.com/containers/bubblewrap)
-and a signed-in [Codex CLI](https://github.com/openai/codex). Put this checkout's
+Linux, Node.js 24 or 26, Git 2.40 or later, [bubblewrap](https://github.com/containers/bubblewrap)
+and a signed-in [Codex CLI](https://github.com/openai/codex) or
+[Claude Code](https://code.claude.com/docs). Put this checkout's
 `bin` directory on `PATH`.
 
 `SCRIPTORIUM_HOME` names the state directory, by default
@@ -20,7 +21,8 @@ require it. An optional `config.json` in the state directory selects workers:
 { "model": "gpt-6.2-sol", "effort": "medium", "workers": 2 }
 ```
 
-These are the defaults. `workers` limits how many run at once. Where a systemd
+These are the defaults. A `model` that starts with `claude` runs in Claude Code,
+any other in Codex. `workers` limits how many run at once. Where a systemd
 user manager is available, each run gets its own scope, so it survives when a
 harness stops the conversation that started it. An optional `slice` names the
 systemd user slice for those scopes, for example to keep a memory limit.
@@ -42,23 +44,25 @@ immediately.
 }
 ```
 
-| Field        | Meaning                                                                                                                                               |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version`    | `1`                                                                                                                                                   |
-| `key`        | Your name for this request in this repository. The same key and content returns the existing assignment; different content is refused.                |
-| `operation`  | `implement`, `implement_and_review`, `review`, `run` (read-only answer), or `outcome` (a result you owe that other assignments supply).               |
-| `title`      | A short name shown in status                                                                                                                          |
-| `brief`      | The approved request and its requirements. Workers receive only the context supplied to the assignment.                                               |
-| `intent`     | Optional extra requester context. Answers and corrections recorded on the assignment are included in review.                                          |
-| `branch`     | A new local branch for `implement` or `implement_and_review`.                                                                                         |
-| `base`       | For implementation, a committed revision or an assignment such as `A2`. Defaults to `HEAD`. For `review`, an explicit committed revision is required. |
-| `head`       | Required committed revision for `review`.                                                                                                             |
-| `root`       | Optional assignment this one contributes to. Without it, the assignment is itself a root: one request, one closing reply.                             |
-| `dependsOn`  | Optional assignments that must complete first                                                                                                         |
-| `references` | Optional sources to pass to the worker                                                                                                                |
-| `priority`   | Optional `high`, `normal` or `low`                                                                                                                    |
-| `group`      | Optional label for holds                                                                                                                              |
-| `check`      | Check command. For implementation it defaults to `npm test` when `package.json` defines it. For standalone review it runs only when supplied.         |
+| Field        | Meaning                                                                                                                                                                                  |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`    | `1`                                                                                                                                                                                      |
+| `key`        | Your name for this request in this repository. The same key and content returns the existing assignment; different content is refused.                                                   |
+| `operation`  | `implement`, `implement_and_review`, `review`, `run` (read-only answer), or `outcome` (a result you owe that other assignments supply).                                                  |
+| `title`      | A short name shown in status                                                                                                                                                             |
+| `brief`      | The approved request and its requirements. Workers receive only the context supplied to the assignment.                                                                                  |
+| `intent`     | Optional extra requester context. Answers and corrections recorded on the assignment are included in review.                                                                             |
+| `branch`     | A new local branch for `implement` or `implement_and_review`.                                                                                                                            |
+| `deliver`    | Instead of `branch`, for `implement_and_review`: the branch of `origin`, such as `main`, that the finished commit is [pushed to](#deliver-to-main).                                      |
+| `model`      | Optional model for this assignment and its reviewer, such as `claude-opus-5-6`. Defaults to the configured one.                                                                          |
+| `base`       | For implementation, a committed revision or an assignment such as `A2`. Defaults to `HEAD`, or to the newest `deliver` branch. For `review`, an explicit committed revision is required. |
+| `head`       | Required committed revision for `review`.                                                                                                                                                |
+| `root`       | Optional assignment this one contributes to. Without it, the assignment is itself a root: one request, one closing reply.                                                                |
+| `dependsOn`  | Optional assignments that must complete first                                                                                                                                            |
+| `references` | Optional sources to pass to the worker                                                                                                                                                   |
+| `priority`   | Optional `high`, `normal` or `low`                                                                                                                                                       |
+| `group`      | Optional label for holds                                                                                                                                                                 |
+| `check`      | Check command. For implementation it defaults to `npm test` when `package.json` defines it. For standalone review it runs only when supplied.                                            |
 
 Both implementation operations need a check command and a clean checkout.
 The worker edits a private copy and can run local servers on its private
@@ -67,7 +71,13 @@ The copy includes your installed
 `node_modules`; other toolchains must already be installed on the host.
 Install packages in your checkout before submitting, and use tools that work
 offline. `scriptorium` commits its change, runs the checks in a
-sandbox and creates the branch in your repository. It never merges or pushes.
+sandbox and creates the branch in your repository. It pushes only when you ask
+with `deliver`.
+
+A Codex worker runs in Codex's own sandbox. A Claude worker gets tools that only
+read, and a shell whose every command runs in bubblewrap without a network and
+can write only in the private copy. It reads the repository's own instructions,
+not your Claude settings, hooks or connectors.
 
 A closing reply triggers best-effort removal of ignored `node_modules`
 directories in that request’s implementation copies, including combined review
@@ -80,6 +90,30 @@ work or run filesystem. The assignment stays queued without using an attempt.
 `show` and `status` identify where to free space and how to retry with
 `scriptorium resume`. If a filesystem reading is unavailable, dispatch
 continues. Large copies and simultaneous work can still exhaust space later.
+
+### Deliver to main
+
+With `"deliver": "main"`, finished work goes to `main` on `origin` with plain Git,
+as one commit and without a pull request. Your checkout and local branches stay
+as they are.
+
+1. After the check, a fresh reviewer advises once.
+2. With findings, the writer weighs them once, fixes or declines each and says
+   which in the result. The check runs again. Without findings this step is
+   skipped.
+3. The commit is pushed. If `main` moved, the change is first moved onto it and,
+   when that changes its files, checked again.
+
+A conflict, or a check that fails only together with what landed, returns to
+the writer. When the remote doesn't answer, only the push waits. It is retried
+every two minutes, other work goes on, and an assignment with this one as its
+`base` can start. A push the remote refuses, such as for missing access or a
+branch rule, stops for you as `push_refused`.
+
+The push uses the repository's `origin` and your own Git sign-in. A branch rule
+that requires pull requests or checks has to let that account through.
+`completed` means the commit is on `main`. A later correction adds another
+commit.
 
 ### Review a change
 
@@ -148,6 +182,10 @@ failure the assignment stops for the conversation that submitted it.
 change. `scriptorium resume <A> --text <instruction>` allows the worker one more
 attempt. Pending reviews don't use the failed-attempt budget.
 
+At a usage limit the assignment gives up its slot, waits for the reset its
+provider states and continues the same session. Without a stated reset it tries
+again after half an hour. No attempt is used. `scriptorium resume <A>` tries at once.
+
 ## Answer the requester
 
 | Command                                               | Effect                                                                            |
@@ -177,6 +215,37 @@ authenticate them. Workers do not receive it and cannot write the state.
 ## After you leave
 
 A started worker finishes and its result is kept, along with starting the next
-eligible assignment. Nothing watches for a host restart or a killed worker, and
-nothing wakes a conversation that is not waiting. `scriptorium status` shows interrupted
-work, and `scriptorium resume` continues it.
+eligible assignment. For the rest, run `scriptorium tick` regularly. Each pass:
+
+- continues work whose process is gone, such as after a host restart, and stops
+  it for you when that happens a fourth time in one run;
+- starts whatever was queued or waited for a time;
+- wakes the conversation that owes something, once per thing, and again after a
+  host restart. This works for [T3 Code](https://github.com/pingdotgg/t3code)
+  conversations, whose `SCRIPTORIUM_SESSION` is `t3:<thread>`. A busy or snoozed one,
+  or one with an open question, is left alone;
+- confirms a recorded reply that it can see in that conversation.
+
+While passes run, a T3 conversation can end its turn instead of using
+`scriptorium wait`. A systemd user timer is enough, with lingering enabled so it
+starts at boot:
+
+```ini
+# ~/.config/systemd/user/scriptorium.service
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=SCRIPTORIUM_HOME=/path/to/state
+ExecStart=/path/to/scriptorium/bin/scriptorium tick
+
+# ~/.config/systemd/user/scriptorium.timer
+[Timer]
+OnActiveSec=2s
+OnCalendar=*-*-* *:*:00,30
+AccuracySec=1s
+[Install]
+WantedBy=timers.target
+```
+
+`scriptorium status` starts with `Watched` while passes run. Without them, it lists
+interrupted and waiting work, and `scriptorium resume` continues it.

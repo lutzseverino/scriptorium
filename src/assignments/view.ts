@@ -8,6 +8,7 @@ import {
   eligible,
   find,
   openQuestion,
+  paused,
   rootOf,
   scope,
   settled,
@@ -39,7 +40,7 @@ function next(
       reason: assignment.stop!.reason,
       instruction: `${assignment.stop!.detail}\nFix the cause, then scriptorium resume ${id}. To change direction, add --text "…".`,
     };
-  if (interrupted(assignment))
+  if (interrupted(assignment) && !store.watched())
     return {
       reason: "interrupted",
       instruction: `Its worker is gone. scriptorium resume ${id} keeps what it finished and continues.`,
@@ -78,6 +79,11 @@ function next(
         instruction: assignment.stop.detail,
       };
   }
+  if (paused(assignment) && !store.watched())
+    return {
+      reason: assignment.pause!.reason,
+      instruction: `${assignment.pause!.detail}\nNothing continues it by itself here. After ${assignment.pause!.until}, run scriptorium resume ${id}.`,
+    };
   if (
     assignment.state === "accepted" &&
     assignment.operation !== "outcome" &&
@@ -88,9 +94,10 @@ function next(
       instruction: `Check the prerequisites and worker capacity for ${id}. If dispatch was interrupted, run scriptorium resume ${id}.`,
     };
   const run = assignment.runs.at(-1);
-  const weigh = run?.review
-    ? "Weigh the review and fix what matters, then repeat only the check. "
-    : "";
+  const weigh =
+    run?.review && !assignment.deliver
+      ? "Weigh the review and fix what matters, then repeat only the check. "
+      : "";
   if (
     assignment.root !== null &&
     assignment.state === "completed" &&
@@ -143,6 +150,10 @@ export function describe(
     yours: root.session!.address === session,
     target: assignment.target || null,
     branch: assignment.branch,
+    deliver: assignment.deliver ?? null,
+    pushPending:
+      assignment.state !== "cancelled" && (assignment.pushPending ?? false),
+    model: assignment.model ?? store.settings().model,
     base: assignment.baseRevision ?? assignment.base,
     head: assignment.head,
     checks: assignment.checks,
@@ -156,6 +167,7 @@ export function describe(
     since: run?.endedAt ?? run?.startedAt ?? assignment.createdAt,
     failedAttempts: assignment.failedAttempts,
     question: openQuestion(assignment),
+    pause: paused(assignment) ? assignment.pause! : null,
     unconfirmed: assignment.replies
       .filter((entry) => !entry.deliveredAt)
       .map((entry) => entry.id),
@@ -189,7 +201,7 @@ export function status(store: Store, session: string | null) {
     !entry.outside;
   return {
     version: 1,
-    mode: "on_demand",
+    mode: store.watched() ? "watched" : "on_demand",
     workers: {
       running: all.filter((entry) => entry.state === "running").length,
       limit: store.settings().workers,
@@ -266,8 +278,12 @@ function line(entry: Described): string {
     `${entry.assignment.padEnd(4)} ${entry.title}`,
     entry.root === entry.assignment ? null : `for ${entry.root}`,
     entry.state.replace("_", " "),
-    entry.branch && entry.head
-      ? `${entry.branch} @ ${entry.head.slice(0, 7)}, checks ${entry.checks}`
+    (entry.branch || entry.deliver) && entry.head
+      ? `${entry.branch ?? entry.deliver} @ ${entry.head.slice(0, 7)}, checks ${entry.checks}`
+      : null,
+    entry.pushPending ? "not pushed yet" : null,
+    entry.pause
+      ? `${entry.pause.detail} Tries again at ${entry.pause.until}`
       : null,
     entry.reviewPending
       ? "review pending"
@@ -319,7 +335,7 @@ export function statusText(view: ReturnType<typeof status>): string {
         ]
       : [];
   const lines = [
-    `On demand · ${view.workers.running} of ${view.workers.limit} workers busy · nothing watches after a host restart`,
+    `${view.mode === "watched" ? "Watched" : "On demand"} · ${view.workers.running} of ${view.workers.limit} workers busy${view.mode === "watched" ? "" : " · nothing watches after a host restart"}`,
     ...view.holds.map((hold) => `Hold on ${hold.group}: ${hold.reason}`),
     ...section("Needs attention", view.needsAttention, true),
     ...section("Running", view.running),

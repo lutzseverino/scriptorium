@@ -23,7 +23,13 @@ import {
   type Submission,
 } from "./store.ts";
 import { endRun, runProcesses } from "./worker.ts";
-import { branchExists, git, reclaim, resolveRevision } from "./workspace.ts";
+import {
+  branchExists,
+  git,
+  onOrigin,
+  reclaim,
+  resolveRevision,
+} from "./workspace.ts";
 
 export class Refusal extends Error {}
 
@@ -52,6 +58,8 @@ const fields: Record<
   priority: ["high", "normal", "low"],
   group: "string",
   check: "string",
+  deliver: "string",
+  model: "string",
 };
 
 export function parseSubmission(text: string): Submission {
@@ -169,19 +177,35 @@ export function submit(
   }
   if (writes) {
     if (!target) throw new Refusal("implement needs --local <repository>");
-    if (!input.branch) throw new Refusal("implement needs a branch");
+    if (input.deliver) {
+      if (input.operation !== "implement_and_review")
+        throw new Refusal("deliver needs implement_and_review");
+      if (input.branch) throw new Refusal("deliver takes the place of branch");
+      git(target, ["check-ref-format", "--branch", input.deliver]);
+      if (!onOrigin(target, input.deliver))
+        throw new Refusal(
+          `origin has no branch ${input.deliver} here; fetch it first`,
+        );
+    } else if (!input.branch)
+      throw new Refusal("implement needs a branch, or deliver");
     if (!check)
       throw new Refusal("no check command: pass check, or define npm test");
-    git(target, ["check-ref-format", "--branch", input.branch]);
-    if (git(target, ["status", "--porcelain"]) !== "")
+    if (input.branch)
+      git(target, ["check-ref-format", "--branch", input.branch]);
+    // Work to deliver starts from origin, so the checkout doesn't matter.
+    const checkout = !input.deliver || !!input.base;
+    if (checkout && git(target, ["status", "--porcelain"]) !== "")
       throw new Refusal(
         "the checkout has uncommitted changes, which the worker would not see; commit or remove them first",
       );
-    if (branchExists(target, input.branch))
+    if (input.branch && branchExists(target, input.branch))
       throw new Refusal(`the branch ${input.branch} already exists`);
-  } else if (!review && (input.branch || input.base || input.check))
+  } else if (
+    input.deliver ||
+    (!review && (input.branch || input.base || input.check))
+  )
     throw new Refusal(
-      "branch, base and check apply to implementation or review",
+      "branch, base, check and deliver apply to implementation or review",
     );
 
   const base =
@@ -189,7 +213,9 @@ export function submit(
       ? null
       : fromAssignment
         ? input.base!
-        : committed(target, input.base ?? "HEAD");
+        : input.deliver && !input.base
+          ? null
+          : committed(target, input.base ?? "HEAD");
   const head = review ? committed(target, input.head!) : null;
   const result = store.change((snapshot, write) => {
     const raced = snapshot.assignments.find(
@@ -241,6 +267,9 @@ export function submit(
       title: input.title,
       brief: input.brief,
       branch: input.branch ?? null,
+      deliver: input.deliver,
+      // Its session belongs to this model's provider, whatever changes later.
+      model: input.model ?? store.settings().model,
       base,
       check,
       references: input.references ?? [],
@@ -419,6 +448,9 @@ export async function resume(
         assignment.state === "stopped"
           ? (assignment.instruction ?? assignment.runs.at(-1)!.instruction)
           : null;
+      // What was already pushed is what a correction changes.
+      if (assignment.deliver && assignment.state === "completed")
+        assignment.baseRevision = assignment.head;
       assignment.state = "accepted";
       assignment.stop = null;
       assignment.instruction = `${missed ? `${missed}\n\n` : ""}A correction from the requester, which overrides the brief where they differ:\n\n${text}`;
@@ -426,6 +458,7 @@ export async function resume(
         assignment,
         `Requester correction (overrides earlier instructions where they differ): ${text}`,
       );
+      assignment.pushPending = false;
       assignment.reviewPending = assignment.operation === "review";
       if (assignment.reviewPending) assignment.review = null;
       // A corrected root owes a new closing reply.
@@ -436,7 +469,11 @@ export async function resume(
   const interrupted =
     current.state === "running" && runProcesses(run!.token).length === 0;
   if (current.state !== "stopped" && !interrupted) {
-    dispatch(store);
+    if (current.pause)
+      change(store, session, id, "asked to continue now", (assignment) => {
+        assignment.pause = null;
+      });
+    else dispatch(store);
     return;
   }
   owned(store.read(), current, session);
@@ -615,11 +652,13 @@ export function moving(
   assignment: Assignment,
 ): boolean {
   const blocked = (entry: Assignment) =>
-    interrupted(entry) || !!stall(store, entry);
+    (interrupted(entry) && !store.watched()) || !!stall(store, entry);
   if (!progressing(snapshot, assignment, blocked)) return false;
   if (assignment.state !== "accepted" || assignment.operation === "outcome")
     return true;
+  if (store.watched()) return true;
   // A queued job cannot start by itself if no healthy runner can dispatch it.
+  if (assignment.pause) return false;
   return snapshot.assignments.some(
     (entry) => entry.state === "running" && !blocked(entry),
   );
@@ -758,6 +797,32 @@ export const interrupted = (assignment: Assignment) => {
     runProcesses(run!.token).length === 0
   );
 };
+
+const maxRecoveries = 3;
+
+// Continues every run whose process is gone, after a restart or a kill.
+export async function recover(store: Store): Promise<void> {
+  for (const { id, runs } of store.read().assignments.filter(interrupted)) {
+    const { token } = runs.at(-1)!;
+    await endRun(token);
+    store.change((snapshot, write) => {
+      const assignment = find(snapshot, id);
+      const run = assignment.runs.at(-1)!;
+      if (assignment.state !== "running" || run.token !== token) return;
+      run.recoveries = (run.recoveries ?? 0) + 1;
+      const again = run.recoveries <= maxRecoveries;
+      assignment.state = again ? "accepted" : "stopped";
+      assignment.recovering = again;
+      if (!again)
+        assignment.stop = {
+          reason: "interrupted",
+          detail: `Its processes disappeared ${run.recoveries} times.`,
+        };
+      write.save(assignment);
+      write.event(id, null, "lost its process");
+    });
+  }
+}
 
 // Marks results as returned and counts them, leaving out any that a concurrent
 // wait claimed first or that a correction reopened.

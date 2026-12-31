@@ -1,4 +1,4 @@
-// Runs one Codex worker and a repository's checks in separate sandboxes without
+// Runs one Codex or Claude Code worker and a repository's checks in separate sandboxes without
 // internet access. Writing workers have private loopback for local servers.
 // A worker's environment carries no caller identity or credential variable,
 // and its sandbox can write only its own copy.
@@ -9,6 +9,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -180,18 +181,22 @@ export type WorkerRequest = {
   review?: ReviewRequest;
 };
 
-// The Codex thread a run started, readable even while it is running.
+// The session a run started, readable even while it is running.
 export function startedSession(directory: string): string | null {
-  for (const event of events(directory))
-    if (event.type === "thread.started" && typeof event.thread_id === "string")
-      return event.thread_id;
+  for (const event of events(directory)) {
+    if (event.type === "thread.started") return event.thread_id;
+    if (event.type === "system" && event.subtype === "init")
+      return event.session_id;
+  }
   return null;
 }
 
-function events(directory: string): any[] {
+function events(directory: string, from = 0): any[] {
   let text;
   try {
-    text = readFileSync(join(directory, "events.jsonl"), "utf8");
+    text = readFileSync(join(directory, "events.jsonl"))
+      .subarray(from)
+      .toString();
   } catch {
     return [];
   }
@@ -226,6 +231,7 @@ const workerVariables = [
   "LOGNAME",
   "LANG",
   "CODEX_HOME",
+  "CLAUDE_CONFIG_DIR",
   "XDG_RUNTIME_DIR",
 ];
 
@@ -247,12 +253,123 @@ function environment(token: string): NodeJS.ProcessEnv {
 
 const workerLimitMs = 60 * 60_000;
 
-// Resolves once Codex exits, with its own error when it failed.
-export async function launch(request: WorkerRequest): Promise<string | null> {
+export type Failure = {
+  message: string;
+  // When a usage limit ends, if that is what stopped the worker.
+  until: string | null;
+};
+
+const unknownLimitMs = 30 * 60_000;
+
+// When to try again after a usage limit: at the stated reset, or in half an
+// hour when none can be read.
+export function limitReset(stated: string | number, now = Date.now()): string {
+  const text = String(stated).replace(/(\d)(st|nd|rd|th)\b/, "$1");
+  let time = typeof stated === "number" ? stated * 1000 : Date.parse(text);
+  if (Number.isNaN(time) && text !== "") {
+    time = Date.parse(`${new Date(now).toDateString()} ${text}`);
+    if (time < now) time += 24 * 60 * 60_000;
+  }
+  return new Date(time > now ? time : now + unknownLimitMs).toISOString();
+}
+
+function failure(events: any[], fallback: string): Failure {
+  const failed = events.findLast(
+    (event) =>
+      event.type === "error" ||
+      event.type === "turn.failed" ||
+      (event.type === "result" && event.is_error),
+  );
+  const message =
+    failed?.message ??
+    failed?.error?.message ??
+    failed?.errors?.join("\n") ??
+    failed?.result ??
+    fallback;
+  const claude = events.findLast(
+    (event) => event.type === "rate_limit_event",
+  )?.rate_limit_info;
+  if (claude?.status === "rejected")
+    return { message, until: limitReset(claude.resetsAt ?? "") };
+  // Codex: "… or try again at Dec 27th, 2026 12:40 AM."
+  if (/\b(hit|reached) your .*\blimit\b|\blimit reached\b/i.test(message))
+    return {
+      message,
+      until: limitReset(/try again at (.+?)\.?$/i.exec(message)?.[1] ?? ""),
+    };
+  return { message, until: null };
+}
+
+const isClaude = (model: string) => model.startsWith("claude");
+
+const quoted = (args: string[]) =>
+  args.map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`).join(" ");
+
+// Claude Code needs the internet itself and can't run inside a sandbox that
+// also separates its commands. It gets tools that only read, and a shell whose
+// every command runs in its own sandbox, so nothing else can write.
+function claude(
+  { assignment, settings, directory, cwd, review }: WorkerRequest,
+  schema: string,
+  session: string | null,
+) {
+  const writes = !review && implementsChange(assignment.operation);
+  const temporary = join(directory, "tmp");
+  mkdirSync(temporary, { recursive: true });
+  const shell = join(directory, "shell");
+  const binds = [temporary, ...(writes ? [cwd] : [])];
+  const sandbox = quoted([
+    ...isolated,
+    ...binds.flatMap((path) => ["--bind", path, path]),
+  ]);
+  writeFileSync(shell, `#!/bin/sh\nexec bwrap ${sandbox} -- bash -c "$1"\n`, {
+    mode: 0o755,
+  });
+  return {
+    command: "claude",
+    args: [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      // A worker could otherwise change its own settings.
+      "--setting-sources",
+      "",
+      "--strict-mcp-config",
+      "--dangerously-skip-permissions",
+      "--tools",
+      "Bash,Read,Glob,Grep",
+      "--model",
+      assignment.model ?? settings.model,
+      "--effort",
+      settings.effort,
+      "--json-schema",
+      schema,
+      ...(session ? ["--resume", session] : []),
+    ],
+    env: {
+      CLAUDE_CODE_SHELL_PREFIX: shell,
+      CLAUDE_CODE_TMPDIR: temporary,
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      BASH_DEFAULT_TIMEOUT_MS: "600000",
+      BASH_MAX_TIMEOUT_MS: "1800000",
+    },
+  };
+}
+
+const claudeGuide = `## Tools
+
+Change files with shell commands, which can write only in the current directory and their own temporary directory. Read and follow the repository's AGENTS.md or CLAUDE.md. When the assignment names a skill, read its SKILL.md under \`.agents/skills\`, \`.claude/skills\` or \`~/.claude/skills\`.`;
+
+// Resolves once the worker exits, with its own error when it failed.
+export async function launch(request: WorkerRequest): Promise<Failure | null> {
   const { assignment, settings, directory, cwd, review } = request;
   mkdirSync(directory, { recursive: true });
+  const model = assignment.model ?? settings.model;
   const schema = join(directory, "schema.json");
-  writeFileSync(schema, JSON.stringify(review ? reviewSchema : outputSchema));
+  const schemaText = JSON.stringify(review ? reviewSchema : outputSchema);
+  writeFileSync(schema, schemaText);
   const session = review ? null : assignment.workerSession;
   const text = review
     ? reviewPrompt(assignment, review)
@@ -262,7 +379,10 @@ export async function launch(request: WorkerRequest): Promise<string | null> {
       : [prompt(assignment), request.instruction]
           .filter((part) => part !== null)
           .join("\n\n");
-  writeFileSync(join(directory, "prompt.md"), text);
+  writeFileSync(
+    join(directory, "prompt.md"),
+    isClaude(model) && !session ? `${text}\n\n${claudeGuide}` : text,
+  );
   const sandbox =
     !review && implementsChange(assignment.operation)
       ? [
@@ -280,7 +400,7 @@ export async function launch(request: WorkerRequest): Promise<string | null> {
     "--ignore-user-config",
     "--skip-git-repo-check",
     "-m",
-    settings.model,
+    model,
     "-c",
     `model_reasoning_effort="${settings.effort}"`,
     ...sandbox,
@@ -289,42 +409,69 @@ export async function launch(request: WorkerRequest): Promise<string | null> {
     "-o",
     join(directory, "output.json"),
   ];
+  const { command, args, env } = isClaude(model)
+    ? claude(request, schemaText, session)
+    : {
+        command: "codex",
+        args: session
+          ? ["exec", "resume", ...options, session, "-"]
+          : // A resumed thread keeps this choice, and Codex refuses it there.
+            ["exec", "--no-subagents", ...options, "-"],
+        env: {},
+      };
+  const log = join(directory, "events.jsonl");
   const input = openSync(join(directory, "prompt.md"), "r");
-  const output = openSync(join(directory, "events.jsonl"), "a");
+  const output = openSync(log, "a");
+  const { size } = statSync(log);
   const errors = openSync(join(directory, "stderr.log"), "a");
   try {
-    const child = spawn(
-      "codex",
-      session
-        ? ["exec", "resume", ...options, session, "-"]
-        : // A resumed thread keeps this choice, and Codex refuses it there.
-          ["exec", "--no-subagents", ...options, "-"],
-      {
-        cwd,
-        env: environment(request.token),
-        stdio: [input, output, errors],
-        timeout: workerLimitMs,
-      },
-    );
+    const child = spawn(command, args, {
+      cwd,
+      env: { ...environment(request.token), ...env },
+      stdio: [input, output, errors],
+      timeout: workerLimitMs,
+    });
     const code = await new Promise<number | string | null>(
       (resolve, reject) => {
         child.on("error", reject);
         child.on("close", (code, signal) => resolve(code ?? signal));
       },
     );
-    if (code === 0) return null;
-    const failure = events(directory).findLast(
-      (event) => event.type === "error" || event.type === "turn.failed",
-    );
-    return (
-      failure?.message ??
-      failure?.error?.message ??
-      `codex ended with ${code}: ${readFileSync(join(directory, "stderr.log"), "utf8").trim().slice(-1000)}`
+    const added = events(directory, size);
+    const answer = added.findLast((event) => event.type === "result");
+    if (answer?.structured_output && !answer.is_error)
+      writeFileSync(
+        join(directory, "output.json"),
+        JSON.stringify(answer.structured_output),
+      );
+    if (code === 0 && !answer?.is_error) return null;
+    return failure(
+      added,
+      `${command} ended with ${code}: ${readFileSync(join(directory, "stderr.log"), "utf8").trim().slice(-1000)}`,
     );
   } finally {
     for (const file of [input, output, errors]) closeSync(file);
   }
 }
+
+// A command here sees the host read-only, without a network or the sockets of
+// host services, which live in /run and /tmp.
+const isolated = [
+  "--ro-bind",
+  "/",
+  "/",
+  "--dev",
+  "/dev",
+  "--proc",
+  "/proc",
+  "--tmpfs",
+  "/tmp",
+  "--tmpfs",
+  "/run",
+  "--unshare-net",
+  "--unshare-pid",
+  "--die-with-parent",
+];
 
 // Runs the check command over the committed copy. It may write there and to a
 // private /tmp, and sees no other `scriptorium` state.
@@ -337,17 +484,7 @@ export function check(
   const { status, stdout, stderr, error, signal } = spawnSync(
     "bwrap",
     [
-      "--ro-bind",
-      "/",
-      "/",
-      "--dev",
-      "/dev",
-      "--proc",
-      "/proc",
-      "--tmpfs",
-      "/tmp",
-      "--tmpfs",
-      "/run",
+      ...isolated,
       "--tmpfs",
       home,
       "--bind",
@@ -356,9 +493,6 @@ export function check(
       "--ro-bind",
       workspace.git,
       workspace.git,
-      "--unshare-net",
-      "--unshare-pid",
-      "--die-with-parent",
       "--clearenv",
       "--setenv",
       "HOME",

@@ -1,7 +1,7 @@
 // The durable record of accepted assignments. Each change is one immediate
 // SQLite transaction, so concurrent `scriptorium` processes and detached runners never
 // claim, answer or finish the same work twice.
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -43,6 +43,8 @@ export type Submission = {
   priority?: Priority;
   group?: string;
   check?: string;
+  deliver?: string;
+  model?: string;
 };
 
 export type Run = {
@@ -56,6 +58,8 @@ export type Run = {
   outcome: string | null;
   revision: string | null;
   handled?: boolean;
+  // How often its lost process was replaced without anybody asking.
+  recoveries?: number;
   review?: Review;
 };
 
@@ -92,6 +96,17 @@ export type Assignment = {
   title: string;
   brief: string;
   branch: string | null;
+  // The branch of `origin` its finished commit is pushed to, instead of `branch`.
+  deliver?: string;
+  // Its checked and reviewed head still has to be pushed.
+  pushPending?: boolean;
+  // The worker's model. One starting with `claude` runs in Claude Code, any
+  // other in Codex.
+  model?: string;
+  // It carries on by itself after this time.
+  pause?: { reason: string; detail: string; until: string } | null;
+  // What it still owes that its conversation was already woken for.
+  woken?: string[];
   // A revision, or an assignment whose result this builds on.
   base: string | null;
   check: string | null;
@@ -258,6 +273,14 @@ export function openStore(home: string) {
       }
       return { ...defaults, ...JSON.parse(text) };
     },
+    // Something calls `scriptorium tick` regularly, so interrupted, paused and
+    // queued work moves without a command or a running worker.
+    beat: () => writeFileSync(join(home, "tick"), ""),
+    watched: () =>
+      Date.now() -
+        (statSync(join(home, "tick"), { throwIfNoEntry: false })?.mtimeMs ??
+          0) <
+      120_000,
     // Where one run keeps its prompt, output and logs.
     runDirectory: (id: number, run: number) =>
       join(home, "runs", label(id), String(run)),

@@ -58,6 +58,13 @@ export function blockers(
     ...assignment.dependsOn.flatMap((id): Blocker[] => {
       const dependency = find(snapshot, id);
       if (dependency.state === "completed") return [];
+      // Work built on its commit needn't wait for the push.
+      if (
+        dependency.pushPending &&
+        dependency.state !== "cancelled" &&
+        assignment.base === label(id)
+      )
+        return [];
       return [
         {
           kind:
@@ -107,6 +114,9 @@ function earlier(a: string | null, b: string | null): number {
   return a < b ? -1 : 1;
 }
 
+export const paused = (assignment: Assignment) =>
+  !!assignment.pause && Date.parse(assignment.pause.until) > Date.now();
+
 // Accepted work that could start now, in the order it will.
 export function eligible(snapshot: Snapshot): Assignment[] {
   return snapshot.assignments
@@ -114,6 +124,7 @@ export function eligible(snapshot: Snapshot): Assignment[] {
       (entry) =>
         entry.state === "accepted" &&
         entry.operation !== "outcome" &&
+        !paused(entry) &&
         blockers(snapshot, entry).length === 0,
     )
     .map((entry) => ({ entry, rank: effective(snapshot, entry) }))
@@ -121,6 +132,8 @@ export function eligible(snapshot: Snapshot): Assignment[] {
       (a, b) =>
         earlier(a.rank.urgentSince, b.rank.urgentSince) ||
         ranks[a.rank.priority] - ranks[b.rank.priority] ||
+        // During an outage, pushes that wait leave the slots to other work.
+        Number(!!a.entry.pushPending) - Number(!!b.entry.pushPending) ||
         // At equal priority, finish started work first.
         Number(b.entry.runs.length > 0) - Number(a.entry.runs.length > 0) ||
         earlier(a.entry.createdAt, b.entry.createdAt) ||

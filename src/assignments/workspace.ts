@@ -14,7 +14,8 @@ import { hostGitEnvironment, localGitEnvironment } from "../git.ts";
 
 export type Workspace = { tree: string; git: string };
 
-export function git(cwd: string, args: string[]): string {
+// A local call whose failure is an answer.
+export function tryGit(cwd: string, args: string[]) {
   const environment = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
   );
@@ -25,8 +26,13 @@ export function git(cwd: string, args: string[]): string {
     env: localGitEnvironment(hostGitEnvironment(environment)),
   });
   if (error) throw error;
+  return { status, stdout, detail: stderr.trim() };
+}
+
+export function git(cwd: string, args: string[]): string {
+  const { status, stdout, detail } = tryGit(cwd, args);
   if (status !== 0)
-    throw new Error(`git ${args[0]} failed: ${stderr.trim() || status}`);
+    throw new Error(`git ${args[0]} failed: ${detail || status}`);
   return args.includes("-z") ? stdout : stdout.trim();
 }
 
@@ -51,6 +57,13 @@ export function branchExists(repository: string, branch: string): boolean {
     ""
   );
 }
+
+export const onOrigin = (repository: string, branch: string) =>
+  git(repository, [
+    "for-each-ref",
+    "--format=x",
+    `refs/remotes/origin/${branch}`,
+  ]) !== "";
 
 export function discard(workspace: Workspace): void {
   for (const path of [workspace.tree, workspace.git])
@@ -163,6 +176,39 @@ export function publish(
     workspace.git,
     `${head}:refs/heads/${branch}`,
   ]);
+}
+
+// Copies a commit from the private copy, without naming it.
+export function carry(
+  workspace: Workspace,
+  repository: string,
+  commit: string,
+): void {
+  git(repository, [
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    workspace.git,
+    commit,
+  ]);
+}
+
+// Moves the private copy to a commit made in the repository.
+export function moveTo(
+  workspace: Workspace,
+  repository: string,
+  commit: string,
+): void {
+  inside(workspace, [
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    "--no-write-fetch-head",
+    repository,
+    commit,
+  ]);
+  inside(workspace, ["checkout", "--quiet", "--detach", commit]);
 }
 
 export function reviewDiff(
