@@ -27,7 +27,7 @@ validation and documentation discovery. Add this line at the start of either
 configuration example below:
 
 ```json
-"$schema": "https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v6.0.0/schemas/factory-configuration.schema.json"
+"$schema": "https://raw.githubusercontent.com/lutzseverino/scriptorium/v7.0.0/schemas/factory-configuration.schema.json"
 ```
 
 Pin the schema to the release you use. New releases use `vX.Y.Z` and older
@@ -68,7 +68,7 @@ malformed values are invalid.
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v6.0.0/schemas/factory-configuration.schema.json",
+  "$schema": "https://raw.githubusercontent.com/lutzseverino/scriptorium/v7.0.0/schemas/factory-configuration.schema.json",
   "version": 3,
   "labels": {
     "ready": "state:ready",
@@ -93,7 +93,7 @@ names every run kind and label role, including the optional carried state:
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v6.0.0/schemas/factory-configuration.schema.json",
+  "$schema": "https://raw.githubusercontent.com/lutzseverino/scriptorium/v7.0.0/schemas/factory-configuration.schema.json",
   "version": 3,
   "labels": {
     "triage": "state:triage",
@@ -416,7 +416,7 @@ values are invalid.
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/lutzseverino/scriptorium/scriptorium-v6.0.0/schemas/factory-configuration.schema.json",
+  "$schema": "https://raw.githubusercontent.com/lutzseverino/scriptorium/v7.0.0/schemas/factory-configuration.schema.json",
   "version": 2,
   "labels": {
     "ready": "queued",
