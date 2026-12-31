@@ -74,3 +74,6 @@ This directory records consequential decisions local to the factory.
 - [Let assignments deliver themselves](0020-let-assignments-deliver-themselves.md):
   checked and reviewed work merges through a pull request that nobody waits on,
   and a timer continues whatever a restart, an outage or a usage limit held up.
+- [Run unattended work in a sealed room](0021-run-unattended-work-in-a-sealed-room.md):
+  work from a labelled issue sees no host file and no credential, and only the
+  owner's words on the issue reach it.

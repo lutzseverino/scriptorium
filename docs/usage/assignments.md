@@ -79,11 +79,10 @@ read, and a shell whose every command runs in bubblewrap without a network and
 can write only in the private copy. It reads the repository's own instructions,
 not your Claude settings, hooks or connectors.
 
-A closing reply triggers best-effort removal of ignored `node_modules`
-directories in that request’s implementation copies, including combined review
-and cancelled work. Git history, edits and run evidence stay available.
-Reopening a standalone implementation restores missing dependencies from
-your checkout on the same branch.
+A closing reply removes that request's private copies, also those of cancelled
+work and of runs that were killed. Edits that never became a finished commit go
+with them. Prompts, results and logs stay. A correction afterwards starts from
+the finished commit in a new copy.
 
 Dispatch defers starts when it observes less than 1 GiB free on the state,
 work or run filesystem. The assignment stays queued without using an attempt.

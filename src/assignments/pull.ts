@@ -10,7 +10,7 @@ export type Verdict =
   // Not decided yet, or not to be learned. `running` means it will be.
   | { state: "waiting"; detail: string; running: boolean };
 
-function gh(repository: string, args: string[]) {
+export function gh(repository: string, args: string[]) {
   const { status, stdout, stderr, error } = spawnSync("gh", args, {
     cwd: repository,
     encoding: "utf8",

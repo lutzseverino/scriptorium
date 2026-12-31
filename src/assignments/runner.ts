@@ -101,7 +101,7 @@ async function execute(store: Store, id: number, token: string) {
     try {
       discard(checking);
       prepare(checking, store.workspace(id).git, null, head, assignment.target);
-      return check(assignment.check!, checking, store.home);
+      return check(assignment.check!, checking, store.home, !!assignment.issue);
     } finally {
       discard(checking);
     }
@@ -327,7 +327,7 @@ async function execute(store: Store, id: number, token: string) {
       mkdirSync(reviewDirectory, { recursive: true });
       if (!combined && assignment.check) {
         prepare(snapshot, source, null, pair.head);
-        const checked = check(assignment.check, snapshot, store.home);
+        const checked = check(assignment.check, snapshot, store.home, false);
         writeFileSync(evidence, checked.output);
         discard(snapshot);
         if (!checked.passed) {
@@ -351,6 +351,7 @@ async function execute(store: Store, id: number, token: string) {
         review: {
           ...pair,
           diff,
+          checkLog: evidence,
           checkEvidence: assignment.check
             ? `The runner checked this exact head with \`${assignment.check}\`. It passed. Read ${evidence} for the full output.`
             : "No check command was supplied. Run appropriate read-only checks and describe what you verified.",
@@ -423,7 +424,17 @@ async function execute(store: Store, id: number, token: string) {
     let cwd = assignment.target || directory;
     if (writes) {
       const base = assignment.baseRevision ?? baseOf(store, assignment);
-      prepare(workspace, assignment.target, assignment.branch, base);
+      // Closing the request removed the copy, so a correction starts from the
+      // finished commit.
+      const start = assignment.head ?? base;
+      prepare(
+        workspace,
+        assignment.target,
+        assignment.branch,
+        start,
+        assignment.target,
+        !!assignment.issue,
+      );
       cwd = workspace.tree;
       assignment = record((assignment) => {
         assignment.baseRevision = base;
@@ -492,7 +503,7 @@ async function execute(store: Store, id: number, token: string) {
       return;
     }
     if (assignment.deliver) {
-      carry(workspace, assignment.target, head);
+      carry(workspace.git, assignment.target, head);
       const problem = recordProblem(
         assignment,
         message,
@@ -523,7 +534,7 @@ async function execute(store: Store, id: number, token: string) {
         ? { passed: true, output: "Unchanged since its last check." }
         : combined
           ? checkCopy(assignment, directory, head)
-          : check(assignment.check!, workspace, store.home);
+          : check(assignment.check!, workspace, store.home, false);
     writeFileSync(join(directory, "checks.log"), checked.output);
     if (!checked.passed) {
       return update((assignment, run) => {

@@ -154,6 +154,7 @@ export function describe(
     pushPending:
       assignment.state !== "cancelled" && (assignment.pushPending ?? false),
     pull: assignment.pull ?? null,
+    issue: assignment.issue ?? null,
     model: assignment.model ?? store.settings().model,
     base: assignment.baseRevision ?? assignment.base,
     head: assignment.head,
@@ -301,7 +302,7 @@ function line(entry: Described): string {
     entry.blockedBy.length
       ? `waits for ${entry.blockedBy.map(({ target }) => target).join(", ")}`
       : null,
-    entry.yours ? null : "another conversation",
+    entry.issue ?? (entry.yours ? null : "another conversation"),
     elapsed(entry.since),
   ];
   return `  ${parts.filter((part) => part !== null).join(" · ")}`;
