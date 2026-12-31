@@ -113,5 +113,5 @@ export async function ownerGates(connection, number, extra = []) {
   ]
     .filter(([label]) => label.startsWith("gate:"))
     .map(([label, where]) => `${label} on ${where}`);
-  return { issues, gates };
+  return { issues, gates, labels };
 }

@@ -1,0 +1,11 @@
+check-documentation.mjs linguist-vendored
+repo-canon.mjs linguist-vendored
+setup-github-labels.mjs linguist-vendored
+setup-github-pr-integration.mjs linguist-vendored
+lib/canonical-labels.mjs linguist-vendored
+lib/documentation-model.mjs linguist-vendored
+lib/entry-document.mjs linguist-vendored
+lib/factory-labels.mjs linguist-vendored
+lib/github-operation.mjs linguist-vendored
+lib/local-markdown-links.mjs linguist-vendored
+lib/rendered-markdown.mjs linguist-vendored

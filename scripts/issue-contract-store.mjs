@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { PlatformError } from "../vendor/postern/postern.mjs";
-import { pinnedFiles } from "../.agents/skills/babysit/platform.mjs";
+import {
+  graphqlRateLimit,
+  pinnedFiles,
+} from "../.agents/skills/babysit/platform.mjs";
 import {
   checkLocation,
   parseRequiredChecks,
@@ -11,7 +14,6 @@ import {
   digest,
   same,
   validReceipt,
-  markedRun,
   attestationFormat,
   attestationMarker,
   attestationPayload,
@@ -20,7 +22,7 @@ import {
 } from "./issue-contract-sources.mjs";
 
 export const ledgerBranch = "repo-canon/issue-contracts";
-const configurationPath = ".github/issue-contracts.json";
+export const issueContractConfigurationPath = ".github/issue-contracts.json";
 const request = async (connection, input) =>
   (await connection.access.request(input)).data;
 const base = (connection) => `/repos/${connection.repository.path}`;
@@ -95,12 +97,12 @@ async function put(connection, path, value, sha, branch = ledgerBranch) {
 
 // GitHub's edit record identity distinguishes same-second edits and exact byte
 // restoration. Dates alone cannot authenticate an unchanged source.
-export async function sourceEditIdentities(connection, ids) {
+export async function sourceEditIdentities(connection, ids, now = Date.now) {
   const unique = [...new Set(ids.filter(Boolean))];
   const result = {};
   for (let offset = 0; offset < unique.length; offset += 50) {
     const batch = unique.slice(offset, offset + 50);
-    const data = await request(connection, {
+    const response = await connection.access.request({
       method: "POST",
       path: "/graphql",
       body: {
@@ -108,14 +110,17 @@ export async function sourceEditIdentities(connection, ids) {
         variables: { ids: batch },
       },
     });
+    const { data } = response;
+    const errors = data?.errors;
     if (
-      data?.errors?.length ||
+      (errors !== undefined && (!Array.isArray(errors) || errors.length)) ||
       !Array.isArray(data?.data?.nodes) ||
       data.data.nodes.length !== batch.length
-    )
-      throw new Error(
-        "Source edit history is unavailable; cannot prove exact contract identity.",
-      );
+    ) {
+      const message =
+        "Source edit history is unavailable; cannot prove exact contract identity.";
+      throw graphqlRateLimit(response, message, now) ?? new Error(message);
+    }
     for (const [index, node] of data.data.nodes.entries()) {
       const edit = node?.userContentEdits?.nodes?.[0];
       if (
@@ -216,19 +221,24 @@ export async function sourceContentHistories(connection, ids) {
 
 // Host/operator callers pin repository configuration independently of their
 // checkout; malformed/unavailable reads never fall back to prepared mode.
-export async function readContractSourceConfiguration(connection) {
-  const repository = await request(connection, { path: base(connection) });
-  const ref = await request(connection, {
-    path: `${base(connection)}/git/ref/heads/${repository.default_branch}`,
+export async function readContractSourceConfiguration(connection, snapshot) {
+  snapshot ??= await pinnedFiles(connection, {
+    mode: issueContractConfigurationPath,
   });
-  const selected = await file(connection, configurationPath, ref.object.sha);
-  if (!selected) return { mode: "prepared" };
-  const mode = contractSourceMode(selected.value);
-  if (!mode)
+  const selected = snapshot.files.mode;
+  if (selected === null) return { mode: "prepared" };
+  try {
+    const mode = contractSourceMode(JSON.parse(selected));
+    if (mode) return mode;
+  } catch (error) {
     throw new Error(
-      "Unknown repository contract mode; restore trusted configuration before publication.",
+      `${snapshot.evidence}: Invalid issue-contract mode. Restore trusted configuration before publication. ${error.message}`,
+      { cause: error },
     );
-  return mode;
+  }
+  throw new Error(
+    `${snapshot.evidence}: Unknown repository contract mode. Restore trusted configuration before publication.`,
+  );
 }
 
 export async function loadContractSources(
@@ -435,7 +445,6 @@ export async function recordContractPublication(
     payload.outcome !== "success" ||
     payload.revision !== revision ||
     !same(payload.source, source) ||
-    markedRun(comment.body, triageResult.marker) !== payload.run ||
     !same(payload.intake, {
       author: facts.record.intake.author,
       writerRun: facts.record.intake.writerRun,
@@ -560,14 +569,14 @@ export async function installContractCutoff(connection, receipt, inventory) {
     );
   const config = await file(
     connection,
-    configurationPath,
+    issueContractConfigurationPath,
     repository.default_branch,
   );
   if (config?.value?.mode === "body")
     throw new Error("Body mode is already active; never replace its cutoff.");
   await put(
     connection,
-    configurationPath,
+    issueContractConfigurationPath,
     { mode: "body", cutoff },
     config?.sha,
     repository.default_branch,
@@ -605,7 +614,7 @@ async function evaluationDispatchAvailable(connection, snapshot) {
     throw new Error(
       `${snapshot.evidence}: Repo Canon's repository dispatch has no runner receiver. ` +
         "Use the off-Actions entry point: node vendor/repo-canon/validate.mjs <neutral-input.json>, " +
-        "with POSTERN_TOKEN for the runner account named by REPO_CANON_RUNNER_ACCOUNT. " +
+        "with POSTERN_TOKEN for the runner account declared as accounts.runner in .repo-standards/selection.yaml. " +
         "See docs/development/issue-contract-validation.md#runner-evaluation for the neutral issue-contract input.",
     );
 }

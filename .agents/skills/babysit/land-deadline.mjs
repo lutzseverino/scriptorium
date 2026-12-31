@@ -87,6 +87,7 @@ export class LandingAttempt {
   #end;
   #last = "startup";
   #write;
+  #credentialInterrupted = false;
   #stop = () => this.#controller.abort(new Error("Landing was cancelled."));
 
   constructor(seconds) {
@@ -140,6 +141,19 @@ export class LandingAttempt {
     return command(executable, args, { cwd, signal: this.signal, maxOutput });
   }
 
+  async credential(cwd) {
+    try {
+      return (
+        await this.run("gh", ["auth", "token", "--hostname", "github.com"], cwd)
+      ).trim();
+    } catch (error) {
+      // Postern replaces supplier errors with an authentication error. Keep
+      // the attempt's deadline outcome when it interrupted the credential read.
+      this.#credentialInterrupted = error === this.signal.reason;
+      throw error;
+    }
+  }
+
   cleanup(executable, args, cwd) {
     // Cleanup runs even when the delivery deadline has already expired.
     return command(executable, args, {
@@ -167,10 +181,10 @@ export class LandingAttempt {
   }
 
   outcome(error) {
-    if (credentialRefused(error))
+    if (!this.#credentialInterrupted && credentialRefused(error))
       return new LandingStop(
         "owner",
-        `Credential refused: ${error.message}. Ask the owner how to proceed.`,
+        `Credential refused: ${error.message.replace(/\.$/, "")}. Ask the owner how to proceed.`,
       );
     const status =
       `Last completed: ${this.#last}.` +

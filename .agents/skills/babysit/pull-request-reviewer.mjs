@@ -1,5 +1,5 @@
 // Reads and validates the optional pull request reviewer file against the
-// schema the `github-repository-configuration` rules state. Babysit and the
+// schema the adoption guidance's example shows. Babysit and the
 // reviewer check share this module, retained at its source-relative path.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

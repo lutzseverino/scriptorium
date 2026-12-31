@@ -1,0 +1,5 @@
+interface:
+  display_name: "Orchestrate"
+  short_description: "Carry the owner's requests to one checked reply"
+policy:
+  allow_implicit_invocation: true

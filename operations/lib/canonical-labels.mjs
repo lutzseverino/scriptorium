@@ -105,31 +105,6 @@ export const canonicalLabels = [
       },
     ],
   },
-  {
-    name: "wayfinder:map",
-    color: "5319e7",
-    description: "Planning map for related work",
-  },
-  {
-    name: "wayfinder:research",
-    color: "bfd4f2",
-    description: "Research question in a planning map",
-  },
-  {
-    name: "wayfinder:prototype",
-    color: "bfd4f2",
-    description: "Prototype question in a planning map",
-  },
-  {
-    name: "wayfinder:grilling",
-    color: "bfd4f2",
-    description: "Design decision requiring discussion",
-  },
-  {
-    name: "wayfinder:task",
-    color: "bfd4f2",
-    description: "Task in a planning map",
-  },
 ];
 
 // Standard-owned names shared by setup, stored issue-contract results and

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Front door"
+  short_description: "Choose how to handle what the owner asks for"
+policy:
+  allow_implicit_invocation: true

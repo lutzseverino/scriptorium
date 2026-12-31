@@ -1,95 +1,110 @@
 ---
 name: domain-modeling
-description: Build and sharpen a project's domain model. Use when discussing codebase terminology, writing or editing a GLOSSARY.md, or recording or editing an ADR.
+description: Use when settling domain terms and relationships, editing a glossary or recording a design decision in an ADR.
 ---
 
-A prompt or brief naming this skill is its invocation.
+Test the project's language against real situations. Write down each term
+or decision as soon as it settles.
 
-# Domain Modeling
+## Find the context
 
-Actively build and sharpen the project's domain model as you design. This is the *active* discipline: challenging terms, inventing edge-case scenarios, and writing the glossary and decisions down the moment they crystallise. (Merely *reading* `GLOSSARY.md` for vocabulary is not this skill: that's a one-line habit any skill can do. This skill is for when you're changing the model, not just consuming it.)
+Start with `GLOSSARY.md` at the repository root and relevant decisions in
+`docs/adr/`. If the root has a `GLOSSARY-MAP.md`, follow it to the relevant
+context glossaries. Check each context's `docs/adr/` as well. Ask which
+context owns a term only if the map and the discussion leave it unclear.
 
-## File structure
+Keep system decisions at the root and local ones in their context,
+such as `src/ordering/docs/adr/`. In the map, give each context its
+responsibility and show what crosses between them in each direction.
 
-Most repos have a single context:
+```md
+# Glossary Map
 
-```
-/
-├── GLOSSARY.md
-├── docs/
-│   └── adr/
-│       ├── 0001-event-sourced-orders.md
-│       └── 0002-postgres-for-write-model.md
-└── src/
-```
+## Contexts
 
-If a `GLOSSARY-MAP.md` exists at the root, the repo has multiple contexts. The map points to where each one lives:
+- [Ordering](./src/ordering/GLOSSARY.md) receives customer orders.
+- [Fulfilment](./src/fulfilment/GLOSSARY.md) packs and ships them.
 
-```
-/
-├── GLOSSARY-MAP.md
-├── docs/
-│   └── adr/                          ← system-wide decisions
-├── src/
-│   ├── ordering/
-│   │   ├── GLOSSARY.md
-│   │   └── docs/adr/                 ← context-specific decisions
-│   └── billing/
-│       ├── GLOSSARY.md
-│       └── docs/adr/
+## Relationships
+
+- Ordering → Fulfilment sends OrderPlaced to start picking.
+- Ordering ↔ Fulfilment shares the CustomerId type.
 ```
 
-Create files lazily: only when you have something to write. If no `GLOSSARY.md` exists, create one when the first term is resolved. If no `docs/adr/` exists, create it when the first ADR is needed, with the index [ADR-FORMAT.md](./ADR-FORMAT.md) describes when the repo indexes its documentation directories.
+Create files and directories only with the first entry. Before editing,
+use your own checkout and branch in each affected repository. Deliver as
+its `CONTRIBUTING.md` directs. Without a guide, leave edits on your branch.
 
-Before your first edit to a glossary or ADR, work on a branch of your own in a checkout you own, such as a worktree or fresh clone, never in a shared checkout on the default branch. Each repository whose domain documents change gets its edits delivered as its contribution guide directs, such as one pull request.
+## Settle the language
 
-## During the session
+1. Call out a conflict with the glossary when it arises. Quote the
+   definition and show how the new use differs.
+2. Where one word covers two concepts, propose names that distinguish
+   them. Does “account” mean the Customer who pays or the User who signs
+   in? Can two Users act for the same Customer?
+3. Try a concrete case that would change the answer. If one item ships
+   and the buyer cancels the rest, what was cancelled? An Order, its
+   unshipped lines or a delivery?
+4. Check claims against the code. Surface any mismatch between what
+   happens today and what the rule or contract requires. Read the
+   reasons in the relevant ADR before proposing a change.
 
-### Challenge against the glossary
+## Write the glossary
 
-When the user uses a term that conflicts with the existing language in `GLOSSARY.md`, call it out immediately. "Your glossary defines 'cancellation' as X, but you seem to mean Y. Which is it?"
+Update the right `GLOSSARY.md` immediately. With no map or glossary, start
+one at the repository root. Give the context and its purpose, then the
+language. Group terms under subheadings only when clusters emerge.
 
-### Sharpen fuzzy language
+```md
+# Billing
 
-When the user uses vague or overloaded terms, propose a precise canonical term. "You're saying 'account': do you mean the Customer or the User? Those are different things."
+Billing collects payment for delivered Orders.
 
-### Discuss concrete scenarios
+## Language
 
-When domain relationships are being discussed, stress-test them with specific scenarios. Invent scenarios that probe edge cases and force the user to be precise about the boundaries between concepts.
+**Invoice**:
+A request for payment sent to a Customer after delivery.
+_Avoid_: Bill, payment request
+```
 
-### Cross-reference with code
+Choose one name per concept. Define what it is in one or two sentences.
+List the alternatives under `_Avoid_`. Keep only language specific to this
+context. Leave general programming terms, implementation details, working
+notes and requirements out of the glossary.
 
-When the user states how something works, check whether the code agrees. If you find a contradiction, surface it: "Your code cancels entire Orders, but you just said partial cancellation is possible. Which is right?"
+## Record the decision
 
-### Update GLOSSARY.md inline
+Make the change in the code or rule where it takes effect. Amend the
+existing ADR when the design question persists. For a distinct decision,
+offer a new ADR when all three tests hold.
 
-When a term is resolved, update `GLOSSARY.md` right there. Don't batch these up: capture them as they happen. Use the format in [GLOSSARY-FORMAT.md](./GLOSSARY-FORMAT.md).
+- Changing course later would be costly.
+- Someone reading the code would be surprised by the choice.
+- There were real alternatives and a reason to prefer this one.
 
-`GLOSSARY.md` should be totally devoid of implementation details. Do not treat `GLOSSARY.md` as a spec, a scratch pad, or a repository for implementation decisions. It is a glossary and nothing else.
+Scan the relevant ADR directory for its highest number and use the next
+one, as in `0003-send-orders-as-events.md`. Give the decision a short title
+and one to three sentences of context, choice and reason. Add **Considered
+options** for rejections worth remembering and **Consequences** for
+effects a reader could miss.
 
-### Record decisions where they act
+```md
+# Send Orders to Billing as events
 
-Make the change in the code or rule where the decision takes effect. When
-the same design question persists, amend its existing ADR. Offer a new ADR
-for a distinct decision that meets the tests in [ADR-FORMAT.md](./ADR-FORMAT.md).
+Ordering must keep accepting Orders during a Billing outage. We publish
+an event for each Order so Billing can catch up when it recovers. A
+synchronous call would put Billing on the path to accepting every Order.
+```
 
-## Reads
+Where documentation directories have indexes, create or update the ADR
+`README.md` with a title link and short description. Follow the installed
+`documentation` rule for amendments and replacements. When it calls for a
+compact pointer, keep the original title and link the new decision and
+the last full revision.
 
-Paths are relative to the repository root.
+```md
+# {Original title}
 
-- `GLOSSARY.md`, or the root `GLOSSARY-MAP.md` that points to each context's
-  own `GLOSSARY.md`: the domain language. When `GLOSSARY-MAP.md` is missing,
-  the repository has a single context; when its `GLOSSARY.md` is missing,
-  create it once the first term is resolved.
-- `docs/adr/`, holding `docs/adr/<NNNN>-<slug>.md` records, and each context's
-  own `docs/adr/`: the decisions. When it is missing, create it when the first
-  ADR is needed.
-- `<directory>/README.md`, such as `docs/adr/README.md`: a documentation
-  directory's index. When the repository's documentation directories are
-  missing one, keep no ADR index; when only `docs/adr/README.md` is missing,
-  create it with `docs/adr/`.
-- `.repo-standards/rules/documentation.md`: ADR retention and link policy.
-  When absent, follow the repository's documentation guidance.
-- `CONTRIBUTING.md`: how the repository delivers glossary and ADR edits, such
-  as one pull request. When it is missing, leave the edits on your own
-  branch.
+Replaced by [ADR NNNN](NNNN-current-decision.md).
+[Last full revision and rationale](https://github.com/owner/repo/blob/<full-commit-sha>/docs/adr/NNNN-original.md).
+```

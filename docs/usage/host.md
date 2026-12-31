@@ -1401,8 +1401,7 @@ implement on readiness, to merge or failure. Every run kind, stop and resume
 of the pass edits the same comment in place, as
 [ADR 0008](../adr/0008-split-work-into-run-kinds-handed-off-by-the-host.md)
 records. By default it holds four parts, with status markers from the
-installed comment rules'
-[Status markers](https://github.com/lutzseverino/scriptorium/blob/main/.repo-standards/rules/comments.md#status-markers)
+[comment skill](../../.agents/skills/comment/SKILL.md)
 and no checkboxes:
 
 - a lead line, a heading with the pass's marker and state, such as

@@ -745,13 +745,11 @@ or answered work waiting to resume; `Waiting for an
 answer` for a stop whose state asks a person, `Waiting for triage` for a stop
 in the triage state, which asks nobody, and `Carried` for a carried stop;
 `Awaiting merge`, including after a merge relaunch is done; `Merged`; or
-`Failed`. `icon` is the pass's status marker and each phase's `icon` that
-phase's, from the
-[Status markers](https://github.com/lutzseverino/scriptorium/blob/main/.repo-standards/rules/comments.md#status-markers) in
-the installed comment rules, by their recorded meanings. A stop waiting for
-triage asks nobody, so it shows the not-started marker; a carried stop shows
-the filed-elsewhere marker; and a review whose round returned the pull request
-to implement shows as handed back. `failure` is the failure, present
+`Failed`. The pass and each phase have an `icon` that shows their
+[status marker](../../.agents/skills/comment/SKILL.md).
+A stop waiting for triage asks nobody, so it shows the not-started marker.
+A carried stop shows the filed-elsewhere marker. A review that returned the
+pull request to implement shows as handed back. `failure` is the failure, present
 only when the pass failed; `updated` is the time of the comment's latest
 change, such as `13:19Z`, in UTC, which a write that changes nothing keeps;
 and `pause` is a paused pass's cause, followed by `, resumes at <reset>` when

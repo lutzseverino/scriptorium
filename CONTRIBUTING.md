@@ -16,22 +16,15 @@ features, the action for implementation tickets, and the capability being
 specified for specifications. Avoid redundant type prefixes, issue numbers,
 and trailing periods; aim for roughly 72 characters without a hard limit.
 
-For intake and triage, follow the [planning rules](.repo-standards/rules/planning.md#triage).
+Filed requests go through the `triage` skill first.
 
 ## Implementation contracts
 
 A directly authored specification or implementation ticket carries its
 implementation contract in its issue body and needs no intake triage, Agent
-Brief, or category label. In prepared mode, a structurally recognized direct
-specification or ticket body takes precedence, even when it needs correction;
-otherwise the newest Agent Brief comment by any author is the contract,
-otherwise the body. Category (`type:`) labels report classification only and
-never decide the source, kind, revision, validity or readiness. A triaged request
-uses the validator's body Agent Brief after explicit activation. Cutoff preserves
-exact unchanged inventoried comments until revision into the body; prepared
-precedence never bypasses that protected history. Preserve one verbatim
-`Original request` at the body's end.
-See [Agent Brief](.repo-standards/rules/github-repository-configuration.md#agent-brief).
+Brief, or category label. A triaged request's contract is its Agent Brief. The
+validator's notice on the issue names the selected source and its revision.
+Category (`type:`) labels never decide either.
 
 Before implementing, read the whole issue, its discussion, its parent
 specification, and its blockers, and clarify contradictions. Start a ticket
@@ -51,17 +44,14 @@ criteria hold. For the split case, the source ticket closes when its pull
 request merges, and the live-acceptance ticket, blocked by the source ticket,
 closes only on its recorded live acceptance.
 
-## Triage
-
-Triagers and grill sessions follow the [planning rules](.repo-standards/rules/planning.md#triage).
+Whoever launches the live work asks the owner for host access with a time limit
+and keeps track of the workers using it. Workers never end that access. It ends
+when the last one reports back or the time is up.
 
 ## Readiness
 
-Reviewers accept the exact contract revision named in the validator's notice.
-Apply `state:ready` and remove `state:triage` when granting. The validator
-records the grant and the application event, and all labels remain under their
-writers' control. See the [planning rules](.repo-standards/rules/planning.md#readiness) and
-[readiness roles](.repo-standards/rules/github-repository-configuration.md#readiness-roles).
+Reviewers accept the exact contract revision named in the validator's notice
+and grant `state:ready` with the `triage` skill's command.
 
 ## Development setup
 
@@ -75,7 +65,12 @@ checks documented in the development guide before requesting review.
 
 ## Findings
 
-Contributors route out-of-scope observations and requested ideas under the [planning rules](.repo-standards/rules/planning.md#findings).
+Note what you notice outside the work in the pull request body or the run's
+result. Open an issue only when it blocks an active goal, does harm (security,
+data loss, a broken default branch) or comes up in a later review round. Look
+for an existing issue first and give a new one `state:triage`, in the
+repository it concerns. Record a person's idea as an issue only when they ask.
+A factory run returns findings in its result.
 
 ## Titles and commits
 
@@ -101,12 +96,10 @@ For attribution, follow [Agents on the maintainer's account](#agents-on-the-main
 ## Agents on the maintainer's account
 
 An agent working on the maintainer's account may comment, file issues, open and
-merge pull requests, and apply labels as the installed
-[GitHub repository configuration rules](.repo-standards/rules/github-repository-configuration.md)
-and, where applicable, the factory workflow rules allow;
-the [readiness](#readiness), [credential](#credentials), and [merge](#merging)
-gates still apply. What it posts on issues and pull requests follows the
-[comment rules](.repo-standards/rules/comments.md), as for any account.
+merge pull requests, and apply labels. The [readiness](#readiness),
+[credential](#credentials), and [merge](#merging) gates still apply. On any
+account, use the `comment` skill for what you post and for questions only the
+owner can answer.
 
 The attribution ban forbids crediting an agent, model or tool in commits and
 pull request titles and bodies, and never applies to comments. Under it, omit
@@ -116,8 +109,8 @@ links. The merging account already records who did the work.
 
 ## Pull requests
 
-Use `implement`, then separate `review` through merge; factories without review
-use `babysit` instead. Address review hand-backs on the same draft PR.
+Use `implement`, then `babysit` through merge. For drafts needing review,
+a separate agent runs `babysit`. Address hand-backs on the same draft.
 
 The maintainer's own changes need no steps besides the checks. After the local
 check and one fresh review, the pull request opens ready, with what changed and
@@ -173,10 +166,9 @@ adoption pull request, use the adoption record as described below.
 ### Worker handoff
 
 Before worker handoff, the location's handoff results must pass on the latest
-pushed PR head; the separate-review handoff's passing-checks condition follows the factory workflow
-rules' environment-performed step rule in their Run kinds section.
-Required names come from pinned trusted default-branch `.github/required-checks.json`
-under the `github-repository-configuration` rules, and so does the location: a
+pushed PR head, except for a step the environment performs after the run.
+Required names come from pinned trusted default-branch `.github/required-checks.json`,
+and so does the location: a
 declaration naming `Runner checks` means `runner`, one naming `Review rerun`
 means `self-reported`, and any other means `github`. No run reads the
 selection. Each location runs the required command, and the handoff needs:
@@ -196,19 +188,20 @@ follow blocked/failure delivery rules, naming checks and reasons. Add no timeout
 fallback or bypass.
 
 Record the full head SHA, trusted declaration revision, location, required command,
-names and outcomes in the body's Evidence section as its `### Delivery`
-subsection, under the comment rules'
-[delivery records](.repo-standards/rules/comments.md#delivery-records), and
-keep it current on each push. Draft-to-separate-review and no-review handoffs
+names and outcomes in the body's `### Delivery` record, in the `pr` skill's
+format, and keep it current on each push. Draft-to-separate-review and no-review handoffs
 both retain review/merge ownership and gates.
 
 Self-reported success requires the independent review run, another agent and
 sandbox, to rerun the same command on the current head before merging, and on
-every head pushed during delivery, as the `review` skill does; only that run
+every head pushed during delivery, through `babysit`; only that run
 posts `Review rerun`. The worker report cannot replace that rerun or clear
 designated owner review.
 
 ### Adoption pull requests
+
+A repository with a `.repo-standards.json` updates with an ordinary pull request,
+and the rest of this section doesn't apply to it.
 
 An adoption pull request holds only one completed Repository Standards adoption or
 update run. Record the pinned
@@ -231,7 +224,6 @@ Post one check-outcomes comment with the repository's own
 validation outcomes, confirmation of the recorded ready-to-commit verdict, and
 out-of-scope notes and opened issue links under the
 [findings rule](#findings).
-Write the check-outcomes comment under the [comment rules](.repo-standards/rules/comments.md).
 
 The Repository Standards update action uses `chore!:` titles and includes
 Impact and Migration sections for major advances and breaking `0.x` minor
@@ -247,39 +239,28 @@ For issues an adoption or update run opens, use these target repositories:
 
 ### Merging
 
-Before delivery, read applicable installed rules for merge ownership and
-owner review. When they assign the merge to another agent, the worker records
-the prescribed handoff in the body's Delivery subsection and stops without
-merging. The designated merging agent resumes delivery from that subsection,
-enforcing those rules on the current head alongside the conditions below.
+The `babysit` skill merges. A worker who hands the merge to another agent
+records the handoff in the body's Delivery subsection and stops, and the
+merging agent resumes from it.
 
 Merge a pull request once every required check passes on its latest head and
-every review thread is answered with its fix or a reasoned decline under the
-[comment rules](.repo-standards/rules/comments.md). By the location the
+every review thread is answered with its fix or a reasoned decline. By the
+location the
 [worker handoff](#worker-handoff) tells, merge needs: at `github`, the hosted
 checks; at `runner`, `Runner checks` and `PR metadata`; at `self-reported`, the
 review run's `Review rerun` plus `PR metadata`. Only merge requires
-`Review rerun`. Checks must include the current default branch
-under GitHub enforcement wherever available; proven private-plan limitations
-require immediate merging-agent verification with the accepted concurrent-base race. The
-`github-repository-configuration` rules define freshness, passing checks and
-reviewer policy.
+`Review rerun`. Checks must include the current default branch,
+under a GitHub rule wherever available. The merging agent verifies it
+immediately before merging, with the accepted concurrent-base race where the
+plan has no rule or the account can bypass it.
 Squash-merge pull requests into their base branch, passing the subject
 `<title> (#<number>)` and the current PR body explicitly, with the body passed
 byte for byte through a file or stdin. GitHub's default squash message must
 never apply, because it can add co-author trailers. Preserve issue references
 and breaking-change explanations in the final message.
 
-Fix a review finding about a defect in what the change is responsible for.
-Decline a finding that does not hold. A real finding may also be declined when
-it is outside the change's ticket or scope; when it guards a rule another layer
-owns, such as by duplicating that layer's validation; or when it guards against
-the owner misconfiguring files only the owner writes, or a component corrupting
-state it owns itself, which lie outside the threat model. Answer a decline with
-its reason in its review thread under the [comment rules](.repo-standards/rules/comments.md). Note real findings declined because they
-are outside the change's ticket or scope, or because another layer owns the
-rule they guard, under the [findings rule](#findings). Do not note findings
-declined because they do not hold or lie outside the threat model.
+A review is advice. Act on what matters, meet written requirements or take them
+to the owner, and say what you decline and why.
 
 ## Credentials
 
@@ -302,12 +283,3 @@ result, never repeat it. Record its method, endpoint, platform refusal message
 and what could not be learned in the final report (factory run result) and any
 worker handoff, without tokens or credential values. Add no comment occasion;
 keep this record out of the internal review template.
-
-## Owner questions
-
-Contributors route questions to the responsible decision maker under the [planning rules](.repo-standards/rules/planning.md#owner-questions).
-
-## Comments
-
-Every rule about what agents post on issues and pull requests, on any account,
-lives in the installed [comment rules](.repo-standards/rules/comments.md).

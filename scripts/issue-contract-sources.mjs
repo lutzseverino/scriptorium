@@ -202,24 +202,15 @@ export function originalMatches(body, intake) {
   );
 }
 
-export function markedRun(markdown, marker) {
-  const lines = (markdown ?? "")
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .filter((line) => line.includes(`<!-- ${marker}`));
-  if (lines.length !== 1) return null;
-  const prefix = `<!-- ${marker} `;
-  if (!lines[0].startsWith(prefix) || !lines[0].endsWith(" -->")) return null;
-  try {
-    const value = JSON.parse(lines[0].slice(prefix.length, -4));
-    return typeof value?.run === "string" &&
-      value.run.trim() === value.run &&
-      value.run
-      ? value.run
-      : null;
-  } catch {
-    return null;
-  }
+// Canon writer provenance uses the published two-field run payload.
+export function canonWriterRun(markdown) {
+  const value = attestationPayload(markdown, "repo-canon:run");
+  return value?.format === "repo-canon/run/v1" &&
+    Object.keys(value).length === 2 &&
+    typeof value.run === "string" &&
+    value.run.trim()
+    ? value.run
+    : null;
 }
 
 // The one attestation reader: the JSON object on the single line of
@@ -326,6 +317,8 @@ export function verifyReviewAttestation(markdown, facts) {
     return `It names another repository, not ${facts.repository}.`;
   if (payload.issue !== facts.issue)
     return "It names another issue than this one.";
+  if (typeof payload.run !== "string" || !payload.run.trim())
+    return "It does not name a run.";
   if (payload.run !== facts.run)
     return `It names run ${JSON.stringify(payload.run)}, not ${facts.run}.`;
   if (payload.revision !== facts.revision)
@@ -365,7 +358,6 @@ export function bodyTriageAssociation(snapshot, contract) {
     !same(edit, proof.attestation.edit) ||
     digest(comment.body) !== proof.attestation.revision ||
     !isFactoryTriageAuthor((comment.user ?? comment.author)?.login, config) ||
-    markedRun(comment.body, config.marker) !== payload.run ||
     !intake ||
     !same(payload.intake, {
       author: intake.author,

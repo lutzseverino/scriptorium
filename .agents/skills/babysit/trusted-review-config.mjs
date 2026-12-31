@@ -8,12 +8,10 @@ import { pinnedFiles } from "./platform.mjs";
 import { parseReviewPolicy, policyTarget } from "./review-policy.mjs";
 import { parseReviewer, reviewerTarget } from "./pull-request-reviewer.mjs";
 import { runtimeModule } from "./runtime-module.mjs";
-const { readTrustedResultAccount } =
+const { issueContractAccountSelection, readIssueContractAccounts } =
   /** @type {typeof import("../../../vendor/repo-canon/validate-issue-contract.mjs")} */ (
     await import(runtimeModule("vendor/repo-canon/validate-issue-contract.mjs"))
   );
-
-const runnerAccountVariable = "REPO_CANON_RUNNER_ACCOUNT";
 
 export class InvalidTrustedReviewConfiguration extends Error {
   constructor(
@@ -77,7 +75,7 @@ export async function trustedReviewConfiguration(
     location,
     resultAccount:
       location === "runner" && !hostedOnly
-        ? await runnerAccount(connection, evidence)
+        ? await runnerAccount(connection, snapshot, evidence)
         : null,
     policy: parseFile(snapshot.files.policy, policyTarget, parseReviewPolicy),
     reviewer: parseFile(snapshot.files.reviewer, reviewerTarget, parseReviewer),
@@ -86,20 +84,28 @@ export async function trustedReviewConfiguration(
   };
 }
 
-// At runner, only statuses the repository's named account created count. An
-// unset or unreadable variable can only refuse, never admit.
-async function runnerAccount(connection, evidence) {
-  const account = await readTrustedResultAccount(connection);
-  if (account.configured) return account.login;
+// At runner, only statuses created by the declared account count.
+async function runnerAccount(connection, snapshot, evidence) {
+  let selection;
+  try {
+    ({ files: { selection } } = await pinnedFiles(
+      connection,
+      { selection: issueContractAccountSelection },
+      snapshot,
+    ));
+  } catch (error) {
+    throw new InvalidTrustedReviewConfiguration(
+      evidence,
+      issueContractAccountSelection,
+      error,
+    );
+  }
+  const { resultAccount } = readIssueContractAccounts(selection, "runner");
+  if (resultAccount.configured) return resultAccount.login;
   throw new InvalidTrustedReviewConfiguration(
     evidence,
-    runnerAccountVariable,
-    new Error(
-      account.error ??
-        `${requiredChecksTarget} names Runner checks, but ${runnerAccountVariable} is unset`,
-    ),
-    account.error?.includes("Variables: read")
-      ? `Give the caller's credential "Variables: read" on the repository`
-      : `Set the repository variable ${runnerAccountVariable} to the runner account's REST login`,
+    issueContractAccountSelection,
+    new Error(resultAccount.error),
+    `Declare the dedicated runner's REST login as accounts.runner in ${issueContractAccountSelection} on the destination default branch`,
   );
 }

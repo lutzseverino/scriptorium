@@ -1,9 +1,8 @@
 # Branch-update recovery
 
-Enter for an authorized stopped-run continuation or merge exit `4`.
-Follow the installed `github-repository-configuration` rules' Required-check
-freshness section for update limits, overlap, keep-both resolution and owner
-handoff. Count updates across this invocation, including stopped-run entry;
+Enter for an authorized stopped-run continuation, merge exit `4`, or a
+conflict or overlap that land names.
+Count updates across this invocation, including stopped-run entry;
 wait and merge retries do not reset the count.
 
 1. Preserve committed, staged, unstaged and untracked work and PR review and
@@ -20,10 +19,11 @@ wait and merge retries do not reset the count.
    | `1` | Resolve missing or invalid Git evidence before further updates. At count `0`, the unconditional first update remains permitted; no review carries. |
 
 3. Rebase or replay only the PR's work onto the refreshed base. Preserve
-   unrelated work separately. Apply the rule home's conflict classification;
-   preserve work and hand off conflicts outside it or uncertain ownership,
-   naming files and reasons. For resolved conflicts, post the conflict-resolution
-   record under the comment rules' Delivery records before replacement review.
+   unrelated work separately. Never merge the base into the PR branch or use
+   GitHub's update button. Resolve conflicts from what each side meant, reading
+   the changes and issues behind them, and regenerate hashes and generated
+   indexes. Comment on the PR what you kept and why. Ask the owner only when
+   two of their own decisions contradict each other.
 4. Run required local validation to a final successful exit. Before pushing,
    fetch origin and resolve its default branch again; inspect
    `git log --stat --patch -m origin/HEAD..HEAD` and

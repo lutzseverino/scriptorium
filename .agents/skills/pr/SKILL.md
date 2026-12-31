@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Use when writing a PR body."
+description: Use when writing an ordinary pull request body.
 metadata:
   credits:
     skill: show-me
@@ -9,9 +9,8 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-A prompt or brief naming this skill is its invocation.
-
-Use this template for writing the PR body:
+Show the problem, the change and the evidence in the language of the
+project glossary. Start with the first heading and keep this order.
 
 ```markdown
 ## Summary
@@ -38,17 +37,17 @@ Use this template for writing the PR body:
 <closing or partial-work reference, or Direct change: reason>
 ```
 
-Keep the sections in this order. Put any other material, such as scope, impact, or migration, in a subsection of the section it belongs to.
-
 ## Sections
 
-Skip all preambles and keep prose brief. Use the user's domain language from `GLOSSARY.md`.
+Put extra material in a subsection where it belongs. For adoption pull
+requests, use the adoption record in `CONTRIBUTING.md` instead.
 
 ### Summary
 
-Pick the smallest view that makes the key point clear.
+Choose the smallest view that explains what changes. Keep each visual
+beside the sentence it supports.
 
-- Show logic or an algorithm as pseudocode:
+Use pseudocode for logic.
 
 ```text
 on(save)
@@ -57,41 +56,8 @@ on(save)
   return fresh result
 ```
 
-- Show runtime control flow as a call tree:
-
-```text
-submitForm
-  createSession
-    launchAgent
-  navigateToSession
-```
-
-- Show UI structure as a component tree, including state and module boundaries that matter:
-
-```text
-<SessionPage> (apps/example/src/routes/session.tsx)
-  useSessionEvents()
-  <RunSkillButton /> (packages/ui)
-```
-
-- Show file responsibility or a broad refactor as a shallow file tree:
-
-```text
-src/
-├── commands/    # parses user actions
-└── transport/   # sends API requests
-```
-
-- Show component interaction, control flow, or data flow with Mermaid:
-
-```mermaid
-sequenceDiagram
-    User->>UI: choose command
-    UI->>Daemon: send expanded prompt
-    Daemon-->>UI: stream result
-```
-
-- Use `diff` when the point is what changes and the surrounding shape already exists. Match the diff shape to the topic: component, file layout, call tree/stack, or state/control flow.
+When the surrounding structure stays the same, sketch the difference
+in that structure with a `diff`.
 
 ```diff
  on(save)
@@ -101,7 +67,42 @@ sequenceDiagram
 +  invalidate cache
 ```
 
-- Show the whole block when most of it is new, when omitted context would hide ownership or order, or when the user needs a copyable target shape:
+For execution order, show the calls that matter in a tree.
+
+```text
+submitForm
+  createSession
+    launchAgent
+  navigateToSession
+```
+
+For a UI, show where state lives in the component tree.
+
+```text
+<SessionPage> (apps/example/src/routes/session.tsx)
+  useSessionEvents()
+  <RunSkillButton /> (packages/ui)
+```
+
+For a move, give each file or directory in a shallow tree its job.
+
+```text
+src/
+├── commands/    # parses user actions
+└── transport/   # sends API requests
+```
+
+Use Mermaid for interactions or data flow.
+
+```mermaid
+sequenceDiagram
+    User->>UI: choose command
+    UI->>Daemon: send expanded prompt
+    Daemon-->>UI: stream result
+```
+
+Show the whole block when most of it is new, when a cut would hide order
+or ownership, or when the reader needs to copy it.
 
 ```ts
 function expandSkill(command: string): string {
@@ -109,42 +110,43 @@ function expandSkill(command: string): string {
 }
 ```
 
-#### Guidance
-
-Place each visual next to the short text it supports. Keep only the calls, files, props, states, and boundaries needed to answer the user's current question or the options to resolve the current discussion point.
-
-You may use one of these, you may use several, it is unlikely you will use all of them. Use your judgement and don't overwhelm the user.
-
 ### Evidence
 
-Concrete evidence that the change works. Show a before and after.
+For a visible change, use before and after screenshots when available.
+Store them on an orphan branch named `pr-assets/<topic>` and link each
+image by its full commit SHA. Never delete `pr-assets/*` branches, or the
+screenshots in merged pull requests break.
 
-Screenshots are S-tier - when the environment is set up for it and the change is visual.
+For execution evidence, show the output or the exact test in pseudocode
+with its failing and passing results. List each check run on the final
+commit and its outcome. Explain any missing required check.
 
-Store screenshots on an orphan branch named `pr-assets/<topic>`, keeping them out of the default branch's history. Link each image by its full commit SHA. Follow the installed `github-repository-configuration` rules' Pull request asset branches section for permanent retention during branch cleanup.
+When the pull request goes through `babysit`, end Evidence with this record
+and update it on every push.
 
-Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode.
+```markdown
+### Delivery
 
-List every check you ran on the final commit with its outcome, and say why any required check was not run.
+- **Head:** <full head SHA>
+- **Required checks:** <names and outcomes> · <location> · `<required command>` · declaration <trusted revision>
+- **Validation:** <commands run and their outcomes>
+- **Findings:** <None, or each out-of-scope note and issue opened for one>
+```
+
+Add a line for review outcomes, an owner review the contract asks for with its
+source, or a refused read you continued past. Link issues you opened without
+closing keywords. An adoption pull request takes the record as one comment.
 
 ### Merge Danger
 
-Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors.
-
-The blast radius is the potential impact or scope of the changes introduced by this PR. Consider all possibilities. Examples are layout shift, breakages for consumers, mobile responsiveness, etc.
-
-Name the change's relevant limits here: what it leaves undone, unverified, or unsupported. For a breaking change, explain its impact and migration in a subsection.
+Mark a destructive or hard-to-reverse change as **one-way** and a change
+that's cheap to undo as **two-way**. Give the blast radius in one word,
+then explain who or what could be affected. Name what's unfinished,
+unverified or unsupported. For a breaking change, explain impact and
+migration in a subsection.
 
 ### Related issue
 
-Link the issue the change works on. Use a closing reference, such as `Closes #123`, when the PR finishes the issue, and a nonclosing one, such as `Part of #123`, when it does only part. For work without an issue, write `Direct change:` followed by the reason instead.
-
-## Reads
-
-Paths are relative to the repository root.
-
-- `GLOSSARY.md`: the user's domain language. When it is missing, use the
-  words the code and its issues use.
-- `.repo-standards/rules/github-repository-configuration.md`: permanent
-  asset-branch retention. When it is missing, preserve the asset branch so
-  the pull request's images remain available.
+Use `Closes #123` when the PR finishes the issue and `Part of #123` for
+partial work. Without a ticket, write `Direct change:` followed by the
+reason.

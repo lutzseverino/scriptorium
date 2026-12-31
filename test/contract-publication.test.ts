@@ -1267,7 +1267,7 @@ test("prepared publication holds an incompatible opening before any remote write
       s.platform().postResult(4, requested, s.resume()),
       (error) =>
         error instanceof ContractPublicationHold &&
-        error.message.includes("Start the Agent Brief with its lead line"),
+        error.message.includes("Start the Agent Brief with one lead line"),
     );
     assert.deepEqual(s.fixture.writes, []);
     assert.deepEqual(s.fixture.comments, []);

@@ -1,48 +1,71 @@
 ---
 name: tdd
-description: Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions "red-green-refactor", or wants integration tests.
+description: Use when building a feature or fixing a bug test-first, when the owner asks for TDD or when writing integration tests.
 ---
 
-A prompt or brief naming this skill is its invocation.
+Work in vertical slices. Each cycle takes one test from red to green
+at one seam, through the public interface a caller uses.
 
-# Test-Driven Development
+## Start at the agreed seam
 
-TDD is the red → green loop. This skill is the reference that makes that loop produce tests worth keeping: what a good test is, where tests go, the anti-patterns, and the rules of the loop. Every section applies on every cycle: consult them before and during the loop, not after.
+Take the test seams from the contract. The orchestrator settles any left
+open. Record which seams you'll exercise and start there without asking
+the owner to confirm them.
 
-Use the project's glossary for test and interface names. Check the reasons for the existing design in relevant ADRs against the behavior the contract requires at the agreed seam.
+Use the project glossary for test and interface names. Check the reasons
+in relevant ADRs against the behaviour the contract requires. If the
+interface itself needs design, use `codebase-design` to decide where the
+seam belongs and how much the module should hide.
 
-## What a good test is
+## Run one cycle
 
-Tests verify behavior through public interfaces, not implementation details. Code can change entirely; tests shouldn't. A good test reads like a specification: "user can checkout with valid cart" tells you exactly what capability exists, and it survives refactors because it doesn't care about internal structure.
+1. Pick one behaviour on a critical path or in complex logic. Name the
+   capability from the caller's point of view. Give the test one logical
+   assertion.
+2. **Red.** Write the test and run it. Watch it fail because the behaviour
+   is missing or wrong. A setup error tells you nothing about the change.
+3. **Green.** Write just enough implementation to make that test pass.
+   Run it and check the result.
+4. Choose the next slice from what this one taught you. Writing a batch
+   of tests up front ties them to an imagined implementation.
 
-See [tests.md](tests.md) for examples and [mocking.md](mocking.md) for mocking guidelines.
+For example, start with a valid cart and check that checkout returns a
+confirmed Order. Get that slice green. For the next slice, try a declined
+payment and check what the buyer can do next. If the contract says the
+cart survives, observe it through the same cart interface the buyer uses.
+The test can survive a rewrite of how checkout stores the cart.
 
-## Seams: where tests go
+Refactor once the slice is green. Use `review` for independent design advice.
 
-A **seam** is the public boundary you test at: the interface where you observe behavior without reaching inside. Tests live at seams, never against internals.
+## Check the test
 
-**Test only at pre-agreed seams.** Before writing any test, write down the seams under test and confirm them with the user. No test is written at an unconfirmed seam. You can't test everything, so agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case.
+Could a different implementation pass unchanged? Exercise the real call
+and observe the result through its interface. For persistence, retrieve
+what you created through the public read operation.
 
-Ask: "What's the public interface, and which seams should we test?"
+```ts
+test("a new Customer can be found by ID", async () => {
+  const customer = await createCustomer({ name: "Ada" });
+  const found = await getCustomer(customer.id);
+  expect(found.name).toBe("Ada");
+});
+```
 
-When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), call the Skill tool with "codebase-design" for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, leverage and locality terms, and it is a reference to consult, not a session to run.
+A direct database query here would couple the test to storage. Assertions
+on private methods, call counts or internal call order have the same
+problem.
 
-## Anti-patterns
+Could the expectation disagree with the code? Take it from a specification,
+a worked example or a known result. For prices of 10 and 5, expect 15.
+Repeating the production calculation in the assertion could repeat its bug.
 
-- **Implementation-coupled**: mocks internal collaborators, tests private methods, or verifies through a side channel (querying the database instead of using the interface). The tell: the test breaks when you refactor but behavior hasn't changed.
-- **Tautological**: the assertion recomputes the expected value the way the code does (`expect(add(a, b)).toBe(a + b)`, a snapshot derived by hand the same way, a constant asserted equal to itself), so it passes by construction and can never disagree with the code. Expected values must come from an independent source of truth: a known-good literal, a worked example, the spec.
-- **Horizontal slicing**: writing all tests first, then all implementation. Bulk tests verify _imagined_ behavior: you test the _shape_ of things rather than user-facing behavior, the tests go insensitive to real changes, and you commit to test structure before understanding the implementation. Work in **vertical slices** instead: one test → one implementation → repeat, each test a **tracer bullet** that responds to what the last cycle taught you.
+## Choose substitutes
 
-## Rules of the loop
+Run your own modules together. Mock only where the system meets an
+external dependency such as a payment provider, clock or random source.
+Prefer a test database. Substitute storage or the file system when needed.
 
-- **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.
-- **One slice at a time.** One seam, one test, one minimal implementation per cycle.
-- **Refactoring is not part of the loop.** It belongs to the review stage (see the `code-review` skill), not the red → green implementation cycle.
-
-## Reads
-
-Paths are relative to the repository root.
-
-- `GLOSSARY.md` and the ADRs in `docs/adr/`: the project's domain language
-  and reasons for its design choices. When either is missing,
-  explore without it.
+Inject dependencies. Give each external operation its own method, such
+as `getOrders(customerId)`. A mock can then return one known result.
+A generic `fetch(path, options)` mock forces each test to implement
+routing before it can exercise the behaviour.

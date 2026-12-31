@@ -164,12 +164,20 @@ export function deliveryBody(
   const fields = deliveryFields(items);
   const required = fields["Required checks"];
   const recorded = marked.Lexer.lexInline(required.markdown);
-  const requiredCommand = recorded.filter(({ type }) => type === "codespan");
+  const requiredCommands = recorded.filter((token, index) => {
+    if (token.type !== "codespan") return false;
+    const previous = recorded[index - 1];
+    const isDeclaration =
+      previous?.type === "text" &&
+      /(?:^| · )[ \t]*declaration[ \t]+$/.test(previous.raw) &&
+      /^[0-9a-f]{40}$/i.test(token.text);
+    return !isDeclaration;
+  });
   if (
     fields.Head.line !== fields.Head.last ||
     required.line !== required.last ||
-    requiredCommand.length !== 1 ||
-    !requiredCommand[0].text.trim()
+    requiredCommands.length !== 1 ||
+    !requiredCommands[0].text.trim()
   )
     throw new LandingStop(
       "owner",
@@ -194,7 +202,7 @@ export function deliveryBody(
   };
   put("Head", pull.headCommit);
   const marker = editMarker.exec(required.source.trimEnd())?.[0] ?? "";
-  const requiredChecks = `${checkLines.join(", ")} · ${configuration.location} · ${requiredCommand[0].raw} · declaration ${configuration.revision}`;
+  const requiredChecks = `${checkLines.join(", ")} · ${configuration.location} · ${requiredCommands[0].raw} · declaration ${configuration.revision}`;
   put("Required checks", requiredChecks + marker);
   if (updates.length) {
     const lastValidationLine = fields.Validation.last;

@@ -1,100 +1,88 @@
 ---
 name: babysit
-description: Babysit an opened pull request through checks and review to merge or its prescribed handoff. Use right after opening a pull request, or when asked to babysit or land one.
+description: Take a draft or ready pull request through review, fixes, checks and merge or its required handoff.
 ---
 
-A prompt or brief naming this skill is its invocation.
+From the repository root use Node.js 24 or 26, Git 2.38+ and authenticated
+GitHub CLI. Use the complete release or adoption. On startup failure report
+the error, untouched PR and head, repair the runtime and retry. Never bypass it.
 
-Take the PR through authorized delivery under `CONTRIBUTING.md` and the
-installed `github-repository-configuration` merge rules. Before each post,
-read the applicable section of the installed comment rules.
+Check who merges. A worker someone launched on a ticket with the
+`labels.skip` label records its handoff in Delivery and stops, and whoever
+launched it runs this skill to the merge. Resume from that record, retaining
+open findings and independent question stops. For authorized stopped-run
+continuation use [branch recovery](BRANCH-UPDATE.md). Use `comment` for
+anything you post that no command posts or prints for you.
 
-## Start
+## Continuation and stops
 
-Establish merge ownership from the guide and installed rules before requesting
-or waiting. Record a prescribed worker handoff in the PR body's Delivery
-subsection and stop; the designated merging agent resumes with its reviews
-and outstanding findings. For an owner-question pause, follow installed
-continuation rules first. An authorized stopped-run continuation enters
-[branch-update recovery](BRANCH-UPDATE.md), carrying its handoff context and
-retaining the waiting marker as installed rules direct.
+Fetch base, head and reviewed commits. Run
+`node <this skill's directory>/round.mjs <PR>` with `--issue <n>` for each
+non-closing issue and `--repo <owner/name>` if needed.
 
-Use Node.js 24 or 26, Git 2.38 or newer, and the authenticated GitHub CLI.
-Run from an adoption or a complete release checkout with the shared runtime.
-If a command cannot start, stop and report the startup error, the PR and full
-head SHA left untouched, and the remedy: repair the runtime, then rerun.
-There is no alternate merge path.
+Before continuing or delegating implementation on an existing PR, add
+`--continue`. Only exit 0 permits continuation on the reported head.
+Exit 4 ends implementation. Exit 1 stops on error. Keep the draft and publish
+the printed card through the issue handoff or question route (PR without an
+issue). For other stops use `--stop "<reason>"`. If unavailable give the
+reason, known PR and head, mark missing facts unavailable and recommend a
+simplify pass. Follow Credentials for refusals.
+
+## Round
+
+For a draft needing review, run as an agent who wrote none of the
+implementation. On ready PRs apply the same procedure when internal review
+is required. Run `round.mjs` and follow its next steps. Reuse a holding
+review without reposting. Retain unsettled stops. For an existing draft
+without a review requirement, mark ready under the authorized delivery route.
+
+1. Read the selected contract, issue and discussion (PR body without an
+   issue), Delivery, earlier reviews and accepted decisions. Check out the
+   reported head separately. Get one independent `review` of the merge-base
+   diff against those inputs. After hand-back give it only the printed scope.
+2. Decide what to act on. Meet written requirements or ask the owner, and
+   record what you decline and why. File out-of-scope findings under Findings
+   in `CONTRIBUTING.md`. If any contract or larger finding
+   remains, carry all open findings unchanged. Otherwise fix small ones and
+   follow any simplify instruction once. Validate, commit and push actual changes,
+   rerun the command and verify the final head.
+3. Before holding at `self-reported`, [rerun checks](RERUN.md). Treat failure
+   as a larger finding. Post the final outcomes per the printed command and
+   follow its hand-back, stop or ready route. Exit 2 needs a complete record
+   or holding result for readiness. On exit 3 reread the round. Stop on exit 1.
 
 ## Deliver
 
-For a ready PR with a holding review of its live head, use
-[land](COMMANDS.md#land) to complete mechanical delivery in one invocation.
-Supply the trusted local validation command, a duration, and explicit
-`--owner-approval none|<review link>` after the caller preflight in the command
-guide. The caller retains merge ownership and resolves approvals, conflicts,
-and findings.
+For authorized hand delivery with a current holding review use
+[land](COMMANDS.md#land) after its caller preflight. For an adoption pull
+request, whose handoff is a comment, or any other delivery, run the
+following commands from this skill's directory by path, following their
+linked exit actions.
 
-1. From the repository root, run
-   `node <this skill's directory>/request.mjs <number>` before the first wait
-   and each later or resumed head. Add `--fixes-review` when the head fixes a
-   finding that requires a new request under the installed rules. On any
-   nonzero exit, read the request [exit actions](COMMANDS.md#request)
-   and complete its action before proceeding.
-2. Run `node <this skill's directory>/wait.mjs <number>` and wait for its
-   exit, in the foreground whenever its exit cannot resume the session, with
-   600000 ms command timeouts where supported. Read the wait
-   [exit actions](COMMANDS.md#wait); perform the action for the actual outcome.
-3. Verify failing checks and review findings against the source, including
-   findings arriving after a policy skip. Apply the installed rules' internal
-   Standards and Spec reviews, recording actual outcomes under the comment
-   rules' Reviews section. Fix findings the guide does not let you decline;
-   answer every review thread under Review-thread replies. After a push or
-   re-request, return to request and wait.
-4. Before merging, re-establish merge ownership and any designated owner
-   approval for the current head. Read the authoritative implementation
-   contract, worker handoff and PR comments holding designation provenance
-   and approval. Apply the GitHub rules' Designated owner review gate;
-   record approval under Delivery records. For missing approval, leave the PR
-   unmerged: use installed Gates while a live `gate:` label holds it; otherwise
-   use the owner-question handoff, including renewed approval after clearance.
-5. Once merge conditions hold, run
-   `node <this skill's directory>/merge.mjs <number> <SHA>` with the full SHA
-   starting wait's latest outcome. Read the merge [exit actions](COMMANDS.md#merge)
-   and complete its action. Record any installed-rule-required merge outcome
-   under Delivery records, then stop.
-
-## Reads
-
-Paths are relative to the repository root.
-
-- `.repo-standards/rules/planning.md`: planning policy. When absent, use
-  `CONTRIBUTING.md`; if both are absent, report the missing policy and stop
-  the dependent step.
-- `CONTRIBUTING.md`: merge, validation, findings and credential requirements.
-  When missing, carry out the steps and the commands' own checks as written,
-  and hand off to the owner in one PR comment any rule left to the guide.
-- `.repo-standards/rules/comments.md`: sections named above and by exit
-  actions. When missing, keep the handoff in the PR body's Evidence, each
-  other record or question in one comment, and reviews in wait's printed shape.
-- The installed rules, including the `github-repository-configuration` rules,
-  looked up through the `repository-standards` skill: merge eligibility,
-  review configuration, request policy, branch updates and continuation.
-  When missing, commands stand; no installed rule adds handoff or owner
-  approval and the guide sets merge rules.
-- `.github/required-checks.json`: trusted required checks and location.
-  Missing, invalid or unreadable stops delivery for default-branch correction.
-- `.github/pull-request-reviewer.json` and `.github/factory-review-policy.json`:
-  optional trusted declarations. When absent, no reviewer or no policy exemption,
-  respectively.
-- `.github/scripts/validate-pr-metadata.mjs`: validate the exact edited body;
-  use the skill's release-matched copy, including when the repository copy is absent.
-- `operations/lib/rendered-markdown.mjs`: read Delivery and owner evidence.
-  When absent, repair the release runtime before running.
-- `.github/workflows/pr-metadata.yml`: read at `github` for the proven
-  private-plan path; missing there requires the owner. Other locations omit it.
-- `.scriptorium/config.json`: hold labels; an absent file or key adds no hold.
-- `.agents/skills/` and `rules/`: declared-deletion surfaces at head and base;
-  missing at both is reported unchecked.
-- `.repo-standards/runtime/`: adoption-summary verification runtime; when
-  missing, no link receives the summary exemption.
-- `vendor/`: shared command dependencies; if missing, repair the runtime first.
+1. On each new or resumed head run [request](COMMANDS.md#request)
+   `node <dir>/request.mjs <PR>`, adding `--fixes-review` when the push fixes a
+   finding you couldn't decline, and not for declines, failing checks, tests,
+   documentation or wording. At `self-reported` rerun on every new head including branch
+   updates, and refresh PR metadata after title or body edits.
+2. Run [wait](COMMANDS.md#wait) `node <dir>/wait.mjs <PR>` to exit, in the
+   foreground if necessary, with 600000 ms command timeouts where supported.
+   Verify failing checks (including reruns) and findings against source even
+   after a policy skip. Fix failures, answer threads with fixes or reasons
+   for declining, and resolve configured-reviewer threads. Complete
+   required internal evidence through Round. Repeat after pushes or requests.
+3. Before each merge recheck ownership, `round.mjs` on reviewed PRs, and
+   current-head approval against the contract, Delivery and PR comments.
+   For a changed head follow [branch recovery](BRANCH-UPDATE.md) or return to
+   Round.
+   - **A live `gate:` label** on the PR or a closing issue holds the merge.
+     Leave the PR ready and open, name every gate and where it is in one
+     comment, and add no stop label. Resume the same PR once all are gone.
+   - **An owner review** asked for in the contract or Delivery needs the
+     owner's explicit approval of this exact head. Checks, other reviews and
+     a cleared gate never replace it, and every push needs it again. Record
+     its source and full SHA on the PR. If it's missing and no gate holds the
+     PR, ask through `comment` with `state:owner`.
+4. Run [merge](COMMANDS.md#merge) `node <dir>/merge.mjs <PR> <SHA>` with
+   wait's latest full head. Append `--hand` outside factory runs. If the
+   configured reviewer didn't review that head, comment on the PR that it
+   didn't and why.

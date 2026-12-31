@@ -1,20 +1,55 @@
-# Factory triage run
+# Factory triage
 
-The factory starts this run for one issue, read-only, and the installed factory workflow rules' Triage run section sets its limits. There is no orchestrating agent, research run, grill or workbench to hand anything to: you research, write and review the brief yourself, and everything you produce goes into one run result, which the factory posts and turns into labels.
+Handle one issue unattended. Write only the supplied result file. Keep reproductions in the sandbox. Never post, change labels, push,
+fix code, run `ready.mjs`, delegate or start a grill.
 
-1. **Gather context** as [Gather context](SKILL.md#gather-context) says, and run its two checks first, yourself.
-2. **Sort** the request as [Sort by uncertainty](SKILL.md#sort-by-uncertainty) says. Apply the planning rules' inference test using only repository sources allowed by Triage run. List each inference for veto under **Inferred intent** with its dated citation.
-3. **Choose the outcome** the Triage run section names, with the labels it lists, and write its body. A stop's body names the exact next state that answers it, as Questions and stops says:
-   - `state:ready`: write the Agent Brief and its triage notes as [AGENT-BRIEF.md](AGENT-BRIEF.md) says, review them as the [contract review](REVIEW.md) says, and correct them until they hold. Choose the `model:` label under the installed Model selection rule, within the host capabilities the factory supplies, and record its reason in the triage notes.
-   - `state:reporter`: the [reporter template](SKILL.md#reporter-template).
-   - `state:owner`: the question and what you found.
-   - `state:grill`: the facts gathered (current behavior, constraints, the records you read, the options and what each would cost) and the open questions, numbered.
-   - `state:carried`: the carrier the Triage run section names, linked, and how it settles the request.
+1. Read the host's run identity, selected contract, publication facts, model
+   guidance and result interface. [Gather context](SKILL.md#gather-context)
+   yourself, including both checks. Check [publication mode](SKILL.md#publication-mode).
+2. Resolve code-bound questions from evidence. For intent, apply the
+   [inference test](SKILL.md#inference-test) only to the repository's ADRs,
+   glossary, linked issues and their decisions. List each inference under **Inferred intent**
+   with a dated citation for veto.
+3. Choose the direct branch by body content regardless of category.
+   Otherwise take the intake branch. For either ready outcome request
+   `state:ready`, a `priority:` label as in [hand triage](SKILL.md#hand-triage)
+   and the [factory labels](ACCEPT.md#factory-labels), with the reason for the
+   model. Never request a gate.
+4. Write the result at the supplied path in the host's format. Include the
+   requested state, labels and body with its lead line, without footer or
+   disclaimer. Include the reviewed revision only for direct acceptance.
+   For a stop name the exact action or next state that continues the work.
+   If unable to finish, write a failed result with the reason.
 
-   A directly authored specification or implementation ticket, recognized from its body content regardless of category labels, takes this branch instead: write no Agent Brief and ask for no `type:` label in any outcome. Read the revision in the validator's current notice. If it is missing, stop in `state:owner` and name `state:triage` for when it arrives. Otherwise [assess that exact revision](REVIEW.md) and choose:
-   - **The body holds**: ask the host to accept the exact `sha256:` revision from the validator's notice you reviewed, in the format its run-result interface defines, with `state:ready` and the companion labels readiness needs: one `model:` label you choose under the installed Model selection rule, with its reason, any `factory:skip` Skipped work requires, and a `priority:` label. Record your findings, one bullet each with its evidence. If this run wrote the issue, refuse acceptance instead: stop in `state:owner`, naming `state:triage` for an independent run to review it.
-   - **The body needs correction**: `state:owner`, naming each correction, which a separate writer makes before the issue returns to `state:triage`, as the planning rules' Owner questions section says.
-   - **An open intent question**: `state:grill`, as above.
+## Intake
 
-4. **Write the run result** to the path the factory gives, in the format its run-result interface defines: the state and labels you ask for, and the body, starting with its lead line and carrying no footer or disclaimer, as `.repo-standards/rules/comments.md#disclaimers` says. When you cannot finish, write a failed result with the reason.
-5. **Write nothing else**, as the Triage run section says, even where a credential would allow it: a reproduction stays in your sandbox, and `ready.mjs` never runs.
+Report classification through `type:` metadata. For confirmed, settled work
+write the [Agent Brief and notes](AGENT-BRIEF.md),
+[review it](SKILL.md#review-a-contract) yourself and correct it until it
+holds. Request acceptance of your brief. If this run
+wrote the issue, return the same refusal as for a direct contract.
+
+Otherwise return the applicable stop.
+
+- `state:reporter` with the [reporter template](SKILL.md#reporter-template)
+  for a fact only the outside reporter holds.
+- `state:grill` for unsettled or uncertain intent, with current behavior,
+  constraints, records, options, costs and numbered questions.
+- `state:owner` for owner-only facts or work, or a new argument against
+  a rejection. Give the question, findings and recommendation.
+- `state:carried` when a qualifying record settles the request. Link the
+  carrier and explain how it settles it.
+
+## Direct specification or ticket
+
+Write no brief and request no `type:` label in any outcome. If the validator's
+current revision notice is missing or this run wrote the issue, refuse in
+`state:owner` and say why. Check the writing run's identity, since two runs
+can share an account. Name `state:triage` for when the notice arrives or an
+independent run can review it.
+
+[Review the exact revision](SKILL.md#review-a-contract). For open intent
+return `state:grill` as above. For defects return `state:owner` naming each
+correction for a separate writer before returning to `state:triage`. If it
+holds, request acceptance at the exact `sha256:` from the reviewed notice,
+with one bullet per finding and its evidence.

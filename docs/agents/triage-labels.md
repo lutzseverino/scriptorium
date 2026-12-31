@@ -1,8 +1,8 @@
 # Triage Labels
 
 Use the tracker strings below when a skill names an upstream triage role.
-For meanings, colors and descriptions, read the installed `github-repository-configuration`
-rules' Labels section and, where installed, the `factory-workflow` rules' State labels section.
+Each label's description on GitHub says what it waits on. All but `state:ready`
+hold the work until someone answers and removes or replaces them.
 
 | Label in mattpocock/skills | Label in our tracker |
 | -------------------------- | -------------------- |

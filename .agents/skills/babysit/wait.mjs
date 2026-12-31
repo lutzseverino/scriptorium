@@ -42,7 +42,7 @@ import {
   InvalidTrustedReviewConfiguration,
   trustedReviewConfiguration,
 } from "./trusted-review-config.mjs";
-import { reviewsSection, reviewTemplate } from "./review-outcome.mjs";
+import { reviewTemplate } from "./review-outcome.mjs";
 import { skipsExternalReview } from "./review-policy.mjs";
 import { unchangedUpdate } from "./branch-update.mjs";
 import {
@@ -64,6 +64,8 @@ const settledCodes = {
   "no response": 4,
   "not reviewing": 4,
 };
+
+export const settledReviewer = (state) => Object.hasOwn(settledCodes, state);
 
 // Decides review and timing from one look at the pull request. The check
 // verdict already accounts for the head's required names and workflow attempts.
@@ -121,7 +123,7 @@ export const decide = ({
   if (!checksPending && !state) {
     return { code: 0, failing };
   }
-  if (!checksPending && state in settledCodes) {
+  if (!checksPending && settledReviewer(state)) {
     return { code: settledCodes[state], ...review, failing };
   }
   if (now - startedAt >= limitMs) {
@@ -138,7 +140,7 @@ export const report = (outcome, head) => {
   if (outcome.code === 5) {
     const pending = [
       outcome.checksPending && "checks",
-      outcome.reviewer && !(outcome.reviewer in settledCodes) && "reviewer",
+      outcome.reviewer && !settledReviewer(outcome.reviewer) && "reviewer",
     ].filter(Boolean);
     const waiting = `still waiting on ${pending.join(" and ")}; run again`;
     line = count === 0 ? waiting : `${failed}, ${waiting}`;
@@ -152,7 +154,7 @@ export const report = (outcome, head) => {
     ...(outcome.code === 6
       ? [
           "",
-          `Post this pull request review, as ${reviewsSection} describes, after replacing every placeholder:`,
+          `Post this pull request review after replacing every placeholder:`,
           "",
           ...reviewTemplate(head),
         ]

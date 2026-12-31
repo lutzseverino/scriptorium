@@ -60,14 +60,16 @@ keeps its own service definition and credential files.
 
 In a repository the host serves, follow that repository's procedure to review
 the issue's contract, choose a model under its conventions, and confirm
-readiness. This repository follows Repo Canon's
-[installed acceptance procedure](.agents/skills/triage/SKILL.md#accept-a-brief-that-holds).
+readiness.
 
 For pickup, the issue-contract validator's current result must approve the
 latest ready-label event and the issue must pass the host's other
 [readiness checks](docs/usage/host.md#readiness). When the factory claims an
 issue, it applies the repository's running label, starts the agent on a branch
 such as `factory/issue-42`, and keeps the claim while the pull request is open.
+
+In this repository, the owner starts work on an issue with the
+[`scriptorium` label](docs/usage/issues.md).
 
 To run bounded work in a local Git repository without the factory, use the
 [`scriptorium` command](docs/usage/assignments.md).

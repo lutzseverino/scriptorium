@@ -4,7 +4,7 @@
 // Usage: branch-update.mjs <previous base> <previous head> <new base> <updates used> [<replacement head>]
 // Full SHAs only. Exit 0 permits update, 3 requires owner handoff, 1 is an error.
 import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { executedAsScript } from "./platform.mjs";
 
 const sha = /^[0-9a-f]{40}$/;
 
@@ -106,12 +106,7 @@ export function assessUpdate(
   if (!Number.isSafeInteger(updates) || updates < 0)
     throw new Error("Updates used must be a nonnegative integer.");
   const result = advance(previousBase, previousHead, newBase, root);
-  const reason =
-    updates >= 3
-      ? "base did not settle"
-      : updates > 0 && !result.nonOverlapping
-        ? "overlapping advance"
-        : null;
+  const reason = updates >= 3 ? "base did not settle" : null;
   let patchUnchanged = false;
   if (replacement !== undefined) {
     if (!sha.test(replacement))
@@ -167,10 +162,7 @@ export function main(argv = process.argv.slice(2)) {
   return result.action === "owner" ? 3 : 0;
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (import.meta.main ?? executedAsScript(import.meta.url)) {
   try {
     process.exitCode = main();
   } catch (error) {

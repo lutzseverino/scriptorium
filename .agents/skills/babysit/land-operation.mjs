@@ -11,9 +11,13 @@ import {
 } from "./land-evidence.mjs";
 import { LandingStop } from "./land-deadline.mjs";
 import { mergePull } from "./merge.mjs";
-import { pullDestination, requestData } from "./platform.mjs";
+import {
+  pullDestination,
+  readPullDestination,
+  requestData,
+} from "./platform.mjs";
 import { requestReview } from "./request.mjs";
-import { decide, observeWait } from "./wait.mjs";
+import { decide, observeWait, settledReviewer } from "./wait.mjs";
 import { runtimeModule } from "./runtime-module.mjs";
 import { HeadBranchLinks } from "./body-links.mjs";
 import {
@@ -90,29 +94,8 @@ export async function executeLanding(input, progress, attempt, fetch) {
     }
   };
   await verifyOrigin();
-  let credential;
-  try {
-    credential = (
-      await attempt.run(
-        "gh",
-        ["auth", "token", "--hostname", "github.com"],
-        root,
-      )
-    ).trim();
-  } catch (error) {
-    if (attempt.signal.aborted) throw error;
-    stop(
-      "owner",
-      "Could not read the supplied GitHub CLI credential. Ask the owner how to proceed.",
-    );
-  }
-  if (!credential)
-    stop(
-      "owner",
-      "GitHub CLI supplied no credential. Ask the owner how to proceed.",
-    );
   const connectionOptions = {
-    credential,
+    credential: () => attempt.credential(root),
     fetch: attempt.fetch(fetch),
   };
   const connection = connect(
@@ -137,6 +120,7 @@ export async function executeLanding(input, progress, attempt, fetch) {
   let expectedBody;
   let expectedTitle;
   let branch;
+  let nodeId;
   const pushTimes = new Map();
   const checkReview = (pull, carriedReview = carried) =>
     reviewEvidence(
@@ -149,29 +133,34 @@ export async function executeLanding(input, progress, attempt, fetch) {
     );
   const ensureMergePreflight = async () => {
     const policy = await mergePull(number, integrated.head, connection, {
+      factory: false,
       preflight: true,
     });
     if (!["ready", "stale"].includes(policy.kind)) mergeStop(policy);
     return policy;
   };
 
-  const live = async () => {
+  const headContext = () =>
+    `PR #${number} on origin ${branch ?? "(head branch unverified)"} → ${destination.branch}@${destination.base}`;
+  const headChanged = (observed, source = "GitHub") =>
+    stop(
+      "review-needed",
+      `PR head changed for ${headContext()}. Expected ${integrated.head}; ${source} returned ${observed}.`,
+    );
+  const readPull = async () => {
     const pull = await connection.pullRequests.pullRequest(number);
-    if (pull.headCommit !== integrated.head)
-      stop(
-        "review-needed",
-        "PR head changed. Review the live head before delivery.",
-      );
     if (
       pull.state !== "open" ||
       pull.crossRepository ||
       pull.repository.toLowerCase() !== repository.toLowerCase() ||
+      pull.number !== number ||
+      (nodeId && pull.nodeId !== nodeId) ||
       pull.baseBranch !== destination.branch ||
       (branch && pull.headBranch !== branch)
     )
       stop(
         "owner",
-        "The PR is closed, cross-repository or its destination changed. Check the live PR before delivery.",
+        `PR identity or destination changed for ${headContext()}. Expected head ${integrated.head}${nodeId ? ` on PR node ${nodeId}` : ""}; GitHub returned ${pull.repository}#${pull.number} (${pull.nodeId}, ${pull.state}) ${pull.headBranch}@${pull.headCommit} → ${pull.baseBranch}.`,
       );
     if (
       expectedBody !== undefined &&
@@ -182,6 +171,45 @@ export async function executeLanding(input, progress, attempt, fetch) {
         "The PR title or body changed. Re-establish its delivery evidence.",
       );
     return pull;
+  };
+  const live = async () => {
+    const pull = await readPull();
+    if (pull.headCommit !== integrated.head) headChanged(pull.headCommit);
+    return pull;
+  };
+
+  // Only this transition follows a successful validated lease. A stale
+  // platform observation is actionable while Git still confirms that push.
+  // A later destination tip is an advance, which the delivery loop updates.
+  const confirmReplacement = async (previous) => {
+    for (;;) {
+      const pull = await readPull();
+      if (![previous.head, integrated.head].includes(pull.headCommit))
+        headChanged(pull.headCommit);
+      progress.confirmation = `Replacement confirmation for ${headContext()}. Expected ${integrated.head}; PR read returned ${pull.headCommit}.`;
+      const current = await readPullDestination(connection, number);
+      if (current.id !== nodeId || current.branch !== destination.branch)
+        stop(
+          "owner",
+          `PR identity or destination changed for ${headContext()}. Expected head ${integrated.head} on PR node ${nodeId}; destination read returned ${current.branch}@${current.base} with head ${current.head} on PR node ${current.id}.`,
+        );
+      if (![previous.head, integrated.head].includes(current.head))
+        headChanged(current.head, "GitHub's destination read");
+      progress.confirmation += ` Destination read returned head ${current.head}.`;
+      const confirmed =
+        pull.headCommit === integrated.head && current.head === integrated.head;
+      if (confirmed) {
+        await checkReview(pull, null);
+        await verifyEdit(pull);
+      }
+      await verifyOrigin();
+      await git.verifyRemoteHead(branch, integrated.head, destination);
+      if (confirmed) {
+        delete progress.confirmation;
+        return pull;
+      }
+      await attempt.pause();
+    }
   };
 
   const requireDestination = async (pull) => {
@@ -202,6 +230,7 @@ export async function executeLanding(input, progress, attempt, fetch) {
       "Git and the trusted default-branch declaration disagree on the destination tip.",
     );
   branch = pull.headBranch;
+  nodeId = pull.nodeId;
   expectedBody = pull.body;
   expectedTitle = pull.title;
   await ensureMergePreflight();
@@ -229,11 +258,7 @@ export async function executeLanding(input, progress, attempt, fetch) {
   attempt.completed("holding review verified");
 
   const verifyUpdate = async (proof, current) => {
-    if (current.head !== integrated.head)
-      stop(
-        "review-needed",
-        "PR head changed during branch verification. Review the live head.",
-      );
+    if (current.head !== integrated.head) headChanged(current.head);
     if (current.base !== destination.base) throw new DestinationAdvanced();
     return git.verifyUpdate(proof, current);
   };
@@ -254,25 +279,27 @@ export async function executeLanding(input, progress, attempt, fetch) {
       configuration.resultAccount,
       { verifyUpdate, serial: true, carriedFrom },
     );
-    if (state.head !== integrated.head)
-      stop(
-        "review-needed",
-        "PR head changed during validation. Review the live head.",
-      );
+    if (state.head !== integrated.head) headChanged(state.head);
     return {
       ...state,
       outcome: decide({ ...state, now: Date.now(), startedAt: 0, limitMs: 0 }),
     };
   };
 
-  const enforceReviewer = ({ outcome }) => {
-    if (outcome.reviewer && !["reviewed", "skipped"].includes(outcome.reviewer))
+  const enforceReviewer = ({ outcome, requestedAt }, previous) => {
+    const state = outcome.reviewer;
+    if (
+      state &&
+      (!settledReviewer(state) ||
+        (state === "not requested" && requestedAt === null) ||
+        (previous === "reviewed" && state !== "reviewed"))
+    )
       stop(
         "review-needed",
-        `Required external review is incomplete (${outcome.reviewer}). Settle the review before delivery.`,
+        `Required external review is incomplete (${state}). Settle the review before delivery.`,
       );
   };
-  const enforceWait = (evidence) => {
+  const enforceWait = (evidence, previous = undefined) => {
     const { validation } = evidence;
     if (validation.failing.length)
       stop(
@@ -280,7 +307,7 @@ export async function executeLanding(input, progress, attempt, fetch) {
         `Validation failed: ${validation.failing.map(({ name }) => name).join(", ")}. Fix the failing checks before delivery.`,
         validation.failing[0].link,
       );
-    enforceReviewer(evidence);
+    enforceReviewer(evidence, previous);
   };
 
   // Each loop has either a confirmed stale base or pending validation.
@@ -310,7 +337,7 @@ export async function executeLanding(input, progress, attempt, fetch) {
       );
     const preflight = await ensureMergePreflight();
     if (integrated.base !== destination.base) {
-      // The first stale head and each replacement must have real completed review.
+      // Recheck review eligibility on the head that would be replaced.
       if (updates.length >= 3) stop("owner", "base did not settle");
       const prior = await observed(
         configuration,
@@ -324,11 +351,16 @@ export async function executeLanding(input, progress, attempt, fetch) {
         original,
         integrated,
         destination,
-        updates: updates.length,
         branch,
         validate,
         beforePush: async () => {
           await ensureMergePreflight();
+          if (configuration.reviewer) {
+            enforceWait(
+              await observed(configuration, undefined, prior.reviewHead),
+              prior.outcome.reviewer,
+            );
+          }
           await checkReview(await live());
           await requireDestination(await live());
           await verifyOrigin();
@@ -344,8 +376,7 @@ export async function executeLanding(input, progress, attempt, fetch) {
           `Replacement head ${integrated.head} was validated and pushed. Obtain renewed owner approval before delivery.`,
           pull.url,
         );
-      pull = await live();
-      await checkReview(pull, null);
+      pull = await confirmReplacement(previous);
       carried = await attempt.write("carried review", () =>
         carryReview(connection, pull, original, integrated, previous),
       );
@@ -362,17 +393,13 @@ export async function executeLanding(input, progress, attempt, fetch) {
       : undefined;
     if (!metadata) {
       try {
-        const request = await requestReview(number, connection, {
+        await requestReview(number, connection, {
           updatedFrom,
           configuration,
           verifyUpdate,
+          readPull: live,
           allowRequest: false,
         });
-        if (request.pull.headCommit !== integrated.head)
-          stop(
-            "review-needed",
-            "PR head changed while checking review requests. Review the live head.",
-          );
       } catch (error) {
         if (error instanceof DestinationAdvanced) {
           await refreshAdvanced();
@@ -515,7 +542,9 @@ export async function executeLanding(input, progress, attempt, fetch) {
       }
       attempt.completed("PR metadata validated");
 
+      let absentReview;
       const outcome = await mergePull(number, integrated.head, connection, {
+        factory: false,
         expectedBody,
         expectedTitle,
         expectedRevision: configuration.revision,
@@ -527,8 +556,15 @@ export async function executeLanding(input, progress, attempt, fetch) {
               undefined,
               updates.length ? original.head : undefined,
             );
-            enforceWait(latest);
+            enforceWait(latest, evidence.outcome.reviewer);
             validation = latest.validation;
+            const state = latest.outcome.reviewer;
+            if (state && !["reviewed", "skipped"].includes(state)) {
+              absentReview =
+                state === "not requested"
+                  ? "No review request was required for this head."
+                  : latest.outcome.reviewerPhrase;
+            }
           }
           await checkReview(currentPull);
           await verifyEdit(currentPull);
@@ -548,6 +584,36 @@ export async function executeLanding(input, progress, attempt, fetch) {
       });
       if (outcome.kind === "merged") {
         attempt.completed("squash merge confirmed");
+        if (absentReview) {
+          const body = [
+            "✅ **Delivered without configured review**",
+            "",
+            `Head \`${integrated.head}\` · ${absentReview}`,
+            "",
+            "<sub>Generated by AI</sub>",
+          ].join("\n");
+          try {
+            const posted = await attempt.write(
+              "absent-review delivery record",
+              () =>
+                requestData(connection, {
+                  method: "POST",
+                  path: `/repos/${repository}/issues/${number}/comments`,
+                  body: { body },
+                }),
+            );
+            if (posted?.body !== body)
+              throw new Error(
+                "GitHub did not confirm the absent-review delivery record.",
+              );
+          } catch (error) {
+            throw new Error(
+              `Squash merge ${outcome.detail} was confirmed. The absent-review record needs verification: ${error.message}`,
+              { cause: error },
+            );
+          }
+          attempt.completed("absent-review delivery record confirmed");
+        }
         return outcome.detail;
       }
       if (outcome.kind === "pending") {

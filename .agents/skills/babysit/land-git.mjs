@@ -26,29 +26,15 @@ export function gitDelivery(attempt, root) {
   };
   const gitValue = async (...args) => (await git(args)).trim();
 
-  const assess = async (base, head, next, updates, replacement = undefined) => {
-    try {
-      return JSON.parse(
-        await attempt.run(
-          process.execPath,
-          [
-            branchUpdate,
-            base,
-            head,
-            next,
-            String(updates),
-            ...(replacement ? [replacement] : []),
-          ],
-          root,
-        ),
-      );
-    } catch (error) {
-      // Exit 3 is the standalone advance refusal. Capture its reason through
-      // the same CLI by reading its typed stdout on the child error.
-      if (error.code === 3) return JSON.parse(error.stdout);
-      throw error;
-    }
-  };
+  // The delivery loop counts updates, so this only proves the replacement.
+  const assess = async (base, head, next, replacement) =>
+    JSON.parse(
+      await attempt.run(
+        process.execPath,
+        [branchUpdate, base, head, next, "1", replacement],
+        root,
+      ),
+    );
 
   const inspect = async (base, head, cwd = root) => {
     // Include all parents, including changes reverted later in the range.
@@ -93,15 +79,36 @@ export function gitDelivery(attempt, root) {
         base: await gitValue("rev-parse", "--verify", "origin/HEAD^{commit}"),
       };
     },
-    async verifyRemoteHead(branch, head) {
-      await git(["check-ref-format", `refs/heads/${branch}`]);
+    async verifyRemoteHead(branch, head, destination = undefined) {
       const ref = `refs/heads/${branch}`;
-      const live = await gitValue("ls-remote", "--refs", "origin", ref);
-      if (live !== `${head}\t${ref}`)
+      await git(["check-ref-format", ref]);
+      const live = await gitValue(
+        "ls-remote",
+        destination ? "--symref" : "--refs",
+        "origin",
+        ...(destination ? ["HEAD", ref] : [ref]),
+      );
+      const refs = live.split("\n").map((line) => line.split("\t"));
+      const commit = (name) =>
+        refs.find(([oid, ref]) => ref === name && sha.test(oid))?.[0];
+      const observed = commit(ref);
+      if (observed !== head)
         throw new LandingStop(
           "review-needed",
-          "The remote PR head changed. Review the live head.",
+          `The remote PR head changed on origin ${ref}${destination ? ` → ${destination.branch}@${destination.base}` : ""}. Expected ${head}; observed ${observed ?? "unavailable"}.`,
         );
+      if (destination) {
+        const symbolic = refs.find(
+          ([value, name]) => name === "HEAD" && value.startsWith("ref: "),
+        )?.[0];
+        const target = /^ref: refs\/heads\/(.+)$/.exec(symbolic ?? "")?.[1];
+        // A later destination tip is an advance for the update loop.
+        if (target !== destination.branch)
+          throw new LandingStop(
+            "owner",
+            `The remote PR destination changed for origin ${ref}@${head} → ${destination.branch}@${destination.base}. Observed origin HEAD → ${target ?? "unavailable"}.`,
+          );
+      }
     },
     async requireCommit(head) {
       try {
@@ -121,7 +128,7 @@ export function gitDelivery(attempt, root) {
           "review-needed",
           "The unchanged update proof is no longer bound to the live head and destination.",
         );
-      const result = await assess(base, previous, next, 1, destination.head);
+      const result = await assess(base, previous, next, destination.head);
       if (!result.nonOverlapping || !result.patchUnchanged)
         throw new LandingStop(
           "review-needed",
@@ -133,20 +140,11 @@ export function gitDelivery(attempt, root) {
       original,
       integrated,
       destination,
-      updates,
       branch,
       validate,
       beforePush,
     }) {
       const { base } = destination;
-      const advance = await assess(
-        integrated.base,
-        integrated.head,
-        base,
-        updates,
-      );
-      if (advance.action === "owner")
-        throw new LandingStop("owner", advance.reason);
       const old = await inspect(integrated.base, integrated.head);
       if (
         await gitValue(
@@ -197,7 +195,7 @@ export function gitDelivery(attempt, root) {
             await git(["diff", "--name-only", "--diff-filter=U"], worktree)
           ).trim();
           throw new LandingStop(
-            "owner",
+            conflicts ? "review-needed" : "owner",
             conflicts
               ? `Rebase conflicts in ${conflicts}. Resolve them with the branch-update procedure.`
               : `Rebase requires attention: ${error.message}`,
@@ -208,14 +206,12 @@ export function gitDelivery(attempt, root) {
           integrated.base,
           integrated.head,
           base,
-          updates,
           head,
         );
         const cumulativeProof = await assess(
           original.base,
           original.head,
           base,
-          1,
           head,
         );
         if (
@@ -226,7 +222,7 @@ export function gitDelivery(attempt, root) {
         )
           throw new LandingStop(
             "review-needed",
-            "The replacement overlaps the base advance or changed the patch. Review it before delivery.",
+            "The replacement overlaps the base advance or changed the patch. Update the branch with the branch-update procedure and review it again.",
           );
 
         attempt.completed("replacement proof");

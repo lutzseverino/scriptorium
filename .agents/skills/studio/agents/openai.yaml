@@ -1,0 +1,5 @@
+interface:
+  display_name: "Studio"
+  short_description: "Run scored reviews when the owner names studio"
+policy:
+  allow_implicit_invocation: true

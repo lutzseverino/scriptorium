@@ -1,147 +1,144 @@
 ---
 name: triage
-description: Bring issues and external PRs to accepted implementation contracts through research and independent review, or a grill; also supports unattended factory triage.
-disable-model-invocation: true
+description: Use when asked to triage filed issues or PRs, assigned triage, or called by another skill. Includes factory triage and exact-revision acceptance.
+disable-model-invocation: false
 ---
 
-A prompt or brief naming this skill is its invocation.
+Prepare a filed request for implementation or identify what holds it up.
+For a factory run with a result path, follow [Factory triage](FACTORY.md)
+only. For `triage accept <issue>`, start at [Accept mode](ACCEPT.md).
 
-# Triage
+## What needs attention
 
-Resolve bare issue/PR numbers and external-PR scope from
-`docs/agents/issue-tracker.md`; a PR is an issue with attached code.
-The target's installed planning rules own routing, inference, acceptance,
-readiness and owner questions; use its contribution guide when absent.
-Before posting, follow [Posting](../writing-for-agents/POSTING.md) to choose ordinary summary or
-separate evidence, with the installed comment rules' lead and disclosure. Use [AGENT-BRIEF.md](AGENT-BRIEF.md) when writing a brief or notes.
+Resolve numbers and PR scope from `docs/agents/issue-tracker.md`. If missing,
+ask the orchestrator which tracker and limit triage to issues. Map labels
+through `docs/agents/triage-labels.md`.
 
-## Modes and roles
+Without a target, list open requests in three groups, oldest first, with
+counts and a line per item. Include external PRs where enabled, marking
+`[issue]` or `[PR]`. A named PR qualifies regardless of author.
 
-Take only your entry branch and the references it names:
+1. Unlabeled requests.
+2. Requests in `state:triage`.
+3. Requests waiting on reporter, grill or owner with reporter activity or
+   a decision since the last triage notes.
 
-- **Orchestrating agent**, the default maintainer invocation: read
-  [ORCHESTRATING.md](ORCHESTRATING.md) to discover requests, launch fresh-context
-  research, route every question through your decision inbox and independently
-  review contracts.
-- **Research run**: gather facts, verify claims and write briefs after intent
-  settles, unless a grill publishes direct contracts. Apply no labels; never
-  judge your own brief. Follow [Gather context](#gather-context) and your handoff.
-- **Accept mode**, `triage accept <issue>`: read
-  [ACCEPT.md](ACCEPT.md#accept-mode) to review and accept an exact revision.
-- **Factory triage run**, one issue and a result path: read
-  [FACTORY.md](FACTORY.md); return only its run result.
-- **Grill**: a separate session with the decision maker the planning rules'
-  Decision rights select, for intent the triager cannot infer.
+Return the list for selection. Flag conflicting states or unusual transitions
+to the orchestrator before changing them.
 
-Retain relied-on decisions with dates and quoted words in repository-facing
-records; cite those records, never private workbench URLs or host paths.
-Before delegating, follow `.agents/skills/implement/DELEGATION.md`.
-Without subagents, research and publish yourself, then stop and link the owner
-to the contract for accept mode in another session.
-
-## Publication mode
-
-Before publishing or accepting, read the validator's current mode and selected
-source. Read `.repo-standards/rules/github-repository-configuration.md#agent-brief`
-and, for factory publication,
-`.repo-standards/rules/factory-workflow.md#contract-publication-mode`.
-Those sections own the body-contract, legacy-cutoff and exact-revision policy;
-use the selected route in every writer handoff. An unknown mode or missing or
-ambiguous original input holds publication and readiness. Research notes and
-questions follow [Posting](../writing-for-agents/POSTING.md); they never become contract progress.
+For hand triage, send direct specifications and tickets straight to
+[acceptance](ACCEPT.md). For intake, choose the [path](#hand-triage) by
+uncertainty, then gather facts. Revisit the path when evidence changes.
 
 ## Gather context
 
-Read the entire issue/PR: body, comments, labels, author, dates and PR diff.
-Reuse recorded decisions and prior notes; on resumption, check answers to
-outstanding questions and present the updated picture. Read
-`.out-of-scope/*.md`, surfacing similar prior rejections by concept, and enough
-code and applicable rules to verify the request. Use the glossary for terms
-and linked issues and relevant ADRs for dated decisions and their reasons.
-An ADR's phrasing alone adds no requirement or gate and removes no option;
-check each against the applicable rule, the selected contract or the dated
-decision the ADR records.
-Pass any owner-review reservation and its dated source to the writer.
+Read the whole issue or PR, including discussion, labels, author, dates and
+diff. On resumption check answers against the last notes. Surface matching
+rejections in `.out-of-scope/*.md` by concept. Check the code, applicable
+rules, glossary, linked issues and dated decisions behind relevant ADRs.
+Pass any reservation of owner review and its dated source to the writer.
 
-Every research run performs both checks first, on either path:
+For either path, do both checks before proposing an outcome.
 
-- **Redundancy:** search for existing implementation by domain concept; report
-  where you looked.
-- **Verify the claim:** reproduce bugs from the reporter's steps; check out PRs
-  and run relevant tests/commands. Report confirmed (with code path), failed,
-  or insufficient detail. For a bug lacking detail or not reproduced, search
-  changelog or release notes and usage documentation for the reported symptom
-  before writing reporter questions.
+1. Search for an existing implementation by concept. Record where you looked.
+2. Reproduce a bug from the reporter's steps. For a PR, check out the diff
+   and run relevant tests. Record confirmation with its code path, failure
+   or missing detail. If a bug lacks detail or won't reproduce, also search
+   the changelog, release notes and usage docs for the symptom before asking.
 
-For any proposed fix, use [Fix proposals](REVIEW.md#fix-proposals).
+For any proposed fix, including question options and notes, apply the first
+two steps of the [Ownership check](../codebase-design/OWNERSHIP.md).
 
-## Sort by uncertainty
+## Hand triage
 
-Sort by the planning rules' Triage section before research: **code-bound** when
-facts can settle the remaining questions, **intent-bound** when intent remains
-open. Category does not decide the path. Research can expose intent; recorded
-answers or qualifying inferences can settle it.
+Post through `comment`. Explain category, priority, path and state. Apply
+intake labels unless assigned only to gather facts or write. Use
+`priority:high` for security, data loss or a broken default branch and
+`priority:low` for the rest. Keep a priority a person set. If verification fails or facts are missing, go to
+[Waiting and closing](#waiting-and-closing).
 
-## Review
+- **Code-bound** means the expected result is clear and facts settle the
+  rest. Once verified, publish an [Agent Brief](AGENT-BRIEF.md).
+- **Intent-bound** includes bugs whose fix would choose policy. Gather
+  current behavior, constraints, dated decisions, options and costs before
+  writing. Apply the [inference test](#inference-test). If that settles every
+  choice, publish the brief. Otherwise return numbered questions with the
+  facts to your caller. Once settled, publish a brief. For specifications and tickets, check the
+  split, copied decisions, native links and test evidence.
 
-When reviewing a published brief or direct contract, read
-[REVIEW.md](REVIEW.md); review against the issue and evidence yourself.
-Publish both passing and failing assessments through
-[Accept mode](ACCEPT.md#accept-mode) before readiness or correction.
+The writer stops after returning links and evidence for independent
+[acceptance](ACCEPT.md) of each revision, including amendments.
 
-## Other outcomes
+### Inference test
 
-A claim that fails verification or lacks detail waits on whoever holds the
-missing fact. For missing facts or decisions, use the planning rules' Owner questions and
-[question routing](ORCHESTRATING.md#route-questions); factory runs use their
-own outcome table instead.
-For `wontfix`, close with the reason: already implemented names its existing
-code without a rejection record; rejected bugs get a polite explanation;
-rejected enhancements use [OUT-OF-SCOPE.md](OUT-OF-SCOPE.md), link their record,
-then close. Apply `state:triage` for continuing evaluation; comment only when
-there is partial progress.
+Infer an answer only from a dated approved goal, a recorded owner decision or
+the owner's quoted words, when it stays within the goal and scope and is
+reversible within the work. Never infer a lasting default, limit, timeout or
+fallback, a public name or a breaking change. List each inference with its
+citation under **Inferred intent**, for veto.
 
-## Reporter template
+## Waiting and closing
 
-Record `## Triage Notes` through [Posting](../writing-for-agents/POSTING.md),
-using the applicable hand summary or separate question. Under
-**What we've established so far:** list resolved
-points, each relevant recorded fix or documented behavior with its version,
-and the reproduction result on current code. Then **What we still need from
-you (@reporter):** asks actionable questions; when a record covers the symptom,
-ask for the reporter's version and the steps that distinguish the recorded fix
-or documented use from a new bug.
+- `state:reporter` for facts only an outside reporter holds. Use the
+  [reporter template](#reporter-template).
+- `state:grill` for unresolved intent. Send the facts and questions to the
+  orchestrator. For other owner-only answers or work, include a recommendation
+  and set `state:owner`.
+- `state:triage` for continuing evaluation. For an answered stop follow its
+  named action. A changed contract needs a separate writer and fresh acceptance.
+- `state:carried` when a record or ticket settles the request. Link it and
+  explain how. Leave work carried by an open ticket for its PR to close.
+- For `wontfix`, explain the reason before closing. Link existing code for
+  work already implemented. Only rejected enhancements, including PRs, get
+  a record. Write and cite `.out-of-scope/<kebab-case-concept>.md` with the
+  decision, durable reason and issue link under **Prior requests**.
+  Append to a confirmed match. If the owner reverses it, update or remove
+  the record and resume triage without reopening old issues.
 
-## Reads
+An explicit owner state change counts as their review. Confirm the actions
+and skip the grill. For readiness, follow [Grant readiness](ACCEPT.md#grant-readiness)
+at the current notice. If intake lacks a brief, have the orchestrator
+check whether the owner wants one written.
 
-- The `writing-for-agents` skill's `POSTING.md`: ordinary and evidence
-  publication. If missing, use the target's installed comment rules.
+### Reporter template
 
-Paths are relative to the repository root. Installed rule paths follow
-Repository Standards' [rules reference](https://github.com/lutzseverino/repo-standards/blob/v10.0.0/docs/usage/rules.md).
+In the summary or separate question, include `## Triage Notes` with
+**What we've established so far:** resolved points, reproduction on current
+code and any recorded fix or documented behavior with its version. Under
+**What we still need from you (@reporter):** ask for the missing facts,
+including version and steps that distinguish the report from a known fix
+or documented use.
 
-- `.repo-standards/rules/planning.md`: policy named above; if absent use
-  `CONTRIBUTING.md`; without both, report the gap and stop the dependent step.
-- `.repo-standards/rules/comments.md`: posting sections named above; if absent,
-  follow the step's shape and the installed issue-contract check's preambles.
-- `.repo-standards/rules/github-repository-configuration.md` and installed
-  `factory-workflow` rules,
-  found with `repository-standards`: publication, labels, readiness and factory
-  limits. If absent, use [AGENT-BRIEF.md](AGENT-BRIEF.md) for shape/categories
-  and this skill for roles/outcomes; use no `model:` or `factory:` labels.
-- The `codebase-design` skill: Ownership check for Seams and independent
-  assessment; if missing, stop brief writing/acceptance and report the gap.
-- `.agents/skills/implement/DELEGATION.md`: if missing, obtain before any research handoff.
-- `docs/agents/issue-tracker.md`: tracker/scope; if absent, triage issues only
-  and ask which tracker. `docs/agents/triage-labels.md`: label strings; if
-  absent, use canonical roles.
-- `GLOSSARY.md` and relevant ADRs in `docs/adr/`: terms and dated decisions.
-  When missing, use the code and available issue records.
-- `.out-of-scope/`, with `.out-of-scope/<concept>.md`: if absent, none recorded;
-  create on first rejection under [OUT-OF-SCOPE.md](OUT-OF-SCOPE.md).
-- `vendor/repo-canon/validate-issue-contract.mjs`, `operations/lib/factory-labels.mjs`
-  and the `babysit` skill's `.agents/skills/babysit/platform.mjs`: if missing, use a
-  complete release checkout with Node.js, Git and authenticated GitHub CLI.
-- `.repo-standards/rules/factory-workflow.md` and `.scriptorium/config.json`
-  at the destination default branch: `ready.mjs` model applicability/prefix;
-  missing rules require no model label.
+## Publication mode
+
+Before publishing or accepting, check the validator's mode and selected
+source. `.github/issue-contracts.json` on the default branch names the mode.
+If it's confirmed absent, the mode is `prepared` and the brief is a comment.
+Follow the selected source even if that contract is invalid. Recognize direct specifications and tickets by body, regardless of category.
+Hold publication and readiness for unknown mode, missing proof or missing
+or ambiguous original input. For body conversion capture proof first and
+preserve one verbatim `## Original request` at the end. Keep questions and
+research outside the contract.
+
+## Review a contract
+
+Judge the design first. Does it solve the requested problem? Challenge the
+approach, including the whole direction if warranted. Check scope, adjacent
+exclusions, alternatives, granularity, dependencies, test seams and the
+[Ownership check](../codebase-design/OWNERSHIP.md), including the claimed
+triggers, Value owner, consumers, reversibility and costs.
+
+Then check correctness for situations someone will realistically meet.
+Trace claims to the issue, code or reproduction. Spot-check the decisive
+claim and run every named read-only live check. Verify
+[inputs and decisions](AGENT-BRIEF.md#inputs-and-decisions) for every
+contract. Reject private references in place of copied decisions.
+Check that acceptance criteria are concrete and independently testable,
+including live evidence under the contribution guide's Implementation contracts.
+Name missing inputs and unresolved intent, including choices disguised as
+implementation details. Meet written requirements or flag them for the
+orchestrator to raise with the owner.
+
+For a direct contract check its form and the exact notice's footprint. Include
+any refusal and each named correction in the findings and withhold readiness.
+An unknown footprint alone needs no correction.
