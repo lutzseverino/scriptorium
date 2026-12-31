@@ -45,10 +45,12 @@ puts the label on.
 The worker, its reviewer and the check each run whole in a sealed room made with
 bubblewrap. It contains:
 
-- the programs in `/usr` and `/opt`, read-only, so keep secrets out of those;
-- the private copy of the repository, with the installed `node_modules` and the
-  history of its own commit, without other branches;
-- a home and `/tmp` that start empty.
+- The programs in `/usr` and `/opt`, read-only. Keep secrets out of those.
+- A few public files from `/etc`, read-only. From `/etc/ssl`, the room gets
+  only `openssl.cnf` when present.
+- The private copy of the repository, with the installed `node_modules` and the
+  history of its own commit, without other branches.
+- A home and `/tmp` that start empty.
 
 There is no network, no other file of the host and no credential. Claude Code
 reaches its model through a socket. A relay outside adds the sign-in to each

@@ -2154,7 +2154,10 @@ test(
     rmSync(w.path("repository/private"));
     // The check runs the worker's code, and its output goes back to a worker.
     w.configure(
-      `test -f good && ! cat ${w.secret} && ! grep -z TOKEN /proc/1/environ && git log -1 && ! git cat-file -e ${unpublished}`,
+      `test -f good && ! cat ${w.secret} && ! grep -z TOKEN /proc/1/environ &&
+       test "$(ls -A /etc/ssl)" = openssl.cnf &&
+       cat /etc/ssl/openssl.cnf >/dev/null && test ! -w /etc/ssl/openssl.cnf &&
+       git log -1 && ! git cat-file -e ${unpublished}`,
     );
     // The owner's label is a yes to what a stranger wrote and GitHub shows.
     const { body } = w.issue() as { body: string };

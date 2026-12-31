@@ -29,9 +29,14 @@ export function room(paths: { read: string[]; write: string[] }): string[] {
       `usr/${name}`,
       `/${name}`,
     ]),
-    ...["passwd", "group", "hosts", "ld.so.cache", "alternatives"].flatMap(
-      (name) => ["--ro-bind-try", `/etc/${name}`, `/etc/${name}`],
-    ),
+    ...[
+      "passwd",
+      "group",
+      "hosts",
+      "ld.so.cache",
+      "alternatives",
+      "ssl/openssl.cnf",
+    ].flatMap((name) => ["--ro-bind-try", `/etc/${name}`, `/etc/${name}`]),
     "--proc",
     "/proc",
     "--dev",
