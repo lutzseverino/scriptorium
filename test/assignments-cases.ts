@@ -142,7 +142,7 @@ const github = `#!/usr/bin/env node
 const { appendFileSync, readFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 appendFileSync(process.env.HOME + "/gh-calls", JSON.stringify(args) + "\\n");
-const { down, required, checks = [], state = "OPEN", steps = 3, stale } = JSON.parse(readFileSync(process.env.HOME + "/gh", "utf8"));
+const { down, required, checks = [], state = "OPEN", steps = 3, stale, hold } = JSON.parse(readFileSync(process.env.HOME + "/gh", "utf8"));
 const say = (value) => console.log(typeof value === "string" ? value : JSON.stringify(value));
 const fail = (text) => { console.error(text); process.exit(1); };
 const [noun, verb] = args;
@@ -153,6 +153,9 @@ if (noun === "pr" && verb === "view") say({ state, statusCheckRollup: checks, he
 if (noun === "run") say("the log says why");
 if (noun === "api" && verb.includes("/jobs/")) say(String(steps));
 if (noun === "api" && verb.includes("/rules/")) {
+  if (hold) require("node:child_process").execFileSync(${JSON.stringify(scriptorium)}, ["hold", hold, "--reason", "frozen"], {
+    env: { ...process.env, SCRIPTORIUM_SESSION: "one" },
+  });
   if (!required) fail("Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)");
   say([{ type: "deletion" }, { type: "required_status_checks", parameters: { required_status_checks: required.map((context) => ({ context })) } }]);
 }
@@ -222,8 +225,8 @@ function world(t: TestContext) {
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
-  const plain = (args: string[]) => {
-    const result = call("one", args);
+  const plain = (args: string[], session = "one") => {
+    const result = call(session, args);
     assert.equal(result.status, 0, result.stderr);
     return result.stdout;
   };
@@ -1504,6 +1507,42 @@ Direct change: requested by the maintainer without an issue.`,
   },
 );
 
+test(
+  "a hold during pull request checks defers the merge until release",
+  needsSandbox,
+  (t) => {
+    const required = ["Test"];
+    const passed = { name: "Test", conclusion: "SUCCESS" };
+    const running = { name: "Test", status: "IN_PROGRESS" };
+    for (const [target, check] of [
+      ["A1", passed],
+      ["group", passed],
+      ["A1", running],
+    ] as const) {
+      const w = deliveryWorld(t);
+      const before = w.onMain("rev-parse", "main");
+      w.github({ hold: target, required, checks: [check] });
+      const id = w.deliver("write good yes", { group: "group" });
+      const held = w.ok(["wait", id]);
+      assert.equal(w.onMain("rev-parse", "main"), before);
+      assert.equal(held.state, "accepted");
+      assert.equal(held.next.reason, "held");
+      assert.equal(held.pause, null);
+      assert.equal(held.pushPending, true);
+      assert.equal(held.pull.commit, held.head);
+      assert.equal(held.failedAttempts, 0);
+      assert.equal(w.ok(["status"]).workers.running, 0);
+
+      w.github({ required, checks: [passed] });
+      w.ok(["release", target]);
+      const done = w.ok(["wait", id]);
+      assert.equal(done.state, "completed", done.next?.instruction);
+      assert.equal(done.attempts.length, 1);
+      assert.equal(w.onMain("rev-parse", "main"), held.head);
+    }
+  },
+);
+
 test("a change goes out only with its record", needsSandbox, (t) => {
   const w = deliveryWorld(t);
   for (const [action, problem] of [
@@ -1802,6 +1841,21 @@ test("a tick continues lost work and gives up on work that keeps dying", async (
   } finally {
     database.close();
   }
+});
+
+test("status says Watched only when a tick can wake the caller", (t) => {
+  const w = world(t);
+  const mode = (session: string) => w.ok(["status"], "", session).mode;
+  assert.equal(mode("t3:thread"), "on_demand");
+  assert.match(w.plain(["status"]), /nothing watches after a host restart/);
+
+  w.plain(["tick"]);
+  assert.equal(mode("t3:thread"), "watched");
+  assert.equal(mode("claude:session"), "on_demand");
+  assert.equal(mode(""), "on_demand");
+  const text = w.plain(["status"], "claude:session");
+  assert.match(text, /^On demand.*scriptorium wait/);
+  assert.doesNotMatch(text, /nothing watches/);
 });
 
 test("a tick wakes an idle conversation once per thing it owes", (t) => {

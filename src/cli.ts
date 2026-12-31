@@ -86,8 +86,11 @@ async function main(): Promise<void> {
     );
   };
   const printStatus = () => {
-    const view = status(store, caller);
-    console.log(values.json ? JSON.stringify(view, null, 2) : statusText(view));
+    const ticking = store.watched();
+    const view = status(store, caller, ticking);
+    console.log(
+      values.json ? JSON.stringify(view, null, 2) : statusText(view, ticking),
+    );
   };
   const id = () => engine.parseId(target);
 

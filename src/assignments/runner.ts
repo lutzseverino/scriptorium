@@ -7,7 +7,7 @@ import { join } from "node:path";
 import * as delivery from "./delivery.ts";
 import * as pull from "./pull.ts";
 import { dispatch } from "./dispatch.ts";
-import { find } from "./schedule.ts";
+import { find, holdOn } from "./schedule.ts";
 import {
   implementsChange,
   label,
@@ -75,15 +75,15 @@ async function execute(store: Store, id: number, token: string) {
       return `stopped: ${reason}`;
     });
 
-  // It frees its slot and carries on from here once the time has come.
-  const pause = (reason: string, detail: string, until: string) =>
+  // Give up the slot until the deadline passes or the hold is released.
+  const pause = (reason: string, detail: string, until?: string) =>
     record((assignment, run) => {
       assignment.state = "accepted";
       assignment.recovering = true;
-      assignment.pause = { reason, detail, until };
+      assignment.pause = until ? { reason, detail, until } : null;
       run.outcome = reason;
       run.endedAt = new Date().toISOString();
-      return `${reason} until ${until}`;
+      return until ? `${reason} until ${until}` : `${reason}: ${detail}`;
     });
   const pauseOrStop = (reason: string, { message, until }: Failure) =>
     until ? pause("usage_limit", message, until) : stop(reason, message);
@@ -139,11 +139,20 @@ async function execute(store: Store, id: number, token: string) {
     const { target } = assignment;
     const branch = assignment.deliver!;
     const topic = `scriptorium/${label(id).toLowerCase()}`;
+    const pauseIfHeld = () => {
+      const snapshot = store.read();
+      const hold = holdOn(snapshot, find(snapshot, id));
+      if (!hold) return false;
+      pause("held", hold.detail);
+      return true;
+    };
     const later = (
       reason: string,
       detail: string,
       minutes: number,
     ): undefined => {
+      // Release should retry immediately, even while a check is pending.
+      if (pauseIfHeld()) return;
       const until = new Date(Date.now() + minutes * 60_000).toISOString();
       pause(reason, `Not on ${branch} yet: ${detail}.`, until);
     };
@@ -267,6 +276,7 @@ async function execute(store: Store, id: number, token: string) {
             return assignment.pull!.note;
           });
         }
+        if (pauseIfHeld()) return;
         // Git takes exactly the checked commit, or nothing if the branch moved.
         // The host then marks the pull request merged.
         if (delivery.push(target, branch, head))

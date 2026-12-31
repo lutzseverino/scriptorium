@@ -3,6 +3,7 @@
 import { interrupted, stall, moving, outsideState } from "./engine.ts";
 import {
   blockers,
+  canWake,
   closingDue,
   effective,
   eligible,
@@ -191,7 +192,7 @@ export type Described = ReturnType<typeof describe>;
 // Finished requests older than the newest few leave the overview.
 const recent = 5;
 
-export function status(store: Store, session: string | null) {
+export function status(store: Store, session: string | null, ticking: boolean) {
   const snapshot = store.read();
   const all = snapshot.assignments.map((entry) =>
     describe(store, snapshot, entry, session),
@@ -203,7 +204,7 @@ export function status(store: Store, session: string | null) {
     !entry.outside;
   return {
     version: 1,
-    mode: store.watched() ? "watched" : "on_demand",
+    mode: ticking && canWake(session) ? "watched" : "on_demand",
     workers: {
       running: all.filter((entry) => entry.state === "running").length,
       limit: store.settings().workers,
@@ -325,7 +326,10 @@ function detail(entry: Described): string[] {
   ].map((text) => `         ${text}`);
 }
 
-export function statusText(view: ReturnType<typeof status>): string {
+export function statusText(
+  view: ReturnType<typeof status>,
+  ticking: boolean,
+): string {
   const section = (title: string, entries: Described[], details = false) =>
     entries.length
       ? [
@@ -336,8 +340,14 @@ export function statusText(view: ReturnType<typeof status>): string {
           ]),
         ]
       : [];
+  const watched = view.mode === "watched";
+  const hint = !ticking
+    ? " · nothing watches after a host restart"
+    : watched
+      ? ""
+      : " · ticks won't wake this conversation. Use scriptorium wait.";
   const lines = [
-    `${view.mode === "watched" ? "Watched" : "On demand"} · ${view.workers.running} of ${view.workers.limit} workers busy${view.mode === "watched" ? "" : " · nothing watches after a host restart"}`,
+    `${watched ? "Watched" : "On demand"} · ${view.workers.running} of ${view.workers.limit} workers busy${hint}`,
     ...view.holds.map((hold) => `Hold on ${hold.group}: ${hold.reason}`),
     ...section("Needs attention", view.needsAttention, true),
     ...section("Running", view.running),

@@ -186,6 +186,9 @@ export function progressing(
   );
 }
 
+export const canWake = (address: string | null | undefined) =>
+  address?.startsWith("t3:") ?? false;
+
 export const openQuestion = (assignment: Assignment) =>
   assignment.state === "needs_input"
     ? (assignment.questions.findLast((entry) => entry.answer === null) ?? null)

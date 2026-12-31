@@ -105,8 +105,13 @@ one commit. Your checkout and local branches stay as they are.
    without a complete record, or with a host path in it, returns to the writer.
 4. On GitHub, the engine opens a pull request with that record from the branch
    `scriptorium/a<number>`. When the checks the repository requires have passed,
-   it merges exactly that commit. Without required checks it merges at once.
-   Any other Git host gets the commit without a pull request.
+   it merges exactly that commit. Other Git hosts get the commit without a
+   pull request.
+
+Just before pushing to `main`, the runner checks for a hold on the assignment,
+its group or its root. If held, it frees the worker slot and keeps the merge
+pending. `scriptorium release` lets the merge proceed without a timer or
+`resume`. A hold can't stop a push that has already started.
 
 A conflict, or a check that fails here or on GitHub, returns to the writer with
 its output. After a second failure it stops for you.
@@ -174,7 +179,7 @@ correction goes to a fresh read-only reviewer on the original pair.
 | `scriptorium ask <outcome> --text <question>`                                          | Keep a question for the requester on an open outcome, even before submitting any work. Independent work continues. Use `answer` to record the decision before closing.                                                              |
 | `scriptorium answer <Q> --text <reply>`                                                | Answer the question `Q`. The same worker continues with it. A second or stale answer is refused.                                                                                                                                    |
 | `scriptorium resume <A> [--text <instruction>]`                                        | Reconcile interrupted work and continue it, or send a correction to stopped or completed work on the same branch                                                                                                                    |
-| `scriptorium hold <A or group> --reason <why>`                                         | Prevent starts, retries and continuations. Running work finishes.                                                                                                                                                                   |
+| `scriptorium hold <A or group> --reason <why>`                                         | Prevent starts, retries, continuations and merges. Running work can finish checks and review and open a pull request.                                                                                                               |
 | `scriptorium release <A or group>`                                                     | Remove that hold                                                                                                                                                                                                                    |
 | `scriptorium urgent <A> [--withdraw]`                                                  | Move work ahead of ordinary work                                                                                                                                                                                                    |
 | `scriptorium cancel <A> --reason <why>`                                                | Stop the worker and give up the assignment. Its branch, if any, stays.                                                                                                                                                              |
@@ -236,9 +241,11 @@ eligible assignment. For the rest, run `scriptorium tick` regularly. Each pass:
   or one with an open question, is left alone;
 - confirms a recorded reply that it can see in that conversation.
 
-While passes run, a T3 conversation can end its turn instead of using
-`scriptorium wait`. A systemd user timer is enough, with lingering enabled so it
-starts at boot:
+While passes run, work continues for every conversation. Only a T3 Code
+conversation can end its turn and expect a wake. In Claude Code or the Codex
+CLI, use `scriptorium wait` in the background.
+
+A systemd user timer is enough, with lingering enabled so it starts at boot:
 
 ```ini
 # ~/.config/systemd/user/scriptorium.service
@@ -257,5 +264,7 @@ AccuracySec=1s
 WantedBy=timers.target
 ```
 
-`scriptorium status` starts with `Watched` while passes run. Without them, it lists
-interrupted and waiting work, and `scriptorium resume` continues it.
+`scriptorium status` says `Watched` only while passes run and the caller's
+`SCRIPTORIUM_SESSION` starts with `t3:`. Otherwise it says `On demand`, including
+when no session is set. Without passes, status lists interrupted and waiting
+work, and `scriptorium resume` continues it.

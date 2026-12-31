@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { dispatch } from "./dispatch.ts";
 import { delivered, recover } from "./engine.ts";
 import { followIssues } from "./issues.ts";
-import { find, openQuestion, scope } from "./schedule.ts";
+import { canWake, find, openQuestion, scope } from "./schedule.ts";
 import { label, type Assignment, type Store } from "./store.ts";
 import { describe } from "./view.ts";
 
@@ -25,7 +25,7 @@ export async function tick(store: Store): Promise<void> {
   await followIssues(store);
   dispatch(store);
   for (const root of store.read().assignments)
-    if (root.session?.address.startsWith("t3:"))
+    if (canWake(root.session?.address))
       try {
         wake(store, root);
       } catch (error) {
