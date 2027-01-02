@@ -94,6 +94,7 @@ async function runnerAccount(connection, snapshot, evidence) {
       snapshot,
     ));
   } catch (error) {
+    if (error.reason === "unavailable") throw error;
     throw new InvalidTrustedReviewConfiguration(
       evidence,
       issueContractAccountSelection,

@@ -1,16 +1,17 @@
 # Postern
 
 This directory vendors the self-contained ESM bundle and MIT license from
-[`@lutzseverino/postern` 1.2.0](https://www.npmjs.com/package/@lutzseverino/postern/v/1.2.0).
+[`@lutzseverino/postern` 1.4.0](https://www.npmjs.com/package/@lutzseverino/postern/v/1.4.0).
 Adopters install these exact resources; no runtime package installation is needed.
 
-- Source: [v1.2.0](https://github.com/lutzseverino/postern/commit/71971092168957712eba719ea4459cee410dffbd),
-  commit `71971092168957712eba719ea4459cee410dffbd`.
-- Registry tarball: `https://registry.npmjs.org/@lutzseverino/postern/-/postern-1.2.0.tgz`.
-- Tarball SHA-256: `28deee18bddd6c1a3018cce890345d5303ea4d8e4ec8c9d8d7908c50a6465af9`.
-- Registry integrity: `sha512-CeT9q2dZsdsV+RB9FVN5jlHJVyX/EGnzp9ahD7p92QcTfY148uOJQAuwkJj/d6U3haTq+jgrAEx6IT7huZqRjQ==`.
-- Bundle SHA-256: `5203c7e825a065c33aaa02ea4b6dbe776704ccd55b220aee75eb82427a8b83d5`.
-- Publication and provenance: [release run, attempt 1](https://github.com/lutzseverino/postern/actions/runs/39852986862/attempts/1).
+- Source: [v1.4.0](https://github.com/lutzseverino/postern/commit/f1348418fdfc86dc33396eaa4d92797b2d263e3f),
+  commit `f1348418fdfc86dc33396eaa4d92797b2d263e3f`.
+- Registry tarball: `https://registry.npmjs.org/@lutzseverino/postern/-/postern-1.4.0.tgz`.
+- Tarball SHA-256: `94df0e101ce43fecefabe685f5785199bc4d8f49292057551634e9f8eae58c43`.
+- Registry integrity: `sha512-BkO0JRVeWXz12eFt9MBX8nZLJqu8gD++Vzf3aJNfPvslZuNQ2WOUusV/D8vYJ20U8N/8u2QQ42U6nDJQ30sc1w==`.
+- Bundle SHA-256: `ba2469f454d8b4b199338ca6b3514667a6bccb700713e562f75efbbecfe4460c`.
+- License SHA-256: `a4b5f0efcfeb828c1b344150f3c93af8031174df6147219e00b6a0bd995db6ef`.
+- Publication and provenance: [release run, attempt 1](https://github.com/lutzseverino/postern/actions/runs/52963731693/attempts/1).
 
 To update, select a published release, verify its provenance and registry
 integrity, replace the bundle and license verbatim, and update these checksums

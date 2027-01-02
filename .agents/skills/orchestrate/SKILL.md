@@ -12,11 +12,10 @@ commands in the background so you can answer workers and the owner.
 
 Without `scriptorium`, workers are the harness's own background agents. Write
 only the types and interfaces the parts share, then give each independent part
-to its own agent with its own files or worktree, the result wanted, the
-decisions that affect it and how to check it. Run as many at once as the parts
-and the machine allow. If splitting it needs the code, use one agent. Join the
-parts and check the whole, then get its one review. Do the work yourself only
-when the harness has no agents.
+to its own agent with its own files or worktree, and a brief as under Assign
+work. Run as many at once as the parts and the machine allow. If splitting it
+needs the code, use one agent. Join the parts and check the whole, then get its
+one review. Do the work yourself only when the harness has no agents.
 
 With `scriptorium`, follow each command's next step or see `scriptorium --help`.
 Leave workers' copies alone. The rest of this skill is for it.
@@ -44,13 +43,15 @@ One task can be its own root. For multiple steps, outside work or an initial
 decision, submit an `outcome` root with steps, limits and acceptance.
 Give each contribution its `root` and any `dependsOn`.
 
-Use the [assignment format](references/assignments.md) to choose delivery
-and submit. Workers see only their brief. Quote the request or issue, then
-give why it's wanted, decisions, acceptance, checks and limits. The worker's
+Use the [assignment format](references/assignments.md) to choose delivery and
+submit. Workers see only their brief. Quote the request or issue, then give why
+it's wanted, the owner's decisions and limits, facts you observed such as exact
+errors, and how the result will be used and checked. Leave the cause and the
+solution to the worker. Define only what separate parts share. The worker's
 record repeats the reason and is as public as the repository. Omit private
-Workbench content and host paths. Name the installed skill and leave the method to it. Invite challenges.
-For pull request fixes, run `babysit`'s continuation gate first, set `base`
-to the head and brief its findings.
+Workbench content and host paths. Name the installed skill and leave the method
+to it. Invite challenges. For pull request fixes, run `babysit`'s continuation
+gate first, set `base` to the head and brief its findings.
 
 Submit prototypes as `implement`, so they stay on a branch. Workers are
 offline, so give `research` to one of the harness's background agents. For a

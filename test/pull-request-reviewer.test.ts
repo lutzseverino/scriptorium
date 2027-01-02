@@ -190,7 +190,7 @@ function assertBothStopBeforeRequest(
   diagnostic: RegExp,
 ) {
   gh.push("2".repeat(40));
-  const results = [gh.run("request.mjs", "--fixes-review"), gh.run("wait.mjs")];
+  const results = [gh.run("request.mjs", "--fixes-review"), gh.wait()];
   for (const result of results) {
     assert.equal(result.status, status, result.stderr);
     assert.match(result.stderr, diagnostic);

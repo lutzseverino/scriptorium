@@ -50,9 +50,12 @@ function run(script, request) {
 const [command, ...options] = process.argv.slice(2);
 if (command === "check" && options.length === 0) {
   // Installed files link to optional ones, and aren't this repository's to fix.
-  const installed = JSON.parse(
-    readFileSync(`${projectRoot}/.repo-standards.json`, "utf8"),
-  ).files;
+  // Repo Canon itself has a source manifest and owns all its documents.
+  const record = `${projectRoot}/.repo-standards.json`;
+  const installed =
+    !existsSync(record) && existsSync(`${projectRoot}/standards.json`)
+      ? {}
+      : JSON.parse(readFileSync(record, "utf8")).files;
   const documents = execFileSync(
     "git",
     [

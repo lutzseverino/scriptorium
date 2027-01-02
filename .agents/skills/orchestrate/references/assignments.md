@@ -13,7 +13,7 @@ what was checked, which review advice was declined and what could go wrong.
   "key": "receipts-export-1",
   "operation": "implement_and_review",
   "title": "Export receipts",
-  "brief": "Support exports receipts by hand for audits. Add exportReceipts(receipts, date) in src/receipts.js. Export receipts delivered that UTC date as CSV sorted by reference. With no matches return only the header reference,delivered_at. Test both cases. Add no command or storage.",
+  "brief": "The owner asked: \"support copies receipts by hand for the audits, let them export a day\". They want a CSV file and no new storage. Support will open it in a spreadsheet, so try a full day and a day without receipts.",
   "deliver": "main",
   "model": "claude-opus-5-6"
 }

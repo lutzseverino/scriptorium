@@ -1,5 +1,5 @@
 {
-  "vendor/postern/postern.mjs": "5203c7e825a065c33aaa02ea4b6dbe776704ccd55b220aee75eb82427a8b83d5",
+  "vendor/postern/postern.mjs": "ba2469f454d8b4b199338ca6b3514667a6bccb700713e562f75efbbecfe4460c",
   "vendor/marked/marked.esm.js": "2e70fea3ee49f98ab67ee395e5af51cc6bee4fafed15910da9ccb7f650df8014",
   "vendor/parse5/parse5.esm.js": "2e641981612314afd6101eb7c3322ea02ffa802b4008ba87ec55100559568399",
   "vendor/repo-canon/validate-issue-contract.mjs": "e34918256084439260e7d0ab4cb392d1c02975ce541cafb7782371828887dc04",

@@ -311,27 +311,41 @@ export const observeWait = async (
 
 export const main = async (argv = process.argv.slice(2), connection) => {
   const startedAt = Date.now();
-  let options;
-  let reviewer;
-  let policy;
-  let evidence;
-  let requiredChecks;
-  let resultAccount;
+  let configuration;
   try {
-    options = parseArguments(argv);
-    connection ??= connectionFor(options.repo);
-    ({ reviewer, policy, evidence, requiredChecks, resultAccount } =
-      await trustedReviewConfiguration(connection, { requiredChecks: true }));
-  } catch (error) {
-    process.stderr.write(`${error.message}\n`);
-    return error instanceof InvalidTrustedReviewConfiguration ? 7 : 1;
-  }
-  const limitMs = options.limit * 1000;
-  const pushTimes = new Map();
-  for (;;) {
-    let state;
-    try {
-      state = await observeWait(
+    const options = parseArguments(argv);
+    connection ??= connectionFor(options["repo"]);
+    const limitMs = options.limit * 1000;
+    const remaining = () => limitMs - (Date.now() - startedAt);
+    // Both pending checks and unavailable reads get a final poll at the limit.
+    const poll = async (read) => {
+      for (;;) {
+        try {
+          const result = await read();
+          if (result !== null) return result;
+        } catch (error) {
+          if (error.reason !== "unavailable" || remaining() <= 0) throw error;
+        }
+        await pause(Math.min(options.interval * 1000, remaining()));
+      }
+    };
+
+    // Retry each configuration read at its pinned revision. Once configured,
+    // retry whole observations so a changed head gets fresh evidence.
+    const source = {
+      repository: connection.repository,
+      access: {
+        request: (request) => poll(() => connection.access.request(request)),
+      },
+    };
+    configuration = await trustedReviewConfiguration(source, {
+      requiredChecks: true,
+    });
+    const { reviewer, policy, evidence, requiredChecks, resultAccount } =
+      configuration;
+    const pushTimes = new Map();
+    return await poll(async () => {
+      const state = await observeWait(
         options.number,
         pushTimes,
         reviewer,
@@ -341,21 +355,19 @@ export const main = async (argv = process.argv.slice(2), connection) => {
         options["updated-from"],
         resultAccount,
       );
-    } catch (error) {
-      process.stderr.write(
-        `wait.mjs: ${error.message}; required checks: ${requiredChecks.join(", ")}; ${evidence}\n`,
-      );
-      return 1;
-    }
-    const outcome = decide({ ...state, now: Date.now(), startedAt, limitMs });
-    if (outcome.code !== null) {
+      const outcome = decide({ ...state, now: Date.now(), startedAt, limitMs });
+      if (outcome.code === null) return null;
       const lines = report(outcome, state.head);
       lines[0] += `; ${evidence}`;
       process.stdout.write(`${lines.join("\n")}\n`);
       return outcome.code;
-    }
-    const remaining = startedAt + limitMs - Date.now();
-    await pause(Math.max(0, Math.min(options.interval * 1000, remaining)));
+    });
+  } catch (error) {
+    const message = configuration
+      ? `wait.mjs: ${error.message}; required checks: ${configuration.requiredChecks.join(", ")}; ${configuration.evidence}`
+      : error.message;
+    process.stderr.write(`${message}\n`);
+    return error instanceof InvalidTrustedReviewConfiguration ? 7 : 1;
   }
 };
 
